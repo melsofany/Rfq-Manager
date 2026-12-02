@@ -21,6 +21,7 @@ const COMPANY = {
   address: "ش.الإسكندرية - برج نجمة مطروح، الدور الرابع - مرسي مطروح",
   phone: "+201113331703",
   commercialReg: "س-ت: 21618",
+  taxCard: "432-972-587",
   email: "INFO@CORTOBA-SUPPLIES.COM",
 };
 
@@ -332,13 +333,13 @@ export default function CustomerRfqPrintPage() {
         </section>
 
         {/* Items */}
-        <table className="mt-4 w-full border-collapse text-sm">
+        <table className="mt-4 w-full border-collapse text-sm" dir="ltr">
           <thead>
             <tr className="bg-[#1a3a5c] text-white">
               <th className="border border-slate-300 px-2 py-1.5 text-center">م</th>
-              <th className="border border-slate-300 px-2 py-1.5 text-right">رقم القطعة</th>
-              <th className="border border-slate-300 px-2 py-1.5 text-right">البند</th>
-              <th className="border border-slate-300 px-2 py-1.5 text-right">الوصف</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-left">رقم القطعة</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-left">البند</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-left">الوصف</th>
               <th className="border border-slate-300 px-2 py-1.5 text-center">الوحدة</th>
               <th className="border border-slate-300 px-2 py-1.5 text-center">الكمية</th>
               {showPrices && (
@@ -408,7 +409,7 @@ export default function CustomerRfqPrintPage() {
         {/* Footer */}
         <footer className="mt-auto border-t-2 border-[#c8a84b] pt-2 text-center text-[11px] text-slate-600">
           <div>
-            {COMPANY.address} | ت: <span dir="ltr">{COMPANY.phone}</span> | {COMPANY.commercialReg}
+            {COMPANY.address} | ت: <span dir="ltr">{COMPANY.phone}</span> | {COMPANY.commercialReg} | ب-ض: <span dir="ltr">{COMPANY.taxCard}</span>
           </div>
           <div dir="ltr">{COMPANY.email}</div>
         </footer>
