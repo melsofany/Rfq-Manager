@@ -19,7 +19,7 @@ const COMPANY = {
   nameAr: "قرطبة للتوريدات",
   nameEn: "CORTOBA SUPPLIES",
   address: "ش.الإسكندرية - برج نجمة مطروح، الدور الرابع - مرسي مطروح",
-  phone: "432-972-587",
+  phone: "+201113331703",
   commercialReg: "س-ت: 21618",
   email: "INFO@CORTOBA-SUPPLIES.COM",
 };
@@ -408,7 +408,7 @@ export default function CustomerRfqPrintPage() {
         {/* Footer */}
         <footer className="mt-auto border-t-2 border-[#c8a84b] pt-2 text-center text-[11px] text-slate-600">
           <div>
-            {COMPANY.address} | ت: {COMPANY.phone} | {COMPANY.commercialReg}
+            {COMPANY.address} | ت: <span dir="ltr">{COMPANY.phone}</span> | {COMPANY.commercialReg}
           </div>
           <div dir="ltr">{COMPANY.email}</div>
         </footer>
