@@ -9,6 +9,7 @@ import { existsSync } from "fs";
 export const COMPANY_PHONE = "+201113331703";
 export const COMPANY_ADDRESS = "ش.الإسكندرية - برج نجمة مطروح، الدور الرابع - مرسي مطروح";
 export const COMPANY_CR = "س-ت: 21618";
+export const COMPANY_TAX_CARD = "432-972-587";
 export const COMPANY_EMAIL = "INFO@CORTOBA-SUPPLIES.COM";
 
 export interface QuotationPdfItem {
@@ -334,7 +335,7 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
         .fontSize(8)
         .fillColor("#666666")
         .text(
-          `${rtl(COMPANY_ADDRESS)}   |   ${rtl("ت:")} ${COMPANY_PHONE}   |   ${COMPANY_CR}`,
+          `${rtl(COMPANY_ADDRESS)}   |   ${rtl("ت:")} ${COMPANY_PHONE}   |   ${COMPANY_CR}   |   ${rtl("ب-ض:")} ${COMPANY_TAX_CARD}`,
           M,
           FY + 8,
           { width: CW, align: "center", lineBreak: false },
