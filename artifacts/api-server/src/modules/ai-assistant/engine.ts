@@ -486,6 +486,23 @@ export async function runToolLoop(opts: {
         results: outcomes.map((o) => o.ledgerText),
       });
 
+      // ── The agent asked the operator a question ────────────────────────────
+      // A question ENDS the turn: the answer arrives as a separate message, so
+      // continuing would spend quota on work the operator has not confirmed and
+      // could answer the wrong branch of the choice. The handler sends the
+      // choices; any prose here is suppressed by it.
+      //
+      // Detected from the OUTCOME (a successful `ask_user`) rather than from a
+      // callback so the engine stays independent of the caller's context — and a
+      // FAILED ask_user must not end the run, since nothing was shown.
+      const askedOperator = outcomes.some(
+        (o) => o.call.function.name === "ask_user" && !o.raw.startsWith("ERROR:"),
+      );
+      if (askedOperator) {
+        finalText = result.content?.trim() || "";
+        break;
+      }
+
       // ── Stuck handling (OpenManus `is_stuck` / `handle_stuck_state`) ───────
       // The recorded "fails at many tasks" behaviour is the model re-issuing the
       // same failing call until the round budget is gone. Steer it once — change

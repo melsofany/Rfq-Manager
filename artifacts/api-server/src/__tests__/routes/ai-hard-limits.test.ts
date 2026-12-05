@@ -102,7 +102,11 @@ describe("the prompt states the limits and cannot be displaced", () => {
           // guarantee this test protects is that the agent cannot WRITE a
           // supplier, an RFQ or a price — a task log is the record of what it
           // read, which is the opposite of a business write.
-          !/messages|memories|jobs|scansessions|scan_sessions|state|profiles|incidents|users|audit|tasklog/i.test(
+          // `pendingquestions` is the same kind of table: the QUESTION the
+          // assistant asked, and whether it was answered. It holds no supplier,
+          // RFQ or price — it is the assistant's own conversation state, on the
+          // same footing as `messages` and `state`.
+          !/messages|memories|jobs|scansessions|scan_sessions|state|profiles|incidents|users|audit|tasklog|pendingquestions|pending_questions/i.test(
             table,
           )
         ) {

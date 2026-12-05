@@ -161,8 +161,5 @@ export function toCsv(rows: unknown[][]): string {
 
 /** Download rows as a UTF-8 (with BOM, so Excel shows Arabic correctly) CSV file. */
 export function downloadCsv(fileName: string, rows: unknown[][]) {
-  triggerDownload(
-    new Blob(["﻿" + toCsv(rows)], { type: "text/csv;charset=utf-8;" }),
-    fileName,
-  );
+  triggerDownload(new Blob(["﻿" + toCsv(rows)], { type: "text/csv;charset=utf-8;" }), fileName);
 }

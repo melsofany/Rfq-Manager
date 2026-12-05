@@ -60,6 +60,10 @@ const CORE_TOOLS = [
   "job_status",
   "cancel_job",
   "resend_job_report",
+  // Clarifying a genuine ambiguity is part of every question's path: the answer
+  // may depend on which supplier/period/order the operator means. Available in
+  // every scope so the model can ask instead of guessing.
+  "ask_user",
 ];
 
 /** Reading the mailbox: search is a SAMPLE, the censuses are totals. */
@@ -162,6 +166,10 @@ export function toolsForIntent(
       "job_status",
       "cancel_job",
       "resend_job_report",
+      // A mail question is ambiguous as often as a database one («أي مورد في
+      // الميل؟»), and this list is spelled by hand — so the clarifying tool
+      // must be named here too or the model cannot ask.
+      "ask_user",
     ];
   }
 

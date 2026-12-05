@@ -1692,6 +1692,60 @@ export async function sendWhatsAppText(phone: string, text: string): Promise<str
   return result.messages?.[0]?.id ?? null;
 }
 
+/**
+ * Clips a title to the limit WhatsApp enforces for that element, without cutting
+ * a surrogate pair in half. Over-limit titles are REJECTED by Meta, so clipping
+ * is the difference between a working button and a failed send.
+ */
+function clipTitle(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const cut = value.slice(0, Math.max(0, max - 1)).replace(/[\uD800-\uDBFF]$/, "");
+  return `${cut}…`;
+}
+
+/**
+ * Sends a question with tappable answers: reply buttons for up to 3 options,
+ * a list message beyond that (WhatsApp's own limits).
+ *
+ * The payloads are supplied by the caller, so this module stays ignorant of who
+ * is asking and what the answer means — it only knows how WhatsApp shapes a
+ * choice.
+ */
+export async function sendWhatsAppChoices(
+  phone: string,
+  body: string,
+  options: Array<{ label: string; description?: string; payload: string }>,
+  listTitle = "اختر من القائمة",
+): Promise<string | null> {
+  requireConfigured();
+  const to = normalizePhone(phone);
+  if (options.length === 0) throw new WhatsAppApiError("sendWhatsAppChoices: no options");
+
+  let message: Interactive;
+  if (options.length <= 3) {
+    // Reply-button titles are capped at 20 characters by Meta — a 24-character
+    // row label (valid in a LIST) would be rejected here, so the button shape
+    // gets its own limit. The full label is still what the caller receives back.
+    const buttons = options.map((o) => new Button(o.payload, clipTitle(o.label, 20)));
+    const [first, ...rest] = buttons;
+    message = new Interactive(new ActionButtons(first, ...rest), new Body(body));
+  } else {
+    const rows = options.map((o) => new Row(o.payload, o.label, o.description ?? ""));
+    const [first, ...rest] = rows;
+    message = new Interactive(
+      new ActionList(listTitle, new ListSection(listTitle, first, ...rest)),
+      new Body(body),
+    );
+  }
+
+  const result = await Whatsapp.sendMessage(PHONE_NUMBER_ID, to, message);
+  if ("error" in result && result.error) {
+    throw new WhatsAppApiError(`WhatsApp API error: ${JSON.stringify(result.error)}`);
+  }
+  logger.info({ to, options: options.length }, "WhatsApp choices sent");
+  return result.messages?.[0]?.id ?? null;
+}
+
 export async function markWhatsAppRead(messageId: string): Promise<void> {
   if (!isWhatsAppConfigured) return;
   try {

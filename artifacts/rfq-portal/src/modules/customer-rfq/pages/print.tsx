@@ -409,7 +409,8 @@ export default function CustomerRfqPrintPage() {
         {/* Footer */}
         <footer className="mt-auto border-t-2 border-[#c8a84b] pt-2 text-center text-[11px] text-slate-600">
           <div>
-            {COMPANY.address} | ت: <span dir="ltr">{COMPANY.phone}</span> | {COMPANY.commercialReg} | ب-ض: <span dir="ltr">{COMPANY.taxCard}</span>
+            {COMPANY.address} | ت: <span dir="ltr">{COMPANY.phone}</span> | {COMPANY.commercialReg}{" "}
+            | ب-ض: <span dir="ltr">{COMPANY.taxCard}</span>
           </div>
           <div dir="ltr">{COMPANY.email}</div>
         </footer>

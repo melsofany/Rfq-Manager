@@ -123,4 +123,12 @@ describe("act-first and context-free messages", () => {
     expect(prompt).toContain("ممنوع الإجابة عن سؤال لم يُطرح");
     expect(prompt).toContain("رسالة بلا سياق");
   });
+
+  it("names the ask_user capability and bounds when it may be used", () => {
+    // The buttons are useless if the prompt never names the tool, and harmful
+    // if it invites a menu on every reply. Both halves are asserted.
+    expect(prompt).toContain("ask_user");
+    expect(prompt).toContain("الالتباس الحقيقي فقط");
+    expect(prompt).toContain("لا في كل رسالة");
+  });
 });

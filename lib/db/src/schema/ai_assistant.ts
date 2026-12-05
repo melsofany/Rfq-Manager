@@ -1,4 +1,13 @@
-import { pgTable, text, serial, timestamp, integer, boolean, jsonb } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  serial,
+  timestamp,
+  integer,
+  boolean,
+  jsonb,
+  index,
+} from "drizzle-orm/pg-core";
 import { employeesTable } from "./employees";
 
 // ─── AI assistant allowlist ────────────────────────────────────────────────
@@ -246,3 +255,33 @@ export const aiAssistantTaskLogTable = pgTable("ai_assistant_task_log", {
   durationMs: integer("duration_ms").notNull().default(0),
   createdAt: text("created_at").notNull(),
 });
+
+/**
+ * A question the assistant asked with tappable options, waiting for the
+ * operator's answer.
+ *
+ * It is PERSISTED rather than held in memory because the answer arrives as a
+ * separate webhook, seconds or minutes later, possibly after a deploy has
+ * replaced the process. In memory the tap would find nothing and the operator
+ * would get silence — the failure mode this whole module keeps removing.
+ *
+ * `usedAt` (not a delete) makes a redelivered webhook harmless: Meta retries a
+ * tap it could not ack, and a second execution would run the agent twice.
+ */
+export const aiAssistantPendingQuestionsTable = pgTable(
+  "ai_assistant_pending_questions",
+  {
+    /** Short opaque id embedded in the button payload (`aiopt:<id>:<index>`). */
+    id: text("id").primaryKey(),
+    phone: text("phone").notNull(),
+    body: text("body").notNull(),
+    /** `[{ label, description? }]` — order is the payload index. */
+    options: jsonb("options").$type<unknown>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+  },
+  (t) => [index("ai_assistant_pending_questions_phone_idx").on(t.phone, t.createdAt)],
+);
+
+export type AiAssistantPendingQuestion = typeof aiAssistantPendingQuestionsTable.$inferSelect;

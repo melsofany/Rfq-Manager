@@ -19,12 +19,19 @@ describe("parseCsvRows", () => {
 
 describe("toCsv", () => {
   it("quotes fields containing separators, quotes or newlines", () => {
-    const csv = toCsv([["h1", "h2"], ["a,b", 'say "hi"'], ["x\ny", 3]]);
+    const csv = toCsv([
+      ["h1", "h2"],
+      ["a,b", 'say "hi"'],
+      ["x\ny", 3],
+    ]);
     expect(csv).toBe('h1,h2\r\n"a,b","say ""hi"""\r\n"x\ny",3');
   });
 
   it("round-trips through parseCsvRows", () => {
-    const rows = [["name", "note"], ["شركة، تجربة", 'a "quoted", value']];
+    const rows = [
+      ["name", "note"],
+      ["شركة، تجربة", 'a "quoted", value'],
+    ];
     expect(parseCsvRows(toCsv(rows))).toEqual([{ name: "شركة، تجربة", note: 'a "quoted", value' }]);
   });
 });
