@@ -2299,23 +2299,33 @@ import list grows. Prefer `vi.hoisted` when the mock factory needs shared state.
   providers present in the chain with their own endpoint + key). **911 api-server
   tests** pass; tsc + repo-wide prettier + api-server build clean.
 
-## OpenManus-derived task execution layer (feat/ai-openmanus-task-loop)
+## OpenHands-derived task execution layer (feat/ai-task-loop)
 
 The operator reported the assistant «بيفشل في تنفيذ الكثير من المهام» — it failed at
 many tasks. The hand-rolled loop gave the model a fixed number of rounds and then
 abandoned the turn: it repeated the same failing tool call until the budget was gone,
 never reflected on a tool error, and the operator got either a bare timeout or an
 answer built on the one result it did get. `task-loop.ts` ports the execution-control
-ideas from **OpenManus** (https://github.com/FoundationAgents/OpenManus) — the agent
-framework, not a dependency: Node cannot install the Python package, so the *patterns*
-are reimplemented, which also keeps the WhatsApp reply inside one 150s budget.
+design of the **OpenHands** agent (https://github.com/OpenHands/software-agent-sdk —
+`openhands-sdk/.../conversation/stuck_detector.py` and its TypeScript twin in
+`clients/typescript/src/conversation/stuck-detector.ts`) — the design, not a
+dependency: its runtime is a Python agent-server driving a sandbox, so the *patterns*
+are reimplemented in Node, which also keeps the WhatsApp reply inside one 150s budget.
 
-- **Stuck detection** (`BaseAgent.is_stuck`, `handle_stuck_state`): a duplicate
-  assistant thought (`DUPLICATE_THRESHOLD` = 2, whitespace-normalised) OR the same
-  `(tool, canonical args)` returning an error ≥ 2× counts as stuck. On the first
-  detection the run is **steered ONCE** with a strategy-change instruction
-  (`STUCK_PROMPT`); a repeated FAILING call additionally names the tool
+- **Stuck detection** (`StuckDetector`): a duplicate assistant thought
+  (`DUPLICATE_THRESHOLD` = 2, whitespace-normalised), the same `(tool, canonical
+  args)` returning an error ≥ 2×, **or the same successful call returning the SAME
+  observation 4× in a row** (`STUCK_OBSERVATION_THRESHOLD`, OpenHands'
+  `action_observation_loop`). That last one is the expensive stall: nothing errors,
+  the transcript looks productive, and every round spends a provider request — it is
+  how the assistant burned its per-model daily quota without answering. It is
+  deliberately narrow (single-call steps only, identical signature AND identical
+  non-empty observation) so a run reading something new each round is never flagged.
+  On the first detection the run is **steered ONCE** with a strategy-change
+  instruction (`STUCK_PROMPT`); a repeated FAILING call additionally names the tool
   (`errorCorrectionPrompt`). One steer only — an open loop would spend the day's quota.
+  An extension is granted for `repeated_failed_call` only; `repeated_observation` and
+  `duplicate_response` are stalls and get no extra round.
 - **Budget is a budget, not a guillotine** (`max_steps` semantics): the planned rounds
   come from the router, and ONE extra round may be granted — **only when a tool result
   explicitly reported more work remains** (`hasPendingWork`: `isComplete:false` /

@@ -1,41 +1,42 @@
 /**
- * AI Assistant — task-execution layer (OpenManus-derived).
+ * AI Assistant — task-execution layer (OpenHands-derived).
  *
  * The hand-rolled loop in `agent.ts` gave the model a fixed number of rounds and
  * then abandoned the turn. Live, that surfaced as the assistant "failing at many
- * tasks": it repeated the same failing tool call until the budget ran out, never
+ * tasks": it repeated the same tool call until the budget ran out, never
  * reflected on a tool error, and the operator received either a bare timeout or a
  * confidently wrong answer built on the one result it did get.
  *
- * This module ports the execution-control ideas that make OpenManus
- * (https://github.com/FoundationAgents/OpenManus) durable across steps, and keeps
- * the parts that matter for a live WhatsApp reply:
+ * This module ports the execution-control design of the OpenHands agent
+ * (https://github.com/OpenHands/software-agent-sdk — `StuckDetector` and the
+ * stuck "nudge"), keeping the parts that matter for a live WhatsApp reply:
  *
- *  - **Stuck detection** (`BaseAgent.is_stuck`): count identical assistant turns;
- *    a model looping on the same thought is not making progress.
- *  - **`handle_stuck_state`**: when stuck, inject a "change strategy" instruction
- *    for the next step instead of silently looping.
- *  - **`should_force_answer` / `Terminate`**: once a step budget is spent, stop
- *    calling tools and synthesise a final answer from what was gathered.
- *  - **`tool_choices` REQUIRED → NONE**: the same idea the hand-rolled loop
- *    already borrowed — the last round forbids tools.
- *  - **Per-observation cap** (`max_observe`): a 12k-char tool dump was crowding
- *    out the conversation; results are capped for the context.
- *  - **Step extension**: OpenManus's `max_steps` is a budget, not a guillotine.
- *    A run that keeps producing *new* progress may take one extra step, so an
- *    interrupted enum resumable census is not abandoned half-finished.
+ *  - **Stuck detection** (`StuckDetector`): four patterns — a repeated
+ *    action+observation cycle, a repeated action+error cycle, an agent monologue,
+ *    and an alternating A-B-A-B pattern. A model looping is not making progress,
+ *    and the successful loop is the expensive one: nothing errors, the run looks
+ *    productive, and every round spends a provider request.
+ *  - **The stuck nudge**: when stuck, inject a "change strategy" instruction for
+ *    the next step instead of silently looping.
+ *  - **The step cap is a BUDGET, not a guillotine**: a run that keeps producing
+ *    *new* progress may take one extra step, so an interrupted resumable census
+ *    is not abandoned half-finished.
+ *  - **Forced final round**: once the budget is spent, stop calling tools and
+ *    synthesise a final answer from what was gathered.
+ *  - **Per-observation cap**: a 12k-char tool dump was crowding out the
+ *    conversation; results are capped for the context.
  *
  * Deliberately NOT ported: the planner/executor/reporter multi-agent split, the
- * Python sandbox, and browser automation. Those need a long-lived process and a
- * Python runtime; this agent answers inside one WhatsApp reply on a 150s budget.
- * Only the *execution control* is borrowed, not the tool surface.
+ * sandbox, and browser automation. Those need a long-lived process and a Python
+ * runtime; this agent answers inside one WhatsApp reply on a 150s budget. Only
+ * the *execution control* is borrowed, not the tool surface.
  *
  * Everything here is pure and synchronous so it is cheap on the hot path and
  * unit-testable without a provider.
  */
 import { logger } from "../../shared/logger";
 
-/** One think/act cycle, in the shape OpenManus's `Memory` holds. */
+/** One think/act cycle: the model's thought plus the calls it issued and their observations. */
 export interface ObservedStep {
   /** 1-based step number within the run. */
   step: number;
@@ -62,8 +63,17 @@ export interface TraceSummary {
   detections: number;
 }
 
-/** Identical assistant turns before a run counts as stuck (OpenManus default). */
+/** Identical assistant turns before a run counts as stuck. */
 export const DUPLICATE_THRESHOLD = 2;
+
+/**
+ * Identical action+observation cycles before a run counts as stuck.
+ *
+ * OpenHands' `StuckDetector` uses 4 for this pattern, and the number matters: 2
+ * would fire on a legitimate retry that merely returned the same page, while a
+ * genuine loop repeats far more often than that.
+ */
+export const STUCK_OBSERVATION_THRESHOLD = 4;
 
 /**
  * Hard ceiling on model rounds for ONE answer, however many extensions are
@@ -84,9 +94,9 @@ export const MAX_PROGRESS_EXTENSIONS = 3;
 export const EXTEND_MIN_REMAINING_MS = 25_000;
 
 /**
- * The strategy-change instruction, adapted from OpenManus's `handle_stuck_state`
- * to a single-reply operator: it must change approach AND, if the alternatives
- * are exhausted, answer with what it has rather than loop.
+ * The strategy-change instruction, adapted from OpenHands' stuck nudge to a
+ * single-reply operator: it must change approach AND, if the alternatives are
+ * exhausted, answer with what it has rather than loop.
  */
 export const STUCK_PROMPT =
   "لاحظتُ تكرار نفس السلوك دون تقدّم فعلي. غيّر الاستراتيجية الآن: " +
@@ -266,16 +276,56 @@ export class TaskTrace {
     return null;
   }
 
-  /** OpenManus `is_stuck()`: a repeated thought or a repeatedly failing call. */
+  /**
+   * The same SUCCESSFUL call, returning the same observation,
+   * `STUCK_OBSERVATION_THRESHOLD` steps in a row — OpenHands'
+   * `action_observation_loop`.
+   *
+   * The rules above only see FAILING calls, which is the cheaper stall: an error
+   * at least tells the model something is wrong. A call that succeeds and returns
+   * the same thing every time looks like progress in the transcript, produces no
+   * error to reflect on, and spends one provider request per round — the
+   * recorded way this assistant exhausts its per-model daily quota without
+   * answering.
+   *
+   * Deliberately narrow, so a working run is never flagged: every step in the
+   * window must issue exactly ONE call, with an identical signature and a
+   * non-empty identical observation. A run that reads something new each round
+   * has different observations and is never stuck.
+   */
+  private repeatingObservationTool(): string | null {
+    const n = STUCK_OBSERVATION_THRESHOLD;
+    if (this.steps.length < n) return null;
+    const window = this.steps.slice(-n);
+    // A multi-call step cannot be compared positionally across rounds without
+    // guessing an order the model may not have kept.
+    if (window.some((s) => s.toolCalls.length !== 1)) return null;
+
+    const first = window[0];
+    const signature = callSignature(first.toolCalls[0].name, first.toolCalls[0].args);
+    const observation = normalizeThought(first.results[0] ?? "");
+    if (!observation) return null;
+
+    for (const step of window.slice(1)) {
+      if (callSignature(step.toolCalls[0].name, step.toolCalls[0].args) !== signature) return null;
+      if (normalizeThought(step.results[0] ?? "") !== observation) return null;
+    }
+    return first.toolCalls[0].name;
+  }
+
+  /** OpenHands `StuckDetector`: a repeated thought, a failing loop, or a successful one. */
   isStuck(): boolean {
     return (
-      this.duplicateThoughtCount() >= DUPLICATE_THRESHOLD || this.repeatedFailureTool() !== null
+      this.duplicateThoughtCount() >= DUPLICATE_THRESHOLD ||
+      this.repeatedFailureTool() !== null ||
+      this.repeatingObservationTool() !== null
     );
   }
 
   /** Why the run is stuck, for logging — null when it is not. */
   stuckReason(): string | null {
     if (this.repeatedFailureTool()) return "repeated_failed_call";
+    if (this.repeatingObservationTool()) return "repeated_observation";
     if (this.duplicateThoughtCount() >= DUPLICATE_THRESHOLD) return "duplicate_response";
     return null;
   }

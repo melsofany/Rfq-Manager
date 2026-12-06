@@ -282,7 +282,7 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
   // Rounds actually allowed for THIS question. The last one still forbids tools
   // (see FORCE_ANSWER_ON_LAST_ROUND) so an answer is always produced.
   //
-  // This is a BUDGET, not a guillotine (OpenManus `max_steps` semantics): a run
+  // This is a BUDGET, not a guillotine (OpenHands' step cap): a run
   // that keeps producing real progress — the recorded failure is a resumable
   // census abandoned half-read — may be granted one extra round, up to
   // `HARD_MAX_STEPS`, while a run that is looping is stopped early by the
@@ -339,7 +339,7 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
   const learningLead = renderLearningLead({ memories, orgProfiles, vocabulary });
   // An explicit plan keeps a multi-step request on track: without it each round
   // re-decides the task from the recent transcript and the later steps are
-  // dropped (the OpenManus `PlanningFlow` discipline).
+  // dropped (OpenHands' `task_tracker` discipline).
   const taskPlan = planFor(userText);
   const taskRecord = newTaskRecord(userText, taskPlan);
   const planBlock = renderPlan(taskPlan);
@@ -693,7 +693,7 @@ async function runLegacyRounds(s: RunState): Promise<void> {
       break;
     }
 
-    // ── Stuck handling (OpenManus `is_stuck` / `handle_stuck_state`) ───────
+    // ── Stuck handling (OpenHands `StuckDetector` + the stuck nudge) ───────
     // The recorded "fails at many tasks" behaviour is the model re-issuing the
     // same failing call until the round budget is gone. Steer it once — change
     // approach, or answer with what it has — instead of letting it loop.
@@ -713,7 +713,7 @@ async function runLegacyRounds(s: RunState): Promise<void> {
       }
     }
 
-    // ── Progress-based budget extension (OpenManus `max_steps` is a budget) ─
+    // ── Progress-based budget extension (the step cap is a budget) ─────────
     // A run still producing NEW successful tool results may take one extra
     // round, so a multi-window census is not abandoned mid-read. Guarded by the
     // remaining budget and the hard cap so this can never loop on a dead run.

@@ -8,10 +8,11 @@
  * answer sends the agent down the wrong path — the recorded «بند مختلف تمامًا»
  * class of failure.
  *
- * This is the WhatsApp port of OpenManus' `AskHuman` tool, which returns
- * `input(...)` — a blocking console prompt that cannot exist in a chat product.
- * The control concept (the agent asks, then waits for a human answer) is
- * identical; the transport is WhatsApp interactive messages.
+ * A terminal agent gets this control from a blocking prompt (`input(...)`); a
+ * chat product has no stdin, so the question is sent as a message and the answer
+ * arrives later as its own webhook. The control concept (the agent asks, then
+ * waits for a human answer) is identical; the transport is WhatsApp interactive
+ * messages.
  *
  * Deliberately NARROW: a question the agent genuinely needs answered, never a
  * menu bolted onto every reply. `ask_user` is the only producer, and the prompt

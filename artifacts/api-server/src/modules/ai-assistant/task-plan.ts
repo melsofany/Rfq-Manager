@@ -1,18 +1,19 @@
 /**
- * An explicit task plan — the one idea worth taking from OpenManus.
+ * An explicit task plan — OpenHands' `task_tracker` discipline, without the tool.
  *
- * OpenManus runs a `PlanningFlow`: a plan is written down as STEPS, and the loop
- * executes step by step until none is left, instead of re-deciding the whole
- * task from the top on every round. Our loop had no memory of a plan, so a
- * multi-step request («اجمع أوامر الشراء … ثم قارن الأسعار … ثم اكتب تقرير»)
- * drifted: each round saw only the recent transcript and the later steps were
- * silently dropped — the operator experiences this as «مش بيكمّل المهمة».
+ * OpenHands gives its agent a `task_tracker`: the plan is written down as STEPS
+ * with a status each (`todo` / `in_progress` / `done`), and the agent works
+ * through them instead of re-deciding the whole task from the top on every
+ * round. Our loop had no memory of a plan, so a multi-step request («اجمع أوامر
+ * الشراء … ثم قارن الأسعار … ثم اكتب تقرير») drifted: each round saw only the
+ * recent transcript and the later steps were silently dropped — the operator
+ * experiences this as «مش بيكمّل المهمة».
  *
- * This is deliberately NOT the OpenManus Python runtime. Its agents drive a bash
- * sandbox, a browser and a filesystem, none of which this process can host, and
- * its planner spends a model call to produce a plan we can derive from the
- * router we already have. What we take is the DISCIPLINE: write the steps down,
- * execute them in order, report which one is done.
+ * This is deliberately NOT the OpenHands runtime. Its agent drives a sandbox
+ * (bash, a file editor, a browser), none of which this process can host, and its
+ * planner spends a model call to produce a plan we can derive from the router we
+ * already have. What we take is the DISCIPLINE: write the steps down, execute
+ * them in order, report which one is done.
  *
  * Pure and dependency-free, so the step accounting is unit-testable without a
  * database or a provider.
@@ -107,12 +108,11 @@ export function renderPlan(plan: TaskPlan): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The full loop: plan → execute → REVIEW → retry (OpenManus's PlanningFlow,
-// developed for Node).
+// The full loop: plan → execute → REVIEW → retry (OpenHands' task-tracker
+// discipline, developed for Node).
 //
-// OpenManus walks a plan step by step, but its `_mark_step_completed` trusts the
-// executor's own claim that the step is done. A step that produced an error is
-// therefore recorded as complete and the plan advances on a false premise —
+// A task tracker that trusts the executor's own claim that a step is done
+// records a failed step as complete and advances the plan on a false premise —
 // exactly the «capability that reports something other than what it did» family
 // this repository keeps re-learning. So the loop below REVIEWS each step against
 // its own evidence before advancing, and retries a step that failed for a

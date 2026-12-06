@@ -993,7 +993,7 @@ describe("AI assistant agent loop", () => {
     });
   });
 
-  // ── Task execution control (OpenManus-derived) ─────────────────────────────
+  // ── Task execution control (OpenHands-derived) ──────────────────────────────
   describe("task execution control", () => {
     it("steers the model after a tool call fails the same way twice", async () => {
       // The reported "fails at many tasks" loop: the model re-issues the SAME
