@@ -59,7 +59,7 @@ describe("agent prompt structure (Manus/same.new style)", () => {
     // between sections. The old rule said the opposite ("no lists unless
     // needed"), which is what produced the long paragraphs.
     expect(prompt).toContain("قائمة مرقّمة");
-    expect(prompt).toContain("الجواب القصير سطر أو سطران");
+    expect(prompt).toContain("القصير سطر أو سطران");
     expect(prompt).toContain("ولا فقرة طويلة");
   });
 

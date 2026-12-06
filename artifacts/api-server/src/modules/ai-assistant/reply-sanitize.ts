@@ -69,13 +69,34 @@ const PIPE = "[｜|]{1,2}";
  */
 const PIPE_MARKUP_RE = new RegExp(`<\\s*(\\/?)\\s*${PIPE}\\s*`, "g");
 const PIPE_CLOSE_RE = new RegExp(`\\s*${PIPE}\\s*>`, "g");
-const PIPE_BARE_RE = new RegExp(`(^|[^<\\w])${PIPE}\\s*(\\/?[\\w.-]+)\\s*${PIPE}`, "g");
+/**
+ * The BARE form (no angle brackets) is DeepSeek's control marker, and the model
+ * writes it with U+FF5C FULLWIDTH VERTICAL LINE.
+ *
+ * ASCII `|` must NOT be treated as a marker here. Ordinary prose uses it for
+ * markdown tables, and the previous `[｜|]` class rewrote every table the model
+ * produced: live, the operator received `| EDC | 77 | 402 |` as
+ * `<EDC> 77 <402>` — the numbers still there, the table destroyed, and the
+ * Arabic header (not matched by `[\w.-]+`) left behind, so the message read as
+ * garbled data. A table is content; a control marker is mechanism.
+ */
+const PIPE_BARE_RE = new RegExp(`｜{1,2}\\s*(\\/?[\\w.-]+)\\s*｜{1,2}`, "g");
+
+/**
+ * The ASCII spelling is still honoured, but only when the word inside is a real
+ * marker name — so `||tool_calls||` is stripped while `| EDC | 77 |` is content.
+ */
+const PIPE_BARE_ASCII_RE = new RegExp(
+  `(^|[^<\\w])\\|\\s*(\\/?(?:tool_calls?|function_calls?|invoke|parameter|tool_use))\\s*\\|`,
+  "gi",
+);
 
 function normalizePipeMarkup(text: string): string {
   return text
     .replace(PIPE_MARKUP_RE, "<$1")
     .replace(PIPE_CLOSE_RE, ">")
-    .replace(PIPE_BARE_RE, "$1<$2>");
+    .replace(PIPE_BARE_RE, "<$1>")
+    .replace(PIPE_BARE_ASCII_RE, "$1<$2>");
 }
 
 /**
