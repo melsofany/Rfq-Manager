@@ -63,6 +63,16 @@ describe("agent prompt structure (Manus/same.new style)", () => {
     expect(prompt).toContain("ولا فقرة طويلة");
   });
 
+  it("distinguishes customer pricing from a supplier quote", () => {
+    // Live: «كام طلب اتسعر» was answered with the count of requests that have a
+    // SUPPLIER offer, which is a different number (11 vs 7 on last week's data).
+    // The prompt must name the column that means "we gave the customer a price".
+    expect(prompt).toContain("«اتسعر للعميل» ≠ «عرض مورد»");
+    expect(prompt).toContain("customer_rfq_items.unit_price > 0");
+    // And it must forbid narrating a fetch plan instead of answering.
+    expect(prompt).toContain("ممنوع سرد خطة جلب");
+  });
+
   it("requires the reasoning to follow from the evidence", () => {
     // Random / illogical answers are a REASONING failure, not a data one: the
     // model filled a gap with a plausible sentence. The check is stated before
