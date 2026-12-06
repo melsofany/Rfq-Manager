@@ -28,6 +28,7 @@ import {
 } from "@workspace/db";
 import { and, or, ilike, eq, desc, inArray } from "drizzle-orm";
 import { breakerAllow, breakerRecord } from "./guardrails";
+import { normalizeUiRequest, type UiRequest } from "./agent-ui";
 import type { SQL, AnyColumn } from "drizzle-orm";
 import {
   TABLES,
@@ -159,6 +160,12 @@ export interface ToolContext {
    */
   approvedEffects?: Array<"read" | "write" | "send">;
   outbox: OutboxAttachment[];
+  /**
+   * When present, the run asked the operator a question with tappable
+   * choices. The handler sends them and the answer arrives as a later
+   * message; the agent must not keep working on an unconfirmed premise.
+   */
+  ui?: UiRequest[];
   /**
    * When provided, a data tool records its real row count / totals / cuts here.
    *
@@ -2886,6 +2893,37 @@ async function executeToolInner(
                 : "po",
         };
         return launchCensusJob(ctx, scanArgs, String(args.question ?? "") || "حصر بنود البريد");
+      }
+      case "ask_user": {
+        // A question is the ONLY producer of interactive UI. Validated here
+        // rather than trusted: a model that sends one option, or none, has not
+        // asked a choice, and rendering it as buttons would be a dead end.
+        const request = normalizeUiRequest({ body: args.question, options: args.options });
+        if (!request) {
+          return {
+            ok: false,
+            error:
+              "سؤال غير صالح: اكتب نص السؤال وخيارين على الأقل (من 2 إلى 10)، كل خيار ≤ 24 حرفًا.",
+          };
+        }
+        if (!ctx.ui) {
+          return {
+            ok: false,
+            error: "واجهة الخيارات غير متاحة في هذا التشغيل — اطرح السؤال نصًّا.",
+          };
+        }
+        ctx.ui.push(request);
+        return {
+          ok: true,
+          data: {
+            asked: true,
+            question: request.body,
+            options: request.options.map((o) => o.label),
+            note:
+              "تم عرض السؤال على المدير كخيارات قابلة للضغط. لا تُكمل المهمة الآن ولا تُنفّذ أي خطوة " +
+              "بناءً على اختيار لم يصلك: أنهِ دورك، وسيصل اختياره في رسالة تالية.",
+          },
+        };
       }
       default:
         // A hallucinated tool name is invisible without this log — the model

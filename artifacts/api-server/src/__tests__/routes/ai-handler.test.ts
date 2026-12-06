@@ -28,10 +28,12 @@ vi.mock("../../modules/ai-assistant/agent", () => ({
 const downloadInboundMedia = vi.fn();
 const sendWhatsAppText = vi.fn();
 const sendWhatsAppDocument = vi.fn();
+const sendWhatsAppChoices = vi.fn();
 vi.mock("../../modules/communications/service", () => ({
   downloadInboundMedia: (...a: unknown[]) => downloadInboundMedia(...a),
   sendWhatsAppText: (...a: unknown[]) => sendWhatsAppText(...a),
   sendWhatsAppDocument: (...a: unknown[]) => sendWhatsAppDocument(...a),
+  sendWhatsAppChoices: (...a: unknown[]) => sendWhatsAppChoices(...a),
 }));
 
 const { handleAiAssistantMessage, pendingAiAssistantWork } =

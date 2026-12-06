@@ -993,7 +993,7 @@ describe("AI assistant agent loop", () => {
     });
   });
 
-  // ── Task execution control (OpenManus-derived) ─────────────────────────────
+  // ── Task execution control (OpenHands-derived) ──────────────────────────────
   describe("task execution control", () => {
     it("steers the model after a tool call fails the same way twice", async () => {
       // The reported "fails at many tasks" loop: the model re-issues the SAME
@@ -1116,6 +1116,37 @@ describe("AI assistant agent loop", () => {
       expect(m.task).toBeDefined();
       expect(m.task?.steps).toBe(0);
       expect(m.task?.steers).toBe(0);
+    });
+  });
+
+  describe("tappable questions", () => {
+    it("ends the turn when the agent asks the operator a question", async () => {
+      inserts.length = 0;
+      chatCompletion.mockResolvedValueOnce({
+        content: null,
+        finishReason: "tool_calls",
+        toolCalls: [
+          { id: "c1", type: "function", function: { name: "ask_user", arguments: "{}" } },
+        ],
+      });
+      // The real tool pushes onto ctx.ui; the mocked executor reproduces that.
+      executeTool.mockImplementationOnce(async (_n: string, _a: unknown, ctx: any) => {
+        ctx.ui.push({ id: "q1", body: "أي مورد تقصد؟", options: [{ label: "أ" }, { label: "ب" }] });
+        return { ok: true, data: { asked: true } };
+      });
+
+      const { runAgent } = await import("../../modules/ai-assistant/agent");
+      const out = await runAgent({ phone: "2010", text: "أي مورد؟" });
+
+      // ONE round: the answer arrives as a later message, so continuing would
+      // spend quota on work the operator has not confirmed.
+      expect(chatCompletion).toHaveBeenCalledTimes(1);
+      expect(out.ui).toHaveLength(1);
+      // The question IS the reply — an empty text must not be sent as well.
+      expect(out.reply).toBe("");
+      // And history must record what was ASKED, or the next turn («اخترت: …»)
+      // arrives with no question to answer.
+      expect(inserts[1].content).toContain("أي مورد تقصد؟");
     });
   });
 });

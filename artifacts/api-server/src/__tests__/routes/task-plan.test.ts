@@ -8,9 +8,10 @@ import {
 } from "../../modules/ai-assistant/task-plan";
 
 /**
- * The planning discipline taken from OpenManus: a multi-step request is written
- * down as STEPS and executed in order. Without it each round re-decided the task
- * from the recent transcript and the later steps were dropped.
+ * The planning discipline taken from OpenHands' `task_tracker`: a multi-step
+ * request is written down as STEPS and executed in order. Without it each round
+ * re-decided the task from the recent transcript and the later steps were
+ * dropped.
  */
 describe("task plan", () => {
   it("orders gather → compare → report", () => {

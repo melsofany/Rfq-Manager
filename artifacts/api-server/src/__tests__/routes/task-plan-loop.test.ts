@@ -11,10 +11,10 @@ import {
 } from "../../modules/ai-assistant/task-plan";
 
 /**
- * The OpenManus PlanningFlow discipline, with the review step OpenManus lacks:
- * its `_mark_step_completed` trusts the executor's claim, so a step that FAILED
- * advances the plan on a false premise. Here a step is done only when it
- * produced evidence and no unrecovered error.
+ * The OpenHands task-tracker discipline, with the review step it lacks: a
+ * tracker that trusts the executor's claim advances the plan on a false premise
+ * when a step FAILED. Here a step is done only when it produced evidence and no
+ * unrecovered error.
  */
 describe("plan → execute → review → retry", () => {
   it("marks a step done only when it produced evidence", () => {

@@ -888,6 +888,42 @@ export function toolDefinitions(ctx: ToolContext): ToolDefinition[] {
     {
       type: "function",
       function: {
+        name: "ask_user",
+        description:
+          "اعرض على المدير سؤالًا قصيرًا بخيارات جاهزة للضغط (أزرار/قائمة) بدل أن يكتب الإجابة. " +
+          "استخدمها فقط عندما يتوقف الجواب فعلًا على اختيار لا يمكن استنتاجه من البيانات: أي مورد يقصد، " +
+          "أي فترة، أي أمر شراء، أي بند من بين عدة متشابهة. " +
+          "ممنوع استخدامها للتحية، أو لتأجيل التنفيذ، أو في كل رسالة — نفّذ أولًا، واسأل عند الالتباس الحقيقي فقط. " +
+          "ضع كل السياق اللازم داخل question (نص الرد لا يُرسل منفصلًا عند السؤال). " +
+          "الخيارات من 2 إلى 10، وكل خيار كائن { label } بعنوان قصير ≤ 24 حرفًا (والوصف اختياري). " +
+          "بعد استدعائها لا تُكمل المهمة: أنهِ دورك وانتظر اختياره.",
+        parameters: {
+          type: "object",
+          properties: {
+            question: {
+              type: "string",
+              description: "نص السؤال كاملًا مع أي سياق يحتاجه المدير ليختار.",
+            },
+            options: {
+              type: "array",
+              description: "من 2 إلى 10 خيارات.",
+              items: {
+                type: "object",
+                properties: {
+                  label: { type: "string", description: "عنوان قصير ≤ 24 حرفًا" },
+                  description: { type: "string", description: "سطر توضيحي اختياري ≤ 72 حرفًا" },
+                },
+                required: ["label"],
+              },
+            },
+          },
+          required: ["question", "options"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "describe_schema",
         description:
           "اقرأ بنية قاعدة البيانات الحقيقية: بدون table تعيد قائمة الجداول، ومع table تعيد أعمدته وأنواعها. " +

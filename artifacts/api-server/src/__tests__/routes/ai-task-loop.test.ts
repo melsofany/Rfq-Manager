@@ -1,5 +1,5 @@
 /**
- * Task-execution control (OpenManus-derived).
+ * Task-execution control (OpenHands-derived).
  *
  * These tests pin the behaviour that makes a multi-step run durable rather than
  * a fixed number of blind rounds: a repeated failing call is detected and
@@ -18,6 +18,7 @@ import {
   normalizeThought,
   steeringMessage,
   DUPLICATE_THRESHOLD,
+  STUCK_OBSERVATION_THRESHOLD,
   HARD_MAX_STEPS,
   EXTEND_MIN_REMAINING_MS,
   type ObservedStep,
@@ -94,6 +95,78 @@ describe("TaskTrace — stuck detection", () => {
     t.record(step(2, "t2", [{ name: "search_database", args: { q: "x" } }], ['{"ok":true}']));
     expect(t.isStuck()).toBe(false);
     expect(t.hasProgress).toBe(true);
+  });
+});
+
+describe("TaskTrace — the SUCCESSFUL loop (OpenHands action_observation_loop)", () => {
+  const loop = (n: number, observation: string) => {
+    const t = new TaskTrace();
+    for (let i = 1; i <= n; i++) {
+      t.record(
+        step(i, `محاولة ${i}`, [{ name: "search_database", args: { q: "PO 26" } }], [observation]),
+      );
+    }
+    return t;
+  };
+
+  it("flags the same call returning the SAME observation four times", () => {
+    // The expensive stall: nothing errors, the transcript looks productive, and
+    // each round spends a provider request. Only the observation reveals it.
+    expect(STUCK_OBSERVATION_THRESHOLD).toBe(4);
+    const t = loop(STUCK_OBSERVATION_THRESHOLD, '{"ok":true,"data":[{"id":1}]}');
+    expect(t.isStuck()).toBe(true);
+    expect(t.stuckReason()).toBe("repeated_observation");
+  });
+
+  it("does not flag three repeats (below OpenHands' threshold)", () => {
+    expect(loop(STUCK_OBSERVATION_THRESHOLD - 1, '{"ok":true}').isStuck()).toBe(false);
+  });
+
+  it("never flags a run that reads something NEW each round", () => {
+    // A resumable census pages through different windows; identical calls with
+    // different observations are progress, not a loop.
+    const t = new TaskTrace();
+    for (let i = 1; i <= STUCK_OBSERVATION_THRESHOLD; i++) {
+      t.record(
+        step(
+          i,
+          `صفحة ${i}`,
+          [{ name: "scan_email_items", args: { skip: 0 } }],
+          [`{"page":${i},"items":[]}`],
+        ),
+      );
+    }
+    expect(t.isStuck()).toBe(false);
+  });
+
+  it("grants no extra round for a successful loop", () => {
+    const t = new TaskTrace();
+    for (let i = 1; i <= STUCK_OBSERVATION_THRESHOLD; i++) {
+      t.record(
+        step(i, `t${i}`, [{ name: "scan_email_items", args: {} }], ['{"page":1,"items":[]}']),
+      );
+    }
+    expect(t.stuckReason()).toBe("repeated_observation");
+    // A loop is not "more work remains", so the budget extension must not fire.
+    expect(t.canExtend(1, EXTEND_MIN_REMAINING_MS + 1, false)).toBe(false);
+  });
+
+  it("does not compare multi-call steps positionally", () => {
+    const t = new TaskTrace();
+    for (let i = 1; i <= STUCK_OBSERVATION_THRESHOLD; i++) {
+      t.record(
+        step(
+          i,
+          `t${i}`,
+          [
+            { name: "search_database", args: { q: "a" } },
+            { name: "count_database", args: { table: "x" } },
+          ],
+          ['{"ok":true}', '{"ok":true}'],
+        ),
+      );
+    }
+    expect(t.isStuck()).toBe(false);
   });
 });
 

@@ -21,7 +21,7 @@
  *    hardened against (one exhausted model and every message goes unanswered);
  *  - tools are the existing registry (`toolDefinitions` / `executeTool`), so
  *    there is no second implementation to drift;
- *  - control flow is the shared `TaskTrace` (OpenManus-style stuck detection and
+ *  - control flow is the shared `TaskTrace` (OpenHands-style stuck detection and
  *    budget extension), so the dashboard reads the same numbers either way;
  *  - it reports the RAW tool exchanges, so `agent.ts` derives grounding, numeric
  *    aggregates and claim checks in ONE place.
@@ -486,7 +486,24 @@ export async function runToolLoop(opts: {
         results: outcomes.map((o) => o.ledgerText),
       });
 
-      // ── Stuck handling (OpenManus `is_stuck` / `handle_stuck_state`) ───────
+      // ── The agent asked the operator a question ────────────────────────────
+      // A question ENDS the turn: the answer arrives as a separate message, so
+      // continuing would spend quota on work the operator has not confirmed and
+      // could answer the wrong branch of the choice. The handler sends the
+      // choices; any prose here is suppressed by it.
+      //
+      // Detected from the OUTCOME (a successful `ask_user`) rather than from a
+      // callback so the engine stays independent of the caller's context — and a
+      // FAILED ask_user must not end the run, since nothing was shown.
+      const askedOperator = outcomes.some(
+        (o) => o.call.function.name === "ask_user" && !o.raw.startsWith("ERROR:"),
+      );
+      if (askedOperator) {
+        finalText = result.content?.trim() || "";
+        break;
+      }
+
+      // ── Stuck handling (OpenHands `StuckDetector` + the stuck nudge) ───────
       // The recorded "fails at many tasks" behaviour is the model re-issuing the
       // same failing call until the round budget is gone. Steer it once — change
       // approach, or answer with what it has — instead of letting it loop.
@@ -543,7 +560,7 @@ export async function runToolLoop(opts: {
         });
       }
 
-      // ── Progress-based budget extension (OpenManus `max_steps` is a budget) ─
+      // ── Progress-based budget extension (the step cap is a budget) ─────────
       // A run whose latest tool EXPLICITLY reported more work is granted one more
       // round, so a multi-window census is not abandoned mid-read. Guarded by the
       // remaining budget and the hard cap so this can never loop on a dead run.

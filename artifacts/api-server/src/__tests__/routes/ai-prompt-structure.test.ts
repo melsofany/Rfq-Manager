@@ -26,6 +26,7 @@ describe("agent prompt structure (Manus/same.new style)", () => {
     for (const tag of [
       "agent_loop",
       "action_rules",
+      "reasoning",
       "communication_rules",
       "source_selection",
       "counting_rules",
@@ -50,6 +51,26 @@ describe("agent prompt structure (Manus/same.new style)", () => {
     // The rule is about what the OPERATOR sees — the prompt itself still has to
     // name the tools (see the drift test below).
     expect(prompt).toContain("لا تذكر أسماء الأدوات للمدير");
+  });
+
+  it("requires ordered, numbered replies when the answer has several parts", () => {
+    // The operator asked for replies that read as a structured answer, not a
+    // wall of prose: numbered for steps/order, bullets for facts, a blank line
+    // between sections. The old rule said the opposite ("no lists unless
+    // needed"), which is what produced the long paragraphs.
+    expect(prompt).toContain("قائمة مرقّمة");
+    expect(prompt).toContain("الجواب القصير سطر أو سطران");
+    expect(prompt).toContain("ولا فقرة طويلة");
+  });
+
+  it("requires the reasoning to follow from the evidence", () => {
+    // Random / illogical answers are a REASONING failure, not a data one: the
+    // model filled a gap with a plausible sentence. The check is stated before
+    // the answer is written, and the consistency rules are what make it
+    // verifiable rather than aspirational.
+    expect(prompt).toContain("كل استنتاج يتبع من نتيجة أداة");
+    expect(prompt).toContain("المجموع يساوي صفوفه");
+    expect(prompt).toContain("فقل ما ينقصك بدل إجابة معقولة الشكل");
   });
 
   it("still names the concrete tools and parameters (PR #200 regression)", () => {
@@ -122,5 +143,13 @@ describe("act-first and context-free messages", () => {
     // answer to a question that was never put.
     expect(prompt).toContain("ممنوع الإجابة عن سؤال لم يُطرح");
     expect(prompt).toContain("رسالة بلا سياق");
+  });
+
+  it("names the ask_user capability and bounds when it may be used", () => {
+    // The buttons are useless if the prompt never names the tool, and harmful
+    // if it invites a menu on every reply. Both halves are asserted.
+    expect(prompt).toContain("ask_user");
+    expect(prompt).toContain("الالتباس الحقيقي فقط");
+    expect(prompt).toContain("لا في كل رسالة");
   });
 });

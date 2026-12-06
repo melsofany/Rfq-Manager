@@ -70,6 +70,10 @@ const TOOL_EFFECTS: Record<string, ToolEffect> = {
   classify_document_number: "read",
   recall_memory: "read",
   job_status: "read",
+  // Asking the operator is observation, not action: it transmits a question to
+  // the person who asked for the work, never to a third party. Classifying it
+  // `send` would make the assistant unable to clarify anything.
+  ask_user: "read",
   // `generate_pdf` builds a file but sends nothing — delivery is a separate,
   // classified act. Treating it as `send` would block report generation.
   generate_pdf: "write",

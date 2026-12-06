@@ -50,7 +50,7 @@ export interface RequestMetrics {
    */
   confidence?: Confidence;
   /**
-   * Task-execution trace (OpenManus-derived control flow): steps taken, tool
+   * Task-execution trace (OpenHands-derived control flow): steps taken, tool
    * errors, how often the run was steered out of a loop or granted an extra
    * round. The "assistant fails at many tasks" reports are execution problems,
    * and without these numbers a stall is only visible by reading logs.

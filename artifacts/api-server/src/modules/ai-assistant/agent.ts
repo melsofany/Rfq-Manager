@@ -23,6 +23,7 @@ import {
   type OutboxAttachment,
 } from "./tools";
 import { entityVocabulary, findUnknownEntityNames, type EntityName } from "./db-tools";
+import { renderOptionsAsText, type UiRequest } from "./agent-ui";
 import { loadOrgProfiles, renderOrgProfilesBlock, type OrgProfile } from "./org-profiles";
 import { routeQuestion, routeHint, DEEP_MAX_ROUNDS } from "./router";
 import { hasSourceState, recoverSourceState, resolveSourceChoice } from "./source-choice";
@@ -203,6 +204,12 @@ export interface AgentInput {
 export interface AgentOutput {
   reply: string;
   attachments: OutboxAttachment[];
+  /**
+   * A question the run wants to ask with tappable choices. The handler sends
+   * it and the answer returns as a later message; `reply` is empty when this
+   * is set, because the question IS the reply.
+   */
+  ui?: UiRequest[];
 }
 
 /**
@@ -259,6 +266,7 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
     settings,
     phone: input.phone,
     outbox: [],
+    ui: [],
     deadline: runDeadline,
     // Data tools report their REAL row counts / totals / cuts here, so the run's
     // figures are observable rather than inferred from the model's summary. The
@@ -274,7 +282,7 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
   // Rounds actually allowed for THIS question. The last one still forbids tools
   // (see FORCE_ANSWER_ON_LAST_ROUND) so an answer is always produced.
   //
-  // This is a BUDGET, not a guillotine (OpenManus `max_steps` semantics): a run
+  // This is a BUDGET, not a guillotine (OpenHands' step cap): a run
   // that keeps producing real progress — the recorded failure is a resumable
   // census abandoned half-read — may be granted one extra round, up to
   // `HARD_MAX_STEPS`, while a run that is looping is stopped early by the
@@ -331,7 +339,7 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
   const learningLead = renderLearningLead({ memories, orgProfiles, vocabulary });
   // An explicit plan keeps a multi-step request on track: without it each round
   // re-decides the task from the recent transcript and the later steps are
-  // dropped (the OpenManus `PlanningFlow` discipline).
+  // dropped (OpenHands' `task_tracker` discipline).
   const taskPlan = planFor(userText);
   const taskRecord = newTaskRecord(userText, taskPlan);
   const planBlock = renderPlan(taskPlan);
@@ -675,7 +683,17 @@ async function runLegacyRounds(s: RunState): Promise<void> {
       results: outcomes.map((o) => o.content),
     });
 
-    // ── Stuck handling (OpenManus `is_stuck` / `handle_stuck_state`) ───────
+    // ── The agent asked the operator a question ─────────────────────────────
+    // A question ENDS the turn: the answer arrives as a separate message, so
+    // continuing would spend quota on work the operator has not confirmed and
+    // could answer the wrong branch of the choice. The handler sends the
+    // choices; any prose here is suppressed by it.
+    if (s.ctx.ui && s.ctx.ui.length > 0) {
+      s.finalText = result.content?.trim() || "";
+      break;
+    }
+
+    // ── Stuck handling (OpenHands `StuckDetector` + the stuck nudge) ───────
     // The recorded "fails at many tasks" behaviour is the model re-issuing the
     // same failing call until the round budget is gone. Steer it once — change
     // approach, or answer with what it has — instead of letting it loop.
@@ -695,7 +713,7 @@ async function runLegacyRounds(s: RunState): Promise<void> {
       }
     }
 
-    // ── Progress-based budget extension (OpenManus `max_steps` is a budget) ─
+    // ── Progress-based budget extension (the step cap is a budget) ─────────
     // A run still producing NEW successful tool results may take one extra
     // round, so a multi-window census is not abandoned mid-read. Guarded by the
     // remaining budget and the hard cap so this can never loop on a dead run.
@@ -989,7 +1007,8 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
     );
   }
   finalText = sanitized || "";
-  if (!finalText) {
+  const asked = s.ctx.ui && s.ctx.ui.length > 0 ? s.ctx.ui : null;
+  if (!finalText && !asked) {
     // A message that was ONLY markup describes a call it could not make. Saying
     // so is honest; sending an empty WhatsApp message is not possible, and
     // letting the markup through shows the operator the machinery.
@@ -1006,7 +1025,16 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
       ? `[ملف: ${s.input.document.filename || "ملف"}] ${s.userText}`.trim()
       : s.userText;
   await saveMessage(s.input.phone, "user", historyText);
-  await saveMessage(s.input.phone, "assistant", finalText, s.usedTools.length ? s.usedTools : null);
+  // When the turn ended on a question, the QUESTION is what the assistant said.
+  // Storing an empty turn would leave the next message («اخترت: …») with no
+  // question to answer — the model would see a bare choice out of context.
+  const askedHistory = asked ? asked.map(renderOptionsAsText).join("\n\n") : null;
+  await saveMessage(
+    s.input.phone,
+    "assistant",
+    askedHistory ?? finalText,
+    s.usedTools.length ? s.usedTools : null,
+  );
 
   // Record what this turn was about, so a follow-up can resolve «له/بتاعه».
   // Only explicitly-named entities are recorded (see inferStatePatch) and it is
@@ -1054,7 +1082,11 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
       "AI assistant: read-only mode — queued attachments not sent",
     );
   }
-  return { reply: finalText + footer, attachments };
+  // When the run asked a question, the question IS the reply: sending the
+  // model's prose as well would repeat it, and a provenance footer on a prompt
+  // reads as noise. The handler sends the choices (or their text fallback).
+  const ui = s.ctx.ui && s.ctx.ui.length > 0 ? s.ctx.ui : undefined;
+  return { reply: ui ? "" : finalText + footer, attachments, ui };
 }
 
 export async function runAgent(input: AgentInput): Promise<AgentOutput> {
@@ -1091,7 +1123,7 @@ export async function runAgent(input: AgentInput): Promise<AgentOutput> {
       await runLegacyRounds(s);
     }
 
-    if (!s.finalText) {
+    if (!s.finalText && !(s.ctx.ui && s.ctx.ui.length)) {
       s.finalText = exhaustedAnswer(s.usedTools);
     }
 

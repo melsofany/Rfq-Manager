@@ -1765,6 +1765,29 @@ export async function initDb(): Promise<void> {
         ON ai_assistant_task_log (created_at DESC);
     `);
 
+    // Questions asked with tappable WhatsApp options, waiting for an answer.
+    // Its OWN statement (statements in one client.query share an implicit
+    // transaction, so a sibling failure would roll this CREATE back silently).
+    // The answer arrives as a separate webhook — possibly after a restart — so
+    // the question must outlive the process that asked it.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS ai_assistant_pending_questions (
+        id TEXT PRIMARY KEY,
+        phone TEXT NOT NULL,
+        body TEXT NOT NULL,
+        options JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        expires_at TIMESTAMPTZ NOT NULL,
+        used_at TIMESTAMPTZ
+      );
+    `);
+    // The index is its OWN statement: a failure here must not roll back the
+    // CREATE above (statements inside one client.query share a transaction).
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS ai_assistant_pending_questions_phone_idx
+        ON ai_assistant_pending_questions (phone, created_at);
+    `);
+
     // The trial-run assurance: the agent reads and changes nothing. Its own
     // statement (a sibling failure would roll an ALTER back silently), and an
     // ADD COLUMN IF NOT EXISTS because the table already exists in production —

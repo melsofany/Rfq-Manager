@@ -11,9 +11,18 @@ import {
   downloadInboundMedia,
   sendWhatsAppText,
   sendWhatsAppDocument,
+  sendWhatsAppChoices,
 } from "../communications/service";
 import { findAuthorizedUser, loadSettings, isAiConfigured } from "./config";
 import { runAgent } from "./agent";
+import {
+  buildOptionPayload,
+  createPendingQuestion,
+  parseOptionPayload,
+  renderOptionsAsText,
+  resolvePendingQuestion,
+  type UiRequest,
+} from "./agent-ui";
 import { isQuotaError, isTimeoutError } from "./llm";
 import { capInput, checkRateLimit, noteInjection } from "./guardrails";
 
@@ -160,7 +169,33 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
 
     const payload: Parameters<typeof runAgent>[0] = { phone };
 
-    if (msg.type === "text") {
+    // A tap on a question the assistant asked: the chosen option IS the
+    // operator's next message. Resolved BEFORE the media branches so a tap is
+    // never mistaken for an unsupported message type.
+    const tapped = tappedOption(msg);
+    if (tapped) {
+      const resolution = await resolvePendingQuestion(phone, tapped.questionId);
+      // A redelivered tap (Meta retries a webhook it could not ack) must not run
+      // the agent a second time. Silence is the correct response.
+      if (resolution.status === "used") return;
+      if (resolution.status !== "ok" || !resolution.question) {
+        await sendWhatsAppText(
+          phone,
+          resolution.status === "expired"
+            ? "انتهت صلاحية هذا الاختيار. اكتب طلبك من جديد وسأسألك مرة أخرى إن لزم."
+            : "لم أعد أجد السؤال المرتبط بهذا الاختيار. اكتب طلبك من جديد.",
+        );
+        return;
+      }
+      const option = resolution.question.options[tapped.index];
+      if (!option) {
+        await sendWhatsAppText(phone, "هذا الخيار لم يعد موجودًا. اكتب طلبك من جديد.");
+        return;
+      }
+      // Stated as a choice so the transcript reads correctly: the question is
+      // already the previous assistant turn, so «اخترت: X» answers it.
+      payload.text = `اخترت: ${option.label}`;
+    } else if (msg.type === "text") {
       payload.text = text;
     } else if (msg.type === "image" || msg.type === "sticker") {
       if (msg.image?.id) {
@@ -199,7 +234,17 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
     }
 
     const result = await runAgent(payload);
-    await sendWhatsAppText(phone, result.reply);
+
+    if (result.ui && result.ui.length > 0) {
+      // A question replaces the text reply: the question IS the answer, and the
+      // model's prose would only repeat it. `readOnlyMode` is carried in so the
+      // trial switch degrades to plain text instead of interactive payloads.
+      for (const question of result.ui) {
+        await deliverQuestion(phone, question, settings.readOnlyMode);
+      }
+    } else {
+      await sendWhatsAppText(phone, result.reply);
+    }
 
     for (const att of result.attachments) {
       try {
@@ -232,6 +277,42 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
       /* ignore */
     }
   }
+}
+
+/** The payload of a tapped interactive element, if it is one of ours. */
+function tappedOption(msg: WaInboundMessage): { questionId: string; index: number } | null {
+  const payload =
+    msg.interactive?.button_reply?.id ?? msg.interactive?.list_reply?.id ?? msg.button?.payload;
+  return parseOptionPayload(payload);
+}
+
+/**
+ * Delivers a question with tappable answers.
+ *
+ * The question is stored BEFORE it is sent: a button whose answer cannot be
+ * resolved is worse than no button. A storage failure — or read-only mode,
+ * where nothing interactive leaves the process — falls back to plain text with
+ * the options numbered, which the operator can always answer by typing.
+ */
+async function deliverQuestion(
+  phone: string,
+  request: UiRequest,
+  readOnlyMode: boolean,
+): Promise<void> {
+  if (!readOnlyMode) {
+    try {
+      await createPendingQuestion(phone, request);
+      const options = request.options.map((option, index) => ({
+        ...option,
+        payload: buildOptionPayload(request.id, index),
+      }));
+      await sendWhatsAppChoices(phone, request.body, options);
+      return;
+    } catch (err) {
+      logger.warn({ err, phone }, "AI assistant: sending tappable choices failed — using text");
+    }
+  }
+  await sendWhatsAppText(phone, renderOptionsAsText(request));
 }
 
 /**

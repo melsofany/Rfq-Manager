@@ -2299,23 +2299,33 @@ import list grows. Prefer `vi.hoisted` when the mock factory needs shared state.
   providers present in the chain with their own endpoint + key). **911 api-server
   tests** pass; tsc + repo-wide prettier + api-server build clean.
 
-## OpenManus-derived task execution layer (feat/ai-openmanus-task-loop)
+## OpenHands-derived task execution layer (feat/ai-task-loop)
 
 The operator reported the assistant «بيفشل في تنفيذ الكثير من المهام» — it failed at
 many tasks. The hand-rolled loop gave the model a fixed number of rounds and then
 abandoned the turn: it repeated the same failing tool call until the budget was gone,
 never reflected on a tool error, and the operator got either a bare timeout or an
 answer built on the one result it did get. `task-loop.ts` ports the execution-control
-ideas from **OpenManus** (https://github.com/FoundationAgents/OpenManus) — the agent
-framework, not a dependency: Node cannot install the Python package, so the *patterns*
-are reimplemented, which also keeps the WhatsApp reply inside one 150s budget.
+design of the **OpenHands** agent (https://github.com/OpenHands/software-agent-sdk —
+`openhands-sdk/.../conversation/stuck_detector.py` and its TypeScript twin in
+`clients/typescript/src/conversation/stuck-detector.ts`) — the design, not a
+dependency: its runtime is a Python agent-server driving a sandbox, so the *patterns*
+are reimplemented in Node, which also keeps the WhatsApp reply inside one 150s budget.
 
-- **Stuck detection** (`BaseAgent.is_stuck`, `handle_stuck_state`): a duplicate
-  assistant thought (`DUPLICATE_THRESHOLD` = 2, whitespace-normalised) OR the same
-  `(tool, canonical args)` returning an error ≥ 2× counts as stuck. On the first
-  detection the run is **steered ONCE** with a strategy-change instruction
-  (`STUCK_PROMPT`); a repeated FAILING call additionally names the tool
+- **Stuck detection** (`StuckDetector`): a duplicate assistant thought
+  (`DUPLICATE_THRESHOLD` = 2, whitespace-normalised), the same `(tool, canonical
+  args)` returning an error ≥ 2×, **or the same successful call returning the SAME
+  observation 4× in a row** (`STUCK_OBSERVATION_THRESHOLD`, OpenHands'
+  `action_observation_loop`). That last one is the expensive stall: nothing errors,
+  the transcript looks productive, and every round spends a provider request — it is
+  how the assistant burned its per-model daily quota without answering. It is
+  deliberately narrow (single-call steps only, identical signature AND identical
+  non-empty observation) so a run reading something new each round is never flagged.
+  On the first detection the run is **steered ONCE** with a strategy-change
+  instruction (`STUCK_PROMPT`); a repeated FAILING call additionally names the tool
   (`errorCorrectionPrompt`). One steer only — an open loop would spend the day's quota.
+  An extension is granted for `repeated_failed_call` only; `repeated_observation` and
+  `duplicate_response` are stalls and get no extra round.
 - **Budget is a budget, not a guillotine** (`max_steps` semantics): the planned rounds
   come from the router, and ONE extra round may be granted — **only when a tool result
   explicitly reported more work remains** (`hasPendingWork`: `isComplete:false` /
@@ -6281,3 +6291,59 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
 - **البيانات التجريبية الحالية ليست مستندات**: صور السجل التجاري في الإنتاج هي
   صورة دفتر وفأرة (تحقّق بصري). النموذج بلّغ «غير مقروء» بصدق — وهو السلوك
   الصحيح. اختُبر الاستخراج على مستند مُولَّد بقيم معروفة فاستخرج الأربعة كلها.
+
+## أزرار الاختيار في الواتساب — السؤال يُسأل مرة، والاختيار يعود كرسالة (feat/ai-interactive-choices)
+
+طلب المشغّل: «أضف قدرة عرض أزرار تفاعلية في الواجهة — لا عند الضرورة فقط، بل كميزة
+عامة متطورة». الميزة موجودة، لكن **بحدّ**: السؤال يُعرض عندما يتوقف الجواب على
+اختيار لا يُستنتج، لا في كل رسالة — وهذا الحدّ هو الفرق بين مساعد ينفّذ ومساعد
+يستجوب.
+
+- **`ask_user` هي المنتج الوحيد للواجهة.** أداة واحدة في السجل، مصنّفة `read`
+  (تسأل المدير نفسه، لا طرفًا ثالثًا)، ومتاحة في كل نطاق عمل — بما في ذلك نطاق
+  البريد المكتوب يدويًا، وإلا لتعذّر توضيح سؤال بريدي.
+- **`agent-ui.ts`**: `normalizeUiRequest` يرفض أقل من خيارين (خيار واحد ليس
+  اختيارًا)، والوضعيات تُقصّ إلى حدّ ميتا لكل عنصر — **`20` حرفًا للزر و`24`
+  للصف**. عنوان 24 حرفًا صالح في قائمة و**مرفوض** في زر؛ بدون قصّه يفشل الإرسال
+  بصمت.
+- **الحالة تُحفظ قبل الإرسال** (`ai_assistant_pending_questions`): الجواب يصل
+  كـwebhook منفصل، وربما بعد إعادة نشر — زرّ بلا صفّ قابل للحل هو زر ميت. وفشل
+  الحفظ (أو وضع القراءة فقط) يتحوّل إلى **نص مرقّم** يمكن الإجابة عليه بالكتابة.
+- **`used_at` لا حذف**: ميتا تعيد إرسال webhook لم تستطع تأكيده، و`used_at` في نفس
+  عبارة القراءة يجعل التكرار صامتًا بدل تشغيل الوكيل مرتين.
+- **`aiopt:<id>:<index>`** حمولة الزر؛ `parseOptionPayload` يرفض أي حمولة ليست لنا
+  فلا تُقرأ أزرار بوت المندوب كإجابة على سؤال المساعد.
+- **السؤال يُنهي الدور.** المحرّك (`engine.ts`) يتوقف عند `ask_user` **ناجحة**؛
+  والكشف من **النتيجة** لا من سياق المتصل. و`ask_user` الفاشلة لا تُنهي التشغيل،
+  لأن شيئًا لم يُعرض.
+- **التاريخ يُحفظ نصًّا**: الرسالة المحفوظة للمساعد هي السؤال نفسه، وإلا وصل
+  «اخترت: …» بلا سؤال يجيبه النموذج.
+- **درس متكرر أُصيب به هنا**: أول تنفيذ وضع التوقّف في `runLegacyRounds` — وهي
+  **دالة لا تُنفَّذ** (المحرّك الموحّد هو المسار الحيّ). الاختبار الذي يمرّ على مسار
+  لا يعمل يبدو آمنًا وهو مكشوف. الحارس الحقيقي هو الذي **يفشل** عند تعطيل الإيقاف
+  في `engine.ts` (تم التحقق).
+- الاختبارات: `ai-interactive-ui.test.ts` (21)، `ai-interactive-handler.test.ts`
+  (7)، `whatsapp-choices.test.ts` (3 — تقيس كائنات المكتبة **الحقيقية**)، وحالة
+  نهاية الدور في `ai-agent.test.ts`. **2789 اختبار api-server** يمر؛ tsc للـlibs
+  والـapi-server والـportal + prettier على كل المستودع + البناءان نظيفة.
+
+## شكل الرد ومنطقه — قاعدتان في البرومبت لا في الكود (feat/ai-reply-shape-and-reasoning)
+
+طلب المشغّل: ردود المساعد «منسّقة ومرتّبة ومرقّمة إذا احتاجت»، وأن يستخدم «منطقه»
+لتجنّب الردود العشوائية وغير المنطقية.
+
+- **`<communication_rules>` كانت تقول العكس**: «بلا حشو ولا قوائم إلا عند الحاجة أو
+  عند طلب تقرير» — وهي التي أنتجت الفقرات الطويلة. الآن: الجواب القصير سطر أو
+  سطران، و**قائمة مرقّمة** للخطوات والترتيب، ونقاط للمعلومات، وسطر فارغ بين
+  الأقسام، وعنوان قصير للأجزاء — ولا فقرة طويلة.
+- **`<reasoning>` قسم جديد** (قبل `verify_before_answer`): افهم المطلوب أولًا، وكل
+  استنتاج يتبع من نتيجة أداة، ولا ملء فراغ بافتراض، وإن كانت البيانات لا تجيب
+  فقل ما ينقصك بدل إجابة معقولة الشكل، وراجع الاتساق (المجموع = صفوفه، النطاق =
+  نطاق السؤال)، وقراءتان محتملتان ⇒ أجب الأرجح واذكر الافتراض في سطر.
+- **البرومبت ميزانية**: أُضيف القسمان مقابل حذف **تكرار حقيقي** لا مقابل رفع السقف —
+  نقطة تكرار الأداة في `agent_loop`، وإعادة صياغة «لا تعدّل بيانات» في
+  `error_handling` (مغطّاة في `hard_limits`)، و«لا تخترع حقولًا» في `action_rules`
+  (مغطّاة في «البرهان قبل الحكم»)، و«لا تَعِد بخطوة قادمة» في `capabilities`
+  (مغطّاة في `communication_rules`). النصّ يبقى **تحت 10,000** حرف.
+- **`ai-prompt-structure.test.ts` +2**: وجود `<reasoning>`، وقواعد الشكل، والاتساق —
+  **الثلاثة تفشل** عند حذفها (تم التحقق فعليًا)، فالحارس يقيس السلوك لا وجود ملف.
