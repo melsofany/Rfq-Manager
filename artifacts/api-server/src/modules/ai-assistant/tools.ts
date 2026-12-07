@@ -148,6 +148,8 @@ export interface OutboxAttachment {
   buffer: Buffer;
   filename: string;
   mimeType: string;
+  /** The tool that queued it. Read-only mode lets through only `generate_pdf`. */
+  origin?: string;
 }
 
 export interface ToolContext {
@@ -2486,7 +2488,7 @@ async function executeToolInner(
           source: args.source ? String(args.source) : null,
         });
         const filename = `${String(args.filename || "report").replace(/[^\w\u0600-\u06FF.-]/g, "_")}.pdf`;
-        ctx.outbox.push({ buffer, filename, mimeType: "application/pdf" });
+        ctx.outbox.push({ buffer, filename, mimeType: "application/pdf", origin: "generate_pdf" });
         return { ok: true, data: { generated: true, filename, bytes: buffer.length } };
       }
       case "learn_organization": {

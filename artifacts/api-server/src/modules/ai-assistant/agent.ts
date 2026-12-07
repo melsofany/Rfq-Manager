@@ -1,3 +1,4 @@
+import { attachmentsToSend } from "./tool-permissions";
 import { db, aiAssistantMessagesTable } from "@workspace/db";
 import { eq, desc, and } from "drizzle-orm";
 import { logger } from "../../shared/logger";
@@ -1072,13 +1073,13 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
     reply: finalText,
     usedTools: s.usedTools,
   });
-  // Read-only mode transmits NOTHING: a queued attachment is a document leaving
-  // the process, which is exactly what the operator's trial switch forbids. The
-  // text answer still reaches them — that is the answer to their own question.
-  const attachments = s.ctx.settings.readOnlyMode ? [] : s.ctx.outbox;
-  if (s.ctx.settings.readOnlyMode && s.ctx.outbox.length) {
+  // Read-only mode lets through only a PDF the operator asked for (see
+  // `attachmentsToSend`). Everything else queued by a data tool is suppressed.
+  const attachments = attachmentsToSend(s.ctx.outbox, s.ctx.settings.readOnlyMode);
+  const suppressed = s.ctx.outbox.length - attachments.length;
+  if (suppressed > 0) {
     logger.info(
-      { phone: s.input.phone, suppressed: s.ctx.outbox.length },
+      { phone: s.input.phone, suppressed },
       "AI assistant: read-only mode — queued attachments not sent",
     );
   }
