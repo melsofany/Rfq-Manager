@@ -5,6 +5,8 @@ import {
   isKnownTool,
   toolEffect,
   operatorApprovedSend,
+  attachmentsToSend,
+  READ_ONLY_EXEMPT,
   KNOWN_TOOLS,
 } from "../../modules/ai-assistant/tool-permissions";
 
@@ -94,7 +96,9 @@ describe("the trial-run switch: read everything, change nothing", () => {
       "forget_memory",
       "learn_organization",
       "start_census_job",
-      "generate_pdf",
+      "cancel_job",
+      "send_whatsapp",
+      "resend_job_report",
     ]) {
       const d = decideToolUse(t, RO);
       expect(d.allowed, t).toBe(false);
@@ -105,6 +109,27 @@ describe("the trial-run switch: read everything, change nothing", () => {
     expect(send.reason).toContain("إرسال");
   });
 
+  it("lets generate_pdf through, and nothing else from the write set", () => {
+    expect(decideToolUse("generate_pdf", RO).allowed).toBe(true);
+    expect([...READ_ONLY_EXEMPT]).toEqual(["generate_pdf"]);
+  });
+
+  it("the exemption does not unlock a send or a data write even with approval", () => {
+    const approved = { ...RO, approvedEffects: ["send" as const, "write" as const] };
+    for (const t of ["send_email", "remember_fact", "forget_memory", "start_census_job"]) {
+      expect(decideToolUse(t, approved).allowed, t).toBe(false);
+    }
+  });
+
+  it("attachmentsToSend: read-only passes only generated PDFs; normal mode passes all", () => {
+    const pdf = { origin: "generate_pdf", filename: "r.pdf" };
+    const census = { filename: "missing.pdf" };
+    const forged = { origin: "census_export", filename: "x.pdf" };
+    expect(attachmentsToSend([pdf, census, forged], true)).toEqual([pdf]);
+    expect(attachmentsToSend([pdf, census, forged], false)).toHaveLength(3);
+    expect(attachmentsToSend([census], true)).toEqual([]);
+  });
+
   it("CANNOT be unlocked by an approval — the operator's switch wins", () => {
     // The `send` approval path exists for a normal run. While the trial switch
     // is on, a later «موافق» must not lift it: the operator said «لا يرسل».
@@ -113,11 +138,10 @@ describe("the trial-run switch: read everything, change nothing", () => {
     expect(approved.requiresApproval).toBe(false);
   });
 
-  it("refuses a PDF too — the handler would transmit it on WhatsApp", () => {
-    // Strict: even a document built in memory is refused, because the handler
-    // sends it as a WhatsApp attachment. A trial that transmits nothing cannot
-    // make an exception for the file it transmits.
-    expect(decideToolUse("generate_pdf", RO).allowed).toBe(false);
+  it("the PDF is the one exception: it is built, and only the requester gets it", () => {
+    // generate_pdf writes nothing to a store. Its file is sent back to the phone
+    // that asked, and `attachmentsToSend` blocks every other attachment.
+    expect(decideToolUse("generate_pdf", RO).allowed).toBe(true);
   });
 
   it("still allows reading — the whole point of a trial run", () => {
@@ -171,7 +195,9 @@ describe("the switch is WIRED to the dispatcher, not just the pure function", ()
     expect(String(write.error)).toContain("القراءة فقط");
 
     const pdf = await executeTool("generate_pdf", { title: "t", sections: [] }, ctx);
-    expect(pdf.ok).toBe(false);
+    expect(pdf.ok).toBe(true);
+    expect(ctx.outbox).toHaveLength(1);
+    expect(ctx.outbox[0].origin).toBe("generate_pdf");
 
     // A read is ALLOWED THROUGH the permission layer — it reaches the tool and
     // fails only because this test has no database. That failure is the proof:

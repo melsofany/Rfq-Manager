@@ -122,6 +122,29 @@ export interface PermissionContext {
   approvedEffects?: ToolEffect[];
 }
 
+/**
+ * The ONLY write-effect tools that still run in read-only mode. `generate_pdf`
+ * writes nothing to any store: it builds a file in memory, and the file reaches
+ * the operator only through `attachmentsToSend`, which allows nothing else.
+ * Adding a name here is a deliberate exception to the trial switch, so it is a
+ * closed set and the tests pin it.
+ */
+export const READ_ONLY_EXEMPT: ReadonlySet<string> = new Set(["generate_pdf"]);
+
+/**
+ * Which queued attachments may leave during a run. Outside read-only mode all
+ * of them go. Inside it, only a file that `generate_pdf` built is allowed, and
+ * only to the operator who asked (the handler sends to the requesting phone).
+ * Exports from data tools (census PDF/CSV) carry no origin and stay suppressed.
+ */
+export function attachmentsToSend<T extends { origin?: string }>(
+  outbox: readonly T[],
+  readOnlyMode: boolean,
+): T[] {
+  if (!readOnlyMode) return [...outbox];
+  return outbox.filter((a) => a.origin !== undefined && READ_ONLY_EXEMPT.has(a.origin));
+}
+
 export function decideToolUse(name: string, ctx: PermissionContext): ToolDecision {
   const effect = toolEffect(name);
   if (!effect) {
@@ -139,11 +162,9 @@ export function decideToolUse(name: string, ctx: PermissionContext): ToolDecisio
   // HARD read-only comes FIRST: it is an operator switch, and nothing below —
   // not a feature gate, not an approval — may work around it.
   //
-  // STRICT on purpose: even `generate_pdf` is refused. It builds a document and
-  // the handler then transmits it on WhatsApp, so allowing it would mean a file
-  // leaving the process during a trial whose point is that nothing leaves. The
-  // operator gets TEXT answers; a report is one toggle away.
-  if (ctx.settings.readOnlyMode === true && effect !== "read") {
+  // Only the names in READ_ONLY_EXEMPT pass. Every other write or send stays
+  // refused, including data exports and anything that would change a record.
+  if (ctx.settings.readOnlyMode === true && effect !== "read" && !READ_ONLY_EXEMPT.has(name)) {
     return {
       allowed: false,
       requiresApproval: false,
