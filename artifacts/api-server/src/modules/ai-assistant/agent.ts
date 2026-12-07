@@ -10,7 +10,6 @@ import {
   isTimeoutError,
   isQuotaError,
   type ChatMessage,
-  type ContentPart,
 } from "./llm";
 import { loadSettings, modelForPath, MAX_HISTORY, type AiSettings } from "./config";
 import { recallMemories, renderMemoryBlock, distillMemories } from "./memory";
@@ -257,6 +256,27 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
     }
   }
 
+  // An image is read into text the same way, by Gemini: the chat model used for
+  // tool calls does not read images, so sending it an image_url left the
+  // operator with «لم أستطع قراءة الصورة». The text joins the document note, so
+  // the model answers from the image's contents.
+  if (input.imageUrl) {
+    const dataUrl = /^data:([^;,]+);base64,(.+)$/s.exec(input.imageUrl);
+    const extracted = dataUrl
+      ? await extractDocumentText(
+          Buffer.from(dataUrl[2], "base64"),
+          dataUrl[1],
+          settings.baseUrl,
+          settings.model,
+        )
+      : null;
+    if (extracted) {
+      documentNote += `\n\n[محتوى الصورة المرفقة:]\n` + extracted.slice(0, MAX_DOCUMENT_CHARS);
+    } else {
+      userText = userText || "تعذّر قراءة الصورة المرفقة.";
+    }
+  }
+
   /** Real figures reported by data tools (row counts, totals, cuts). */
   const traceData: Array<Record<string, unknown>> = [];
   // The run deadline, known before any tool runs. `executeTool` clamps its own
@@ -358,15 +378,8 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
       orgProfilesBlock,
   };
 
-  let userContent: string | ContentPart[];
-  if (input.imageUrl) {
-    userContent = [
-      { type: "text", text: (userText || "حلّل هذه الصورة وأخبرني بما تحتويه.") + documentNote },
-      { type: "image_url", image_url: { url: input.imageUrl } },
-    ];
-  } else {
-    userContent = (userText || "(رسالة فارغة)") + documentNote;
-  }
+  // Images are already text by now (see above), so the request is text only.
+  const userContent = (userText || "(رسالة فارغة)") + documentNote;
 
   const messages: ChatMessage[] = [system, ...history, { role: "user", content: userContent }];
 

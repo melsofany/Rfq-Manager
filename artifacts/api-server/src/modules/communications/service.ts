@@ -1766,13 +1766,24 @@ export async function downloadInboundMedia(
   if (!isWhatsAppConfigured) return null;
   try {
     const metaRes = await Whatsapp.$$apiFetch$$(`https://graph.facebook.com/v22.0/${mediaId}`);
-    if (!metaRes.ok) return null;
+    if (!metaRes.ok) {
+      logger.warn({ mediaId, status: metaRes.status }, "WhatsApp media metadata request failed");
+      return null;
+    }
     const metaData = (await metaRes.json()) as { url?: string; mime_type?: string };
-    if (!metaData.url) return null;
+    if (!metaData.url) {
+      logger.warn({ mediaId }, "WhatsApp media metadata has no download url");
+      return null;
+    }
     const mediaRes = await Whatsapp.$$apiFetch$$(metaData.url);
-    if (!mediaRes.ok) return null;
+    if (!mediaRes.ok) {
+      logger.warn({ mediaId, status: mediaRes.status }, "WhatsApp media download request failed");
+      return null;
+    }
     const buffer = Buffer.from(await mediaRes.arrayBuffer());
-    return { buffer, mimeType: metaData.mime_type ?? "application/octet-stream" };
+    const mimeType = metaData.mime_type ?? "application/octet-stream";
+    logger.info({ mediaId, mimeType, bytes: buffer.length }, "WhatsApp media downloaded");
+    return { buffer, mimeType };
   } catch (err) {
     logger.warn({ err, mediaId }, "WhatsApp media download failed");
     return null;

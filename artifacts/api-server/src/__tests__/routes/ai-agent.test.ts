@@ -388,6 +388,45 @@ describe("AI assistant agent loop", () => {
     expect(xs).toBeLessThanOrEqual(MAX_DOCUMENT_CHARS);
   });
 
+  it("reads an image through Gemini into text, and sends no image_url to the chat model", async () => {
+    extractDocumentText.mockResolvedValue("فاتورة رقم ٤٤١ — ٣ أصناف");
+    chatCompletion.mockResolvedValue({ content: "الفاتورة من ٣ أصناف.", finishReason: "stop", toolCalls: [] });
+
+    const { runAgent } = await import("../../modules/ai-assistant/agent");
+    const out = await runAgent({
+      phone: "2010",
+      text: "اقرأ ده",
+      imageUrl: `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}`,
+    });
+
+    expect(out.reply).toBe("الفاتورة من ٣ أصناف.");
+    expect(extractDocumentText).toHaveBeenCalledWith(
+      expect.anything(),
+      "image/png",
+      null,
+      "test-model",
+    );
+    const msgs = chatCompletion.mock.calls[0][0].messages;
+    const user = msgs.find((m: any) => m.role === "user");
+    expect(String(user.content)).toContain("فاتورة رقم ٤٤١");
+    expect(JSON.stringify(user.content)).not.toContain("image_url");
+  });
+
+  it("says the image could not be read instead of guessing its contents", async () => {
+    extractDocumentText.mockResolvedValue(null);
+    chatCompletion.mockResolvedValue({ content: "تمام", finishReason: "stop", toolCalls: [] });
+
+    const { runAgent } = await import("../../modules/ai-assistant/agent");
+    await runAgent({
+      phone: "2010",
+      imageUrl: `data:image/jpeg;base64,${Buffer.from("x").toString("base64")}`,
+    });
+    const msgs = chatCompletion.mock.calls[0][0].messages;
+    const user = msgs.find((m: any) => m.role === "user");
+    expect(String(user.content)).toContain("تعذّر قراءة الصورة");
+    expect(JSON.stringify(user.content)).not.toContain("image_url");
+  });
+
   it("does not claim to have read a document it could not extract", async () => {
     extractDocumentText.mockResolvedValue(null);
     chatCompletion.mockResolvedValue({ content: "تمام", finishReason: "stop", toolCalls: [] });
