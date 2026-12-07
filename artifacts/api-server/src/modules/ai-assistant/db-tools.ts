@@ -449,6 +449,11 @@ function camel(s: string): string {
   return s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
+/** Tells the model which tables it may use, so a wrong name is corrected in one step. */
+function unknownTableMessage(table: string): string {
+  return `Unknown table "${table}". Use one of: ${Object.keys(getTables()).join(", ")}`;
+}
+
 export interface QueryResult {
   rows: Record<string, unknown>[];
   /**
@@ -474,7 +479,7 @@ export async function queryRecords(opts: {
   orderDir?: "asc" | "desc";
 }): Promise<QueryResult> {
   const spec = TABLES[opts.table];
-  if (!spec) throw new Error(`Unknown table "${opts.table}"`);
+  if (!spec) throw new Error(unknownTableMessage(opts.table));
   const columns = cols(spec.table);
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
 
@@ -682,7 +687,7 @@ export async function countRecords(opts: {
   distinctStatus?: boolean;
 }): Promise<{ count: number; status?: string; statuses?: { value: string; count: number }[] }> {
   const spec = TABLES[opts.table];
-  if (!spec) throw new Error(`Unknown table "${opts.table}"`);
+  if (!spec) throw new Error(unknownTableMessage(opts.table));
   const columns = cols(spec.table);
 
   if (opts.distinctStatus) {

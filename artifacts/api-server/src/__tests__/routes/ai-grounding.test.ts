@@ -341,3 +341,11 @@ describe("queryRecords grounding", () => {
     expect(list).toContain("purchase_orders");
   });
 });
+
+describe("queryRecords unknown table", () => {
+  it("names the tables it accepts, so the model can correct a wrong name in one step", async () => {
+    await expect(queryRecords({ table: "item_categories" })).rejects.toThrow(
+      /Unknown table "item_categories"\. Use one of: .*suppliers/,
+    );
+  });
+});
