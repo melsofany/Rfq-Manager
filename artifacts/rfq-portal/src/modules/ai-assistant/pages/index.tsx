@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getApiErrorMessage } from "@/lib/api-error";
+import { ChatPreview } from "../components/chat-preview";
 import { useAuth } from "@/contexts/AuthContext";
 
 interface AiUser {
@@ -648,6 +649,8 @@ export default function AiAssistantPage() {
             </Badge>
           )}
         </div>
+
+        <ChatPreview />
 
         {(!settings?.apiKeySet || !settings?.imapConfigured) && (
           <Card className="border-amber-300 bg-amber-50 dark:bg-amber-950/20">

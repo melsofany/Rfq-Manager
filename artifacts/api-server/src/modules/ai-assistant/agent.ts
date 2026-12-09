@@ -214,6 +214,13 @@ async function recoverGateState(phone: string, topicId?: string): Promise<void> 
   }
 }
 
+/**
+ * The portal preview's conversations live under this prefix, never under a real
+ * phone. Two consequences, both deliberate: a preview turn can never be
+ * resumed from WhatsApp, and a preview never appears in a real task's history.
+ */
+export const PREVIEW_PHONE_PREFIX = "portal-preview:";
+
 async function saveMessage(
   phone: string,
   role: string,
@@ -221,6 +228,10 @@ async function saveMessage(
   toolCalls?: unknown,
   topicId?: string,
 ): Promise<void> {
+  // A preview is a rehearsal, not a conversation: persisting it would let a
+  // test question steer the next real turn's history, and would show up in the
+  // operator's transcript as something he never said.
+  if (phone.startsWith(PREVIEW_PHONE_PREFIX)) return;
   try {
     await db
       .insert(aiAssistantMessagesTable)
@@ -243,6 +254,12 @@ export interface AgentInput {
   audio?: { buffer: Buffer; mimeType: string };
   /** A document the operator sent (PDF, spreadsheet, scanned image). */
   document?: { buffer: Buffer; mimeType: string; filename?: string };
+  /**
+   * A rehearsal from the portal preview: forced read-only, nothing persisted,
+   * no lane. The operator sees exactly what the assistant would say without
+   * touching a phone or the company's data.
+   */
+  preview?: boolean;
 }
 
 export interface AgentOutput {
@@ -1179,7 +1196,10 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
 }
 
 export async function runAgent(input: AgentInput): Promise<AgentOutput> {
-  const settings = await loadSettings();
+  const loaded = await loadSettings();
+  // A preview must not be able to change anything, whatever the saved setting
+  // says: the whole point is trying the assistant without consequences.
+  const settings = input.preview ? { ...loaded, readOnlyMode: true } : loaded;
   if (!settings.enabled) {
     return { reply: "المساعد الذكي معطّل حاليًا. تواصل مع الإدارة.", attachments: [] };
   }
