@@ -18,9 +18,10 @@
  */
 import { describeLineExtras, normalizeLineExtras } from "./item-filter";
 import { db, aiAssistantJobsTable } from "@workspace/db";
-import { and, eq, gte, inArray, desc, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, desc, isNull, or, sql } from "drizzle-orm";
 import { logger } from "../../shared/logger";
 import { isQuotaError } from "./llm";
+import { laneKey } from "./lanes";
 import {
   buildScanReport,
   describeStopReason,
@@ -60,6 +61,8 @@ export class JobDeliveryError extends Error {
 export interface JobRecord {
   id: number;
   phone: string;
+  /** The task lane the job was started in; null for pre-lane rows. */
+  topicId: string | null;
   kind: string;
   status: JobStatus;
   question: string | null;
@@ -84,6 +87,7 @@ function toRecord(r: any): JobRecord {
   return {
     id: Number(r.id),
     phone: String(r.phone),
+    topicId: r.topicId ? String(r.topicId) : null,
     kind: String(r.kind),
     status: r.status as JobStatus,
     question: r.question ?? null,
@@ -148,11 +152,27 @@ export async function getJob(id: number): Promise<JobRecord | null> {
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
-export async function listJobs(phone: string, limit = 10): Promise<JobRecord[]> {
+/**
+ * The jobs of ONE task lane.
+ *
+ * Keyed by the lane, not just the phone: a census started in one conversation
+ * must not appear in another conversation's job list, where it would be offered
+ * as "your" running job and could be cancelled or reported as if it belonged
+ * there. A turn with no lane (the legacy single-task mode) sees only the rows
+ * that also have no lane, which is exactly the old behaviour for those rows.
+ */
+export async function listJobs(
+  phone: string,
+  limit = 10,
+  topicId?: string | null,
+): Promise<JobRecord[]> {
+  const lane = topicId
+    ? eq(aiAssistantJobsTable.topicId, topicId)
+    : isNull(aiAssistantJobsTable.topicId);
   const rows = (await (db as any)
     .select()
     .from(aiAssistantJobsTable)
-    .where(eq(aiAssistantJobsTable.phone, phone))
+    .where(and(eq(aiAssistantJobsTable.phone, phone), lane))
     .orderBy(desc(aiAssistantJobsTable.createdAt))
     .limit(limit)) as any[];
   return rows.map(toRecord);
@@ -206,6 +226,8 @@ export async function updateJob(
 
 export interface CreateJobOpts {
   phone: string;
+  /** The task lane that owns this job; null/absent for a lane-less turn. */
+  topicId?: string;
   kind: string;
   question?: string;
   params?: unknown;
@@ -331,6 +353,7 @@ export async function createJob(opts: CreateJobOpts): Promise<CreateJobResult> {
     .insert(aiAssistantJobsTable)
     .values({
       phone: opts.phone,
+      topicId: opts.topicId ?? null,
       kind: opts.kind,
       status: "queued",
       question: opts.question ?? null,
@@ -762,6 +785,8 @@ export interface CensusJobArgs {
 
 export async function startCensusJob(opts: {
   phone: string;
+  /** The lane that owns the census; its scan key and job row are scoped by it. */
+  topicId?: string;
   question: string;
   args: CensusJobArgs;
   /**
@@ -809,6 +834,7 @@ export async function startCensusJob(opts: {
 export function censusJobOpts(opts: Parameters<typeof startCensusJob>[0]): CreateJobOpts {
   return {
     phone: opts.phone,
+    topicId: opts.topicId,
     kind: "email_census",
     question: opts.question,
     params: opts.args,
@@ -826,7 +852,7 @@ export function censusJobOpts(opts: Parameters<typeof startCensusJob>[0]): Creat
      * path stayed unguarded — a capability tested on a path that does not run.
      * Keeping the key on the shared builder is what makes it apply to ALL callers.
      */
-    jobKey: `census:${opts.args.mailbox}:${opts.args.from ?? ""}:${opts.args.subject ?? ""}:${
+    jobKey: `${opts.topicId ? `census:${opts.topicId}` : "census"}:${opts.args.mailbox}:${opts.args.from ?? ""}:${opts.args.subject ?? ""}:${
       opts.args.query ?? ""
     }:${opts.args.sinceDate ?? ""}:${opts.args.beforeDate ?? ""}:${opts.args.docKind ?? ""}:${
       opts.args.contains ?? ""
@@ -852,6 +878,11 @@ async function runCensusWork(
   { jobId, report }: { jobId: number; report: (p: Record<string, unknown>) => Promise<void> },
 ): Promise<{ result?: unknown } | void> {
   let session: any;
+  // The census's scan session lives under its LANE's key. Rebuilt here from the
+  // job's own phone+topic, so a job resumed after a restart lands on the same
+  // cursor it was writing to before, and a lane-less (pre-lane) job keeps the
+  // legacy key it was started with.
+  const lane = laneKey(opts.phone, opts.topicId);
   const startedAt = Date.now();
 
   /**
@@ -927,8 +958,8 @@ async function runCensusWork(
     // envelopes and left nothing resumable behind. An awaited write at the batch
     // boundary is what makes «استئناف من حيث توقف» true rather than claimed.
     try {
-      const { persistScanSessionNow, scanCacheKey } = await import("./email");
-      const batchKey = scanCacheKey("items", opts.args as unknown as Record<string, unknown>);
+      const { persistScanSessionNow, itemScanKey } = await import("./email");
+      const batchKey = itemScanKey(opts.args as unknown as Record<string, unknown>, lane);
       await persistScanSessionNow(batchKey, session);
     } catch {
       // A persistence failure must not stop the census.
@@ -952,8 +983,8 @@ async function runCensusWork(
   // report says 0 for a census that may have read thousands.
   if (!session) {
     try {
-      const { loadPersistedScanSession, scanCacheKey } = await import("./email");
-      const key = scanCacheKey("items", opts.args as unknown as Record<string, unknown>);
+      const { loadPersistedScanSession, itemScanKey } = await import("./email");
+      const key = itemScanKey(opts.args as unknown as Record<string, unknown>, lane);
       session = await loadPersistedScanSession(key);
     } catch (err) {
       logger.warn({ jobId, err }, "AI assistant: could not load persisted session for report");

@@ -1749,6 +1749,15 @@ export async function initDb(): Promise<void> {
       `ALTER TABLE ai_assistant_jobs ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0`,
     );
 
+    // Which TASK a job belongs to. The job list and the census's scan key are
+    // scoped by it, so a census started in one conversation cannot be reported,
+    // resumed or cancelled from another. Own statement for the same reason as
+    // the ALTER above.
+    await client.query(`ALTER TABLE ai_assistant_jobs ADD COLUMN IF NOT EXISTS topic_id TEXT`);
+    await client.query(
+      `CREATE INDEX IF NOT EXISTS idx_ai_jobs_phone_topic ON ai_assistant_jobs (phone, topic_id, created_at DESC)`,
+    );
+
     // Persisted scan sessions. The resumable email/item census keeps its cursor
     // and parsed rows here, so a restart resumes instead of re-reading a
     // multi-minute scan. Own statement: statements share an implicit transaction,

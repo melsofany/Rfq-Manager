@@ -330,6 +330,9 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
   const ctx: ToolContext = {
     settings,
     phone: input.phone,
+    // Every census key and job row this run creates belongs to the lane the turn
+    // was routed to, so a scan started here cannot be resumed from another task.
+    topicId: input.topicId,
     outbox: [],
     ui: [],
     deadline: runDeadline,

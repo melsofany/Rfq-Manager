@@ -13,6 +13,7 @@ const jobsT = {
   _: "ai_jobs",
   id: "id",
   phone: "phone",
+  topicId: "topicId",
   kind: "kind",
   status: "status",
   jobKey: "jobKey",
@@ -79,9 +80,30 @@ vi.mock("@workspace/db", () => ({
                     .map((r) => ({ ...r })),
                 );
               }
+              // `listJobs` scopes by PHONE and by LANE: `and(eq(phone), isNull(topicId))`
+              // for a lane-less turn, `and(eq(phone), eq(topicId, …))` for a lane.
+              const laneCond = (c: any) =>
+                c?.__isNull === jobsT.topicId
+                  ? "none"
+                  : c?.__eq?.[0] === jobsT.topicId
+                    ? String(c.__eq[1])
+                    : undefined;
+              const wantedLane = w?.__and
+                ? w.__and.map(laneCond).find((x: any) => x !== undefined)
+                : undefined;
+              const wantedPhone = w?.__and
+                ? w.__and.find((x: any) => x.__eq?.[0] === jobsT.phone)?.__eq?.[1]
+                : w?.__eq?.[1];
               return Promise.resolve(
                 rows
-                  .filter((r) => r.phone === w?.__eq?.[1])
+                  .filter((r) => wantedPhone === undefined || r.phone === wantedPhone)
+                  .filter((r) =>
+                    wantedLane === undefined
+                      ? true
+                      : wantedLane === "none"
+                        ? (r.topicId ?? null) === null
+                        : r.topicId === wantedLane,
+                  )
                   .slice(0, n)
                   .map((r) => ({ ...r })),
               );
@@ -140,6 +162,7 @@ function matchesStatusCond(r: any, cond: any): boolean {
 
 vi.mock("drizzle-orm", () => ({
   eq: (col: any, val: any) => ({ __eq: [col, val] }),
+  isNull: (col: any) => ({ __isNull: col }),
   and: (...args: any[]) => ({ __and: args }),
   inArray: (col: any, val: any) => ({ __in: [col, val] }),
   or: (...args: any[]) => ({ __or: args }),
@@ -416,6 +439,7 @@ describe("async jobs", () => {
     const line = describeJob({
       id: 7,
       phone: "2010",
+      topicId: null,
       kind: "email_census",
       status: "running",
       question: null,
