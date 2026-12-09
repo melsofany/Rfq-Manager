@@ -6433,9 +6433,13 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
   mail-only one) and classified `read` — it shapes the reply to the person who
   asked and sends nothing to a third party. Deliberately NOT in `smalltalk`: a
   greeting gets no menu.
-- **Prompt discipline** (`<reply_shape>`): answer first line, message not report,
-  never restate the question, and chips only where the answer leaves one to three
-  obvious steps — never in every reply, never instead of the answer.
+- **Prompt discipline lives in `<communication_rules>`, not a new section.** The
+  system prompt has a hard budget (`ai-prompt-budget.test.ts`, 10k): a first
+  attempt added a `<reply_shape>` section and pushed it to 10,665, so CI's Tests
+  job failed. The rules were merged instead — "no promise, no preamble, start
+  with the result" folded into the existing no-promise bullet, plus one bullet
+  for the chips — and two tails that restated rules already stated elsewhere
+  were cut. Same discipline, no new section, budget intact.
 - Tests: `ai-interactive-ui.test.ts` +4 (one step accepted, empty refused, the
   lead-in kept, effect `read` + present in every answering scope);
   `ai-interactive-handler.test.ts` +2 (text lands BEFORE the chips; a tap comes
