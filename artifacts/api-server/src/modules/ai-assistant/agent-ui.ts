@@ -49,6 +49,15 @@ export interface UiRequest {
   id: string;
   body: string;
   options: UiOption[];
+  /**
+   * What a tap MEANS.
+   *
+   * `question` (default): the answer depends on the choice, so the chips replace
+   * the reply and a tap answers the question. `suggest`: the reply already
+   * stands, the chips only offer what to do next, and a tap is the operator's
+   * next request — sent as the request itself, not as an answer to a question.
+   */
+  kind?: "question" | "suggest";
 }
 
 export interface PendingQuestion {
@@ -57,6 +66,8 @@ export interface PendingQuestion {
   body: string;
   options: UiOption[];
   expiresAt: Date;
+  /** Persisted so a tap is read correctly even after a deploy. */
+  kind: "question" | "suggest";
 }
 
 export type PendingStatus = "ok" | "used" | "expired" | "unknown";
@@ -126,6 +137,27 @@ export function normalizeUiRequest(
   return { id, body, options };
 }
 
+/** The lead-in line above a set of suggested next steps. */
+export const NEXT_STEPS_LEAD = "الخطوة التالية";
+
+/**
+ * Builds a "what next?" set of chips.
+ *
+ * Deliberately separate from `normalizeUiRequest`: a suggestion is not a
+ * question, so ONE step is already useful ("اعمل PDF") and the body is a fixed
+ * lead-in rather than a question the model has to invent. What it must not
+ * become is a menu on every reply — the prompt owns that rule.
+ */
+export function normalizeSuggestionRequest(
+  input: { lead?: unknown; steps?: unknown },
+  id: string = newQuestionId(),
+): UiRequest | null {
+  const steps = normalizeOptions(input.steps);
+  if (steps.length === 0) return null;
+  const lead = truncate(clean(input.lead), BODY_MAX);
+  return { id, body: lead || NEXT_STEPS_LEAD, options: steps, kind: "suggest" };
+}
+
 /** WhatsApp allows 3 reply buttons; more than that needs a list message. */
 export function uiKind(options: UiOption[]): "buttons" | "list" {
   return options.length <= MAX_BUTTONS ? "buttons" : "list";
@@ -167,6 +199,7 @@ function rowToQuestion(row: {
   body: string;
   options: unknown;
   expiresAt: Date;
+  kind?: string | null;
 }): PendingQuestion {
   return {
     id: row.id,
@@ -174,6 +207,7 @@ function rowToQuestion(row: {
     body: row.body,
     options: normalizeOptions(row.options),
     expiresAt: row.expiresAt,
+    kind: row.kind === "suggest" ? "suggest" : "question",
   };
 }
 
@@ -192,6 +226,7 @@ export async function createPendingQuestion(
     phone,
     body: request.body,
     options: request.options,
+    kind: request.kind ?? "question",
     expiresAt: new Date(now + PENDING_TTL_MS),
   });
 }

@@ -924,6 +924,40 @@ export function toolDefinitions(ctx: ToolContext): ToolDefinition[] {
     {
       type: "function",
       function: {
+        name: "suggest_next_steps",
+        description:
+          "أضف أزرار «الخطوة التالية» تحت ردّك — بعد كتابة الجواب، لا بدلًا منه. " +
+          "استخدمها فقط عندما يترك الجواب خطوة تالية واضحة واحدة إلى ثلاث (اعمل PDF، افتح المهمة، " +
+          "قارن بالفترة السابقة). ممنوع استخدامها في كل رسالة، ولا للتحية، ولا لسؤال عن الالتباس " +
+          "(الالتباس له ask_user). الخطوات بصيغة الأمر القصير كما لو أن المدير سيكتبها: ≤ 24 حرفًا، " +
+          "من 1 إلى 10. اكتب ردّك كاملًا في نفس الدور ثم استدعِها وأنهِ دورك.",
+        parameters: {
+          type: "object",
+          properties: {
+            lead: {
+              type: "string",
+              description: "سطر تمهيدي اختياري فوق الأزرار (افتراضي: «الخطوة التالية»).",
+            },
+            steps: {
+              type: "array",
+              description: "من 1 إلى 10 خطوات.",
+              items: {
+                type: "object",
+                properties: {
+                  label: { type: "string", description: "الخطوة كطلب قصير ≤ 24 حرفًا" },
+                  description: { type: "string", description: "سطر توضيحي اختياري ≤ 72 حرفًا" },
+                },
+                required: ["label"],
+              },
+            },
+          },
+          required: ["steps"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "describe_schema",
         description:
           "اقرأ بنية قاعدة البيانات الحقيقية: بدون table تعيد قائمة الجداول، ومع table تعيد أعمدته وأنواعها. " +

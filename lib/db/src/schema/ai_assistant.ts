@@ -329,6 +329,12 @@ export const aiAssistantPendingQuestionsTable = pgTable(
     body: text("body").notNull(),
     /** `[{ label, description? }]` — order is the payload index. */
     options: jsonb("options").$type<unknown>().notNull(),
+    /**
+     * `question` (an answer the reply depends on) or `suggest` (next steps the
+     * reply already answered). Persisted so a tap that arrives after a deploy is
+     * still read as the right kind.
+     */
+    kind: text("kind"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),

@@ -64,6 +64,9 @@ const CORE_TOOLS = [
   // may depend on which supplier/period/order the operator means. Available in
   // every scope so the model can ask instead of guessing.
   "ask_user",
+  // Offering the obvious next step is reply shape, not a capability, so it
+  // belongs everywhere the assistant answers.
+  "suggest_next_steps",
 ];
 
 /** Reading the mailbox: search is a SAMPLE, the censuses are totals. */
@@ -170,6 +173,7 @@ export function toolsForIntent(
       // الميل؟»), and this list is spelled by hand — so the clarifying tool
       // must be named here too or the model cannot ask.
       "ask_user",
+      "suggest_next_steps",
     ];
   }
 

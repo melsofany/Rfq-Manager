@@ -161,6 +161,60 @@ describe("delivering a question", () => {
   });
 });
 
+describe("delivering suggested next steps", () => {
+  const suggestion = {
+    id: "s1",
+    body: "الخطوة التالية",
+    options: [{ label: "اعمل PDF" }, { label: "قارن بالفترة السابقة" }],
+    kind: "suggest" as const,
+  };
+
+  it("sends the answer first, then the chips under it", async () => {
+    // The regression this locks: a suggestion is not a question, so the prose
+    // must NOT be dropped — chips alone would throw the answer away.
+    m.runAgent.mockResolvedValue({
+      reply: "عدد الموردين 42.",
+      attachments: [],
+      ui: [suggestion],
+    });
+
+    await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "كم عدد الموردين؟" } });
+    await pendingAiAssistantWork();
+
+    expect(m.sendWhatsAppText).toHaveBeenCalledWith(PHONE, "عدد الموردين 42.");
+    expect(m.createPendingQuestion).toHaveBeenCalledWith(PHONE, suggestion);
+    const [, body, options] = m.sendWhatsAppChoices.mock.calls[0];
+    expect(body).toBe("الخطوة التالية");
+    expect(options.map((o: { label: string }) => o.label)).toEqual([
+      "اعمل PDF",
+      "قارن بالفترة السابقة",
+    ]);
+    expect(m.sendWhatsAppText.mock.invocationCallOrder[0]).toBeLessThan(
+      m.sendWhatsAppChoices.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("reads a tapped suggestion as the next request, not as an answer", async () => {
+    m.resolvePendingQuestion.mockResolvedValue({
+      status: "ok",
+      question: { ...suggestion, expiresAt: new Date(Date.now() + 60_000) },
+    });
+
+    await handleAiAssistantMessage(PHONE, {
+      type: "interactive",
+      interactive: { button_reply: { id: "aiopt:s1:0" } },
+    });
+    await pendingAiAssistantWork();
+
+    // «اخترت: X» would tell the model it answered a question nobody asked.
+    expect(m.runAgent).toHaveBeenCalledWith({
+      phone: PHONE,
+      text: "اعمل PDF",
+      topicId: expect.any(String),
+    });
+  });
+});
+
 describe("task lanes", () => {
   it("opens a lane for a new task and hands it to the agent", async () => {
     await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "كم عدد الموردين؟" } });

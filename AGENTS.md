@@ -6413,3 +6413,36 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
   machinery, whose resume/idempotency depends on the key a job was STARTED with;
   re-keying them needs its own change and its own tests, and shipping it untested
   would risk a resumable census that no longer resumes.
+
+## Reply shape and "next step" chips (P3)
+
+- **Two kinds of interactive UI, one table.** `ai_assistant_pending_questions`
+  gained `kind` (`question` | `suggest`, NULL reads as `question` for every row
+  written before this change). A `question` replaces the reply — the answer
+  depends on the tap. A `suggest` does the opposite: the reply already stands, the
+  chips ride UNDER it, and a tap is the operator's next request, sent as the
+  request itself (`payload.text = label`). Prefixing it with «اخترت:» told the
+  model it had answered a question nobody asked.
+- **`suggest_next_steps` is a separate tool, not a loosened `ask_user`.** One
+  step is valid there (one obvious next step is the normal case) and the body is
+  a fixed lead-in («الخطوة التالية») instead of a question the model invents.
+  `ask_user` keeps its two-option minimum. Both end the turn (`engine.ts`
+  `askedOperator`): the answer is written, and the chips offer the NEXT message,
+  so continuing would start work the operator has not chosen.
+- **Where it is offered**: `CORE_TOOLS` (every scope, including the hand-spelled
+  mail-only one) and classified `read` — it shapes the reply to the person who
+  asked and sends nothing to a third party. Deliberately NOT in `smalltalk`: a
+  greeting gets no menu.
+- **Prompt discipline lives in `<communication_rules>`, not a new section.** The
+  system prompt has a hard budget (`ai-prompt-budget.test.ts`, 10k): a first
+  attempt added a `<reply_shape>` section and pushed it to 10,665, so CI's Tests
+  job failed. The rules were merged instead — "no promise, no preamble, start
+  with the result" folded into the existing no-promise bullet, plus one bullet
+  for the chips — and two tails that restated rules already stated elsewhere
+  were cut. Same discipline, no new section, budget intact.
+- Tests: `ai-interactive-ui.test.ts` +4 (one step accepted, empty refused, the
+  lead-in kept, effect `read` + present in every answering scope);
+  `ai-interactive-handler.test.ts` +2 (text lands BEFORE the chips; a tap comes
+  back as `اعمل PDF`, not «اخترت: …»).
+- Correcting the note above: the scan cache and the background job list are no
+  longer per phone — #562 keyed both by lane (`ai_assistant_jobs.topic_id`).
