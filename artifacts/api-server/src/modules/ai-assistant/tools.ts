@@ -55,7 +55,6 @@ import {
   isTextLikeMime,
   isPdfAttachment,
   extractPdfText,
-  scanCacheKey,
   itemScanKey,
   type EmailCensusResult,
   type EmailCensusNumber,

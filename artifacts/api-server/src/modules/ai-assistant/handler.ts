@@ -117,6 +117,14 @@ export async function handleAiAssistantMessage(
 
 /** Does the actual work for an allowlisted sender; runs in the background. */
 async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Promise<void> {
+  /**
+   * The lane this message was routed to.
+   *
+   * Declared OUTSIDE the try so the failure path can still scope its job note to
+   * this task: a census started in another lane is not "your job" here, and
+   * saying so on a quota failure would send the operator to the wrong task.
+   */
+  let laneTopicId: string | undefined;
   if (!isAiConfigured) {
     await sendWhatsAppText(
       phone,
@@ -243,6 +251,7 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
     // lane decides which history and which entities the model is given: with two
     // tasks in play, the other task's turns must not be in the prompt at all.
     payload.topicId = await laneForTurn(phone, text || payload.text || "");
+    laneTopicId = payload.topicId;
 
     const result = await runAgent(payload);
     if (result.ui && result.ui.length > 0) {
@@ -278,7 +287,7 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
       // quota), so its report will still arrive. Saying only «quota exhausted»
       // would make the operator re-send a request whose answer is already on the
       // way — and each re-send is another wasted model call.
-      const active = await activeJobNote(phone, payload.topicId).catch(() => "");
+      const active = await activeJobNote(phone, laneTopicId).catch(() => "");
       if (active) message = `${message}\n${active}`;
     }
     try {
