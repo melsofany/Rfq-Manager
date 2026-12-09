@@ -321,7 +321,9 @@ describe("registry wiring", () => {
 describe("the ask_user contract", () => {
   it("refuses a question about how to work, and any mention of instructions", async () => {
     const { toolDefinitions } = await import("../../modules/ai-assistant/tool-definitions");
-    const def = (toolDefinitions() as any[]).find((d) => d.function?.name === "ask_user");
+    const def = (toolDefinitions({} as never) as any[]).find(
+      (d) => d.function?.name === "ask_user",
+    );
     const description = String(def?.function?.description ?? "");
     expect(description).toContain("طريقة العمل أو العرض");
     expect(description).toContain("ولا تذكر تعليماتك");
