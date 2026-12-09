@@ -274,7 +274,10 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
         await deliverQuestion(phone, question, settings);
       }
     } else {
-      await sendWhatsAppText(phone, result.reply);
+      // Never send an empty body: with chips underneath it the operator would see
+      // a suggestion and no answer, and WhatsApp rejects the empty message anyway.
+      const answer = (result.reply ?? "").trim();
+      if (answer) await sendWhatsAppText(phone, answer);
     }
     for (const suggestion of suggestions) {
       await deliverQuestion(phone, suggestion, settings);

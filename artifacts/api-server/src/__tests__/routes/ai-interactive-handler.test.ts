@@ -194,6 +194,19 @@ describe("delivering suggested next steps", () => {
     );
   });
 
+  it("never sends an empty body when the answer is missing but chips exist", async () => {
+    // The engine should not end a turn on a suggestion without an answer, but if
+    // it ever does, an empty WhatsApp message is not a thing: the operator would
+    // see chips and nothing else.
+    m.runAgent.mockResolvedValue({ reply: "   ", attachments: [], ui: [suggestion] });
+
+    await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "كم عدد الموردين؟" } });
+    await pendingAiAssistantWork();
+
+    expect(m.sendWhatsAppText).not.toHaveBeenCalled();
+    expect(m.sendWhatsAppChoices).toHaveBeenCalled();
+  });
+
   it("reads a tapped suggestion as the next request, not as an answer", async () => {
     m.resolvePendingQuestion.mockResolvedValue({
       status: "ok",
