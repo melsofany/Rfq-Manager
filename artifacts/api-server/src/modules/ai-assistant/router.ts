@@ -131,7 +131,7 @@ const COUNT_RE = /(^|\s)(كام|كم|عدد|ارقام|كميات|كميه)(\s|$
 /** Document nouns (any document type the system holds). Arabic keeps the
  *  definite article inside the phrase («امر الشراء»), so allow an optional «ال». */
 const DOC_RE =
-  /(طلب\s*عرض|عرض\s*سعر|امر\s*ال?شراء|اوامر\s*ال?شراء|امر\s*توريد|فاتور|مستند|رقم\s*الامر|رقم\s*الطلب|رقم\s*الفاتور|\bpo\b|\brfq\b|\bso\b)/;
+  /(طلب\s*عرض|عرض\s*سعر|امر\s*(?:ال)?شراء|اوامر\s*(?:ال)?شراء|امر\s*توريد|فاتور|مستند|رقم\s*الامر|رقم\s*الطلب|رقم\s*الفاتور|\bpo\b|\brfq\b|\bso\b)/;
 
 /** A document number: an alphanumeric id (letters AND digits, e.g. P26E11407,
  *  `26R011936`) or a bare 3+ digit run. */
@@ -433,14 +433,20 @@ export function routeQuestion(rawText: string): RoutePlan {
   // 6. Question about a supplier → fast single-entity overview. The PLURAL form
   //    («الموردين») is a set question and falls through to the analytics default,
   //    which is correct: listing/comparing suppliers is analysis, not a lookup.
-  if (SUPPLIER_RE.test(text) && !SUPPLIER_PLURAL_RE.test(text)) {
+  // A document noun («أمر شراء», «طلب عرض») with no number is a question about
+  // documents that merely mentions the supplier («آخر أمر شراء صادر لمورد»);
+  // it must not be sent to the single-supplier lookup.
+  if (SUPPLIER_RE.test(text) && !SUPPLIER_PLURAL_RE.test(text) && !DOC_RE.test(text)) {
     return {
       intent: "supplier_lookup",
       path: "fast",
       maxRounds: FAST_MAX_ROUNDS,
       verify: true,
       reason: "supplier wording",
-      hint: "سؤال عن مورد: استخدم supplier_overview لجلب كل شيء في استدعاء واحد.",
+      hint:
+        "سؤال عن مورد: استخدم supplier_overview لجلب كل شيء في استدعاء واحد. " +
+        "إن لم يُذكر اسم المورد ولا رقمه، وكان في سياق المحادثة مستند معروض (رقم أمر أو طلب)، " +
+        "فاجلب المورد من المستند بـlookup_document أولًا، ولا تسأل عن المورد.",
       sourceScope,
     };
   }
