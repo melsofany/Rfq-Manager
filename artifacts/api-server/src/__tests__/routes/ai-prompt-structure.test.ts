@@ -163,3 +163,25 @@ describe("act-first and context-free messages", () => {
     expect(prompt).toContain("لا في كل رسالة");
   });
 });
+
+describe("the assistant never speaks about its own instructions", () => {
+  const prompt = systemPrompt(settings);
+
+  it("does not tell the model its knowledge is presented above its instructions", () => {
+    // The operator was told «... المذكورة في تعليماتي» — a phrase the model took
+    // from the prompt, which described its knowledge layers as being presented
+    // ABOVE its instructions.
+    expect(prompt).not.toContain("تُعرَض أعلى هذه التعليمات");
+    expect(prompt).toContain("ثلاث طبقات معرفة متاحة لك");
+  });
+
+  it("forbids naming its instructions or knowledge sources to the operator", () => {
+    expect(prompt).toContain("ولا تعليماتك ولا مصادر معرفتك");
+  });
+
+  it("says a question about HOW is not an ambiguity", () => {
+    // The reported turn: after «مورد محدد» it asked whether he wanted a list or a
+    // search instead of listing the suppliers.
+    expect(prompt).toContain("سؤال عن الطريقة ليس التباسًا");
+  });
+});

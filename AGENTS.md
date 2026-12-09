@@ -6514,3 +6514,32 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
   a document number still winning, six short follow-ups staying in the active
   lane, «كام بند في ميل EDC؟» and «كام بند في 2026؟» NOT being follow-ups, and a
   long message that merely says «كمان» staying a new task). Existing 25 kept.
+
+## Never speak about its own instructions, and never ask how instead of doing
+
+- **Reported turn**: «ايه اخر امر شراء صادر لمورد» → clarify → «مورد محدد» → the
+  assistant asked «هل تود اختيار مورد من القائمة المتاحة (المذكورة في تعليماتي)،
+  أم تود مني البحث…؟». Two defects: it asked about the INTERFACE instead of
+  listing suppliers, and it quoted «تعليماتي» at the operator.
+- **Where the phrase came from**: the base prompt said the knowledge layers are
+  «تُعرَض أعلى هذه التعليمات». They are not: `agent.ts` concatenates
+  `memoryBlock`/`vocabularyBlock`/`orgProfilesBlock` AFTER the base prompt, and
+  each renders empty when there is no data. So the model was told a supplier
+  glossary sat in its context, believed it, and asked the operator to pick from a
+  list it did not actually have, while calling that list «تعليماتي». Fixed by
+  saying the layers are «متاحة لك» instead of where they are rendered.
+- **The rule**: the no-tool-talk bullet now also forbids naming its instructions
+  or knowledge sources («حسب تعليماتي»، «في قائمتي»), and `ask_user`'s own
+  description forbids both the meta-question and mentioning instructions inside a
+  question, because a question the model writes is a reply too.
+- **Act instead of asking how**: a new `<act_first>` rule, «سؤال عن الطريقة ليس
+  التباسًا: "قائمة أم بحث؟" عن الواجهة لا عن بياناته، نفّذ الأرجح واذكر الافتراض
+  في سطر». It is affordable because `search_database` / `run_readonly_query` /
+  `describe_schema` already let it list suppliers from the data.
+- Budget: the prompt is a hard ceiling (`ai-prompt-budget.test.ts`, 10k), so the
+  additions were paid for by cutting a `<capabilities>` bullet that repeated the
+  knowledge-base learning rules, an over-long example in `<counting_rules>`, and
+  the explanatory tail of the supplier-table warning.
+- Tests: `ai-prompt-structure.test.ts` +3 (the old phrase is gone and the new one
+  present, the instruction-leak rule exists, the "question about HOW" rule exists),
+  `ai-interactive-ui.test.ts` +1 (the `ask_user` description carries both bans).
