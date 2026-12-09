@@ -1137,12 +1137,14 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
     s.input.topicId,
   );
 
-  // Record what this turn was about, so a follow-up can resolve «له/بتاعه».
-  // Only explicitly-named entities are recorded (see inferStatePatch) and it is
-  // best-effort — a state-write failure must never surface to the operator.
+  // Record what this turn was about, so a follow-up can resolve «له/بتاعه» — and
+  // so a follow-up about the document the answer just displayed («مين المورّد؟»)
+  // resolves through THAT document instead of asking which one. The operator's
+  // own words win; the reply's document id is the fallback. Best-effort — a
+  // state-write failure must never surface to the operator.
   // Per LANE when the turn has one, so an entity learned in this task is never
   // handed to the other task's next question.
-  const statePatch = inferStatePatch({ userText: s.userText });
+  const statePatch = inferStatePatch({ userText: s.userText, assistantText: finalText });
   if (s.input.topicId) {
     void saveTopicState(s.input.phone, s.input.topicId, statePatch).catch(() => {});
   } else {
