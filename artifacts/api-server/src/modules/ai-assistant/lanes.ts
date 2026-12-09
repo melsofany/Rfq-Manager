@@ -228,8 +228,58 @@ const CONTEXT_QUESTION_TOKENS = new Set(
   ].map((t) => normalize(t)),
 );
 
-/** A short message, in characters, that can lean on the previous turn. */
-const SHORT_CONTEXT_MAX_CHARS = 34;
+/**
+ * A short message that names nothing new belongs to the ACTIVE lane.
+ *
+ * This is the rule the live transcript needed: the operator was asked «هل تقصد
+ * موردًا محددًا أم كل الموردين؟» and answered «كل الموردين». That answer carries
+ * no question word and no entity, so the word list rejected it, and it opened a
+ * new lane whose history was empty — the model then never saw the question it was
+ * answering and produced a supplier ranking instead of the last purchase order.
+ *
+ * So: a message under this length that carries no document/part anchor, no Latin
+ * name and no number is a continuation. A NEW task in this product almost always
+ * names something (a supplier, a part, an order, a period) or is longer than this.
+ */
+const SHORT_CONTINUATION_MAX_CHARS = 24;
+
+/** File-format words are not identities: «اعمل PDF» continues the task. */
+const FORMAT_WORDS = new Set(["pdf", "excel", "xls", "xlsx", "csv", "word", "doc", "docx"]);
+
+/** True when the message carries a new subject of its own. */
+export function namesNewSubject(text: string): boolean {
+  const raw = (text || "").trim();
+  if (!raw) return false;
+  if (anchorsIn(raw).length > 0) return true;
+  if (/\d/.test(raw)) return true;
+  const latin: string[] = raw.match(/[A-Za-z]{2,}/g) ?? [];
+  return latin.some((word) => !FORMAT_WORDS.has(word.toLowerCase()));
+}
+
+/** A short message with nothing new in it continues the task already in play. */
+export function looksLikeContinuation(text: string): boolean {
+  const raw = (text || "").trim();
+  if (!raw) return false;
+  if (normalize(raw).length > SHORT_CONTINUATION_MAX_CHARS) return false;
+  // ONE word is a task name, not an answer: «حصر» alone asks for a new census, and
+  // the existing rule that a single shared word must not claim a message stays.
+  // Single-word continuations («كام؟»، «امتى؟») are caught by the question-word
+  // rule that runs before this one.
+  const tokens = normalize(raw)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  if (tokens.length < 2) return false;
+  return !namesNewSubject(raw);
+}
+
+/**
+ * A short message, in characters, that can lean on the previous turn.
+ *
+ * Kept tight on purpose: at 34 characters «ايه اخر امر شراء صادر لمورد», a
+ * complete new question that merely opens with a question word, read as a
+ * follow-up and would have been appended to whatever lane was active.
+ */
+const SHORT_CONTEXT_MAX_CHARS = 18;
 
 /**
  * True when the message leans on something already said, without naming it.
@@ -353,6 +403,12 @@ export function resolveLane(text: string, lanes: LaneView[]): LaneDecision {
   }
   if (looksLikeFollowUp(text)) {
     return { kind: "continue", topicId: active.topicId, reason: "متابعة للمهمة النشطة" };
+  }
+  // Nothing scored and nothing named: a short message is a continuation, not a
+  // new task. Opening a lane here is what left the model answering a bare
+  // «كل الموردين» with no question in view.
+  if (looksLikeContinuation(text)) {
+    return { kind: "continue", topicId: active.topicId, reason: "رسالة قصيرة بلا موضوع جديد" };
   }
   return { kind: "new", reason: "طلب جديد لا يخص أي مهمة مفتوحة" };
 }

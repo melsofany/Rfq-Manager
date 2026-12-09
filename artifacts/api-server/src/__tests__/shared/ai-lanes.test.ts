@@ -294,3 +294,41 @@ describe("lanes: which task a message belongs to", () => {
     expect(looksLikeFollowUp(long)).toBe(false);
   });
 });
+
+/**
+ * The reported WhatsApp turn, end to end at the router.
+ *
+ * «ايه اخر امر شراء صادر لمورد» opened a lane and the assistant asked «هل تقصد
+ * موردًا محددًا أم كل الموردين؟». The operator answered «كل الموردين» — and that
+ * answer opened a SECOND lane, so the model never saw the question it was
+ * answering and produced a supplier ranking instead of the last purchase order.
+ */
+describe("lanes: the reported turn", () => {
+  const opened = (title: string): LaneView =>
+    lane({ topicId: "lane-1", title, lastActivityAt: NOW });
+
+  it("keeps the answer to a clarifying question in the lane that asked it", () => {
+    const decision = resolveLane("كل الموردين", [opened("ايه اخر امر شراء صادر لمورد")]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "lane-1" });
+  });
+
+  it("keeps a TAPPED answer in the same lane", () => {
+    // A tap arrives as «اخترت: <label>», which used to read as a new task too.
+    const decision = resolveLane("اخترت: كل الموردين", [opened("ايه اخر امر شراء صادر لمورد")]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "lane-1" });
+  });
+
+  it("keeps a short request for a file in the same lane", () => {
+    const decision = resolveLane("اعمل PDF", [opened("ايه اخر امر شراء صادر لمورد")]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "lane-1" });
+  });
+
+  it("still opens a lane for a new task stated in a full sentence", () => {
+    const decision = resolveLane("ايه اخر امر شراء صادر لمورد", [opened("حصر بنود الميل")]);
+    expect(decision.kind).toBe("new");
+  });
+
+  it("does not claim a one-word task name", () => {
+    expect(resolveLane("حصر", [opened("حصر بنود الميل")]).kind).toBe("new");
+  });
+});
