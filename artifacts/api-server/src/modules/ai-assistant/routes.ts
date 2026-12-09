@@ -515,4 +515,46 @@ router.get("/ai-assistant/jobs", guard, async (req, res): Promise<void> => {
   }
 });
 
+// ─── POST /ai-assistant/preview — try the assistant from the portal ───────
+//
+// The same pipeline the WhatsApp operator gets, on a sandboxed conversation:
+// forced read-only, nothing persisted, its own phone key. It costs one model
+// call per message, so it is capped like any other input and left to the
+// existing rate limiter rather than given its own budget.
+router.post("/ai-assistant/preview", guard, async (req, res): Promise<void> => {
+  const raw = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  if (!raw) {
+    res.status(400).json({ error: "اكتب رسالة أولًا." });
+    return;
+  }
+  if (raw.length > 2000) {
+    res.status(400).json({ error: "الرسالة طويلة جدًا (الحد 2000 حرف)." });
+    return;
+  }
+  try {
+    const s = sessionOf(req);
+    // Imported here, not at module load: `./agent` pulls the whole engine in, and
+    // every route test would pay for it.
+    const { runAgent, PREVIEW_PHONE_PREFIX } = await import("./agent");
+    const result = await runAgent({
+      phone: `${PREVIEW_PHONE_PREFIX}${s.employeeId ?? "admin"}`,
+      text: raw,
+      preview: true,
+    });
+    // The UI is returned as data, not sent: the panel draws the question and the
+    // chips the way WhatsApp would, and nothing here can be tapped.
+    res.json({
+      reply: result.reply,
+      ui: (result.ui ?? []).map((request) => ({
+        kind: request.kind ?? "question",
+        body: request.body,
+        options: request.options,
+      })),
+    });
+  } catch (err) {
+    logger.warn({ err }, "AI assistant: portal preview failed");
+    res.status(500).json({ error: "تعذّر تشغيل المعاينة. جرّب مرة أخرى." });
+  }
+});
+
 export default router;

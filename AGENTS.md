@@ -6446,3 +6446,28 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
   back as `اعمل PDF`, not «اخترت: …»).
 - Correcting the note above: the scan cache and the background job list are no
   longer per phone — #562 keyed both by lane (`ai_assistant_jobs.topic_id`).
+
+## In-portal chat preview on /ai-assistant
+
+- **`POST /ai-assistant/preview`** runs the SAME pipeline the WhatsApp operator
+  gets, on a sandboxed conversation: `runAgent({ phone: "portal-preview:<employeeId>",
+  preview: true })`. Three deliberate limits, each in one place:
+  - `AgentInput.preview` forces `readOnlyMode` whatever the saved setting says —
+    a preview must not be able to change anything.
+  - `saveMessage` returns early for a `portal-preview:` phone, so a rehearsal
+    never lands in the operator's transcript and never steers a later real turn.
+  - no `topicId`, so no lane, no gate state, no topic entities.
+- **The panel** (`modules/ai-assistant/components/chat-preview.tsx`) draws the
+  reply the way WhatsApp does: your messages left, the assistant right, and the
+  next-step chips as pills under the answer. Nothing in it is tappable — a tap
+  would be a second way to answer a question whose pending row belongs to a
+  phone; the operator taps on WhatsApp.
+- A QUESTION renders as the assistant turn (`ui[0].body` + its options) because
+  that IS what the assistant said; a SUGGESTION rides under `reply`. The panel
+  says each preview question is independent, because nothing is persisted.
+- Visual check: the component was rendered through the portal's own Vite build
+  on a throwaway harness page and screenshotted in headless Chrome (RTL), since
+  `/ai-assistant` is behind login. The harness files are not committed.
+- Tests: `ai-assistant.test.ts` +2 — the sandboxed phone and `preview: true`
+  reach `runAgent`, the response carries `{reply, ui}`, and an empty message is
+  refused without a model call.

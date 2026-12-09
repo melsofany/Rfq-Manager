@@ -105,6 +105,12 @@ vi.mock("@workspace/db", () => ({
   auditLogTable: auditTbl,
 }));
 
+const previewRun = vi.fn();
+vi.mock("../../modules/ai-assistant/agent", () => ({
+  runAgent: (...a: unknown[]) => previewRun(...a),
+  PREVIEW_PHONE_PREFIX: "portal-preview:",
+}));
+
 let app: express.Express;
 
 describe("AI assistant admin routes", () => {
@@ -229,5 +235,42 @@ describe("AI assistant admin routes", () => {
     other.use(router);
     const res = await request(other).get("/ai-assistant/mail-diagnostics");
     expect(res.status).toBe(403);
+  });
+});
+
+describe("POST /ai-assistant/preview", () => {
+  beforeEach(() => {
+    previewRun.mockReset();
+  });
+
+  it("runs the assistant on a sandboxed, read-only conversation", async () => {
+    previewRun.mockResolvedValue({
+      reply: "٤٢ بندًا مسعّرًا.",
+      attachments: [],
+      ui: [{ id: "s1", body: "الخطوة التالية", options: [{ label: "اعمل PDF" }], kind: "suggest" }],
+    });
+
+    const res = await request(app)
+      .post("/ai-assistant/preview")
+      .send({ message: "كام اتسعر للعميل؟" });
+
+    expect(res.status).toBe(200);
+    // The phone is a sandbox key, never a real number, and the run is marked a
+    // preview so the agent forces read-only and persists nothing.
+    expect(previewRun).toHaveBeenCalledWith({
+      phone: "portal-preview:1",
+      text: "كام اتسعر للعميل؟",
+      preview: true,
+    });
+    expect(res.body.reply).toBe("٤٢ بندًا مسعّرًا.");
+    expect(res.body.ui).toEqual([
+      { kind: "suggest", body: "الخطوة التالية", options: [{ label: "اعمل PDF" }] },
+    ]);
+  });
+
+  it("refuses an empty message without spending a model call", async () => {
+    const res = await request(app).post("/ai-assistant/preview").send({ message: "   " });
+    expect(res.status).toBe(400);
+    expect(previewRun).not.toHaveBeenCalled();
   });
 });
