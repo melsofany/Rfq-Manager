@@ -200,6 +200,24 @@ export function recoverSourceState(key: string, turns: LoggedTurn[], now: number
 }
 
 /** Test helper and reset hook (e.g. on «تصفير»). */
+/**
+ * Drop every gate belonging to ONE operator, across all of their task lanes.
+ *
+ * Gates are keyed per LANE (`<phone>:<topicId>`) so a census started in one task
+ * cannot answer a source question asked in another. That makes a plain
+ * `clearSourceChoice(phone)` insufficient on reset — it would miss the lane keys
+ * and leave a stale gate that swallows the operator's next message as a source
+ * answer.
+ */
+export function clearSourceChoicesFor(phone: string): void {
+  const prefix = `${phone}:`;
+  for (const map of [pending, lastQuestion]) {
+    for (const key of [...map.keys()]) {
+      if (key === phone || key.startsWith(prefix)) map.delete(key);
+    }
+  }
+}
+
 export function clearSourceChoice(key?: string): void {
   if (key === undefined) {
     pending.clear();

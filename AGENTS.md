@@ -6402,3 +6402,14 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
   request, tie-break, title/anchor rendering, "nothing for one lane");
   `ai-interactive-handler.test.ts` +3 (buttons in read-only mode, the
   `interactiveChoices` fallback, lane opened/continued/closed on reset).
+- **The source-choice gate is per LANE too** (`sourceKey(phone, topicId)` =
+  `<phone>:<topicId>`). It used to be one gate per phone, so a census waiting on
+  «من فين؟» in one task could be completed by a bare «2» typed in another task.
+  `clearSourceChoicesFor(phone)` exists for `/reset`, which must drop every lane's
+  gate (a plain `clearSourceChoice(phone)` misses the lane keys and leaves a
+  stale gate that swallows the next message as a source answer).
+- **Still per phone, deliberately left out of this PR**: the scan cache
+  (`scanCacheKey`) and the background job list. Both are shared by the census
+  machinery, whose resume/idempotency depends on the key a job was STARTED with;
+  re-keying them needs its own change and its own tests, and shipping it untested
+  would risk a resumable census that no longer resumes.

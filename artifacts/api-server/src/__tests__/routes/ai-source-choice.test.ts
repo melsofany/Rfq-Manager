@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import {
   clearSourceChoice,
+  clearSourceChoicesFor,
   needsSourceChoice,
   parseSourceChoice,
   resolveSourceChoice,
@@ -105,5 +106,45 @@ describe("continuation of a census", () => {
     resolveSourceChoice("c3", "حصر كل الأوامر من الميل", 0);
     const r = resolveSourceChoice("c3", "كمل", 31 * 60 * 1000);
     expect(r).toEqual({ kind: "run", text: "كمل" });
+  });
+});
+
+describe("the gate is per TASK, not per phone", () => {
+  beforeEach(() => clearSourceChoice());
+
+  it("keeps one task's held question out of another task's message", () => {
+    // Task A is asked «من فين؟» and is still waiting. A message in task B that
+    // happens to look like an answer («2») must NOT complete task A's question —
+    // that is how a census in one task used to hijack a different task.
+    const asked = resolveSourceChoice("201000000000:laneA", "اعمل حصر لكل بنود EDC");
+    expect(asked.kind).toBe("ask");
+
+    const other = resolveSourceChoice("201000000000:laneB", "2");
+    expect(other.kind).toBe("run");
+    if (other.kind !== "run") return;
+    expect(other.text).toBe("2");
+
+    // …and the same message in task A does complete it.
+    const same = resolveSourceChoice("201000000000:laneA", "2");
+    expect(same.kind).toBe("run");
+    if (same.kind !== "run") return;
+    expect(same.text).toContain("اعمل حصر لكل بنود EDC");
+  });
+
+  it("clears every lane of one operator on reset, and nobody else's", () => {
+    resolveSourceChoice("201000000000:laneA", "اعمل حصر لكل بنود EDC");
+    resolveSourceChoice("201000000000", "حصر كل الأوامر");
+    resolveSourceChoice("201999999999:laneC", "حصر كل الأوامر");
+
+    clearSourceChoicesFor("201000000000");
+
+    // The reset operator is asked afresh in both places…
+    expect(resolveSourceChoice("201000000000:laneA", "2").kind).toBe("run");
+    expect(resolveSourceChoice("201000000000", "2").kind).toBe("run");
+    // …and the other operator's held question is untouched.
+    const other = resolveSourceChoice("201999999999:laneC", "2");
+    expect(other.kind).toBe("run");
+    if (other.kind !== "run") return;
+    expect(other.text).toContain("حصر كل الأوامر");
   });
 });

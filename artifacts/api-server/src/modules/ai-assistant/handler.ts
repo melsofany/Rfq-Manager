@@ -150,8 +150,9 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
       // conversation.
       const { clearConversationState } = await import("./conversation");
       await clearConversationState(phone);
-      const { clearSourceChoice } = await import("./source-choice");
-      clearSourceChoice(phone);
+      // Every lane's gate, not just the phone's: gates are keyed per lane.
+      const { clearSourceChoicesFor } = await import("./source-choice");
+      clearSourceChoicesFor(phone);
       // And drop the TASK LANES: a reset means «ابدأ من جديد», so a lane from
       // before the reset must not receive the next question or hand it an entity
       // the operator just cleared.

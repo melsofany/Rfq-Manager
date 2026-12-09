@@ -172,18 +172,36 @@ async function loadHistory(phone: string, topicId?: string): Promise<ChatMessage
     .map((r) => ({ role: r.role as "user" | "assistant", content: r.content }));
 }
 
+/**
+ * The source-choice key for a turn: one gate per TASK, not per phone.
+ *
+ * A census started in one task must not answer a «من فين؟» asked in another —
+ * that is the same bleed the lanes exist to stop, one layer down.
+ */
+function sourceKey(phone: string, topicId?: string): string {
+  return topicId ? `${phone}:${topicId}` : phone;
+}
+
 /** Rebuild the source-choice gate from the stored conversation after a restart. */
-async function recoverGateState(phone: string): Promise<void> {
-  if (hasSourceState(phone)) return;
+async function recoverGateState(phone: string, topicId?: string): Promise<void> {
+  const key = sourceKey(phone, topicId);
+  if (hasSourceState(key)) return;
   try {
     const rows = await db
       .select()
       .from(aiAssistantMessagesTable)
-      .where(eq(aiAssistantMessagesTable.phone, phone))
+      .where(
+        topicId
+          ? and(
+              eq(aiAssistantMessagesTable.phone, phone),
+              eq(aiAssistantMessagesTable.topicId, topicId),
+            )
+          : eq(aiAssistantMessagesTable.phone, phone),
+      )
       .orderBy(desc(aiAssistantMessagesTable.id))
       .limit(6);
     recoverSourceState(
-      phone,
+      key,
       rows.reverse().map((r) => ({
         role: r.role,
         content: r.content,
@@ -1167,12 +1185,12 @@ export async function runAgent(input: AgentInput): Promise<AgentOutput> {
   // three datasets give different numbers. This runs before any model call, so
   // the question costs no quota.
   if (typeof input.text === "string" && !input.imageUrl && !input.document && !input.audio) {
-    await recoverGateState(input.phone);
-    const gate = resolveSourceChoice(input.phone, input.text);
+    await recoverGateState(input.phone, input.topicId);
+    const gate = resolveSourceChoice(sourceKey(input.phone, input.topicId), input.text);
     if (gate.kind === "ask") {
       // Persisted so the question survives a restart (see `recoverSourceState`).
-      await saveMessage(input.phone, "user", input.text);
-      await saveMessage(input.phone, "assistant", gate.reply);
+      await saveMessage(input.phone, "user", input.text, undefined, input.topicId);
+      await saveMessage(input.phone, "assistant", gate.reply, undefined, input.topicId);
       return { reply: gate.reply, attachments: [] };
     }
     input = { ...input, text: gate.text };
