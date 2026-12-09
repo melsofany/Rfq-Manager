@@ -123,7 +123,7 @@ describe("the trial-run switch: read everything, change nothing", () => {
 
   it("attachmentsToSend: read-only passes only generated PDFs; normal mode passes all", () => {
     const pdf = { origin: "generate_pdf", filename: "r.pdf" };
-    const census = { filename: "missing.pdf" };
+    const census: { filename: string; origin?: string } = { filename: "missing.pdf" };
     const forged = { origin: "census_export", filename: "x.pdf" };
     expect(attachmentsToSend([pdf, census, forged], true)).toEqual([pdf]);
     expect(attachmentsToSend([pdf, census, forged], false)).toHaveLength(3);
@@ -189,6 +189,7 @@ describe("the switch is WIRED to the dispatcher, not just the pure function", ()
       phone: "201000000000",
       outbox: [],
     } as never;
+    const outbox = (ctx as unknown as { outbox: Array<{ origin?: string }> }).outbox;
 
     const write = await executeTool("remember_fact", { key: "k", value: "v" }, ctx);
     expect(write.ok).toBe(false);
@@ -196,8 +197,8 @@ describe("the switch is WIRED to the dispatcher, not just the pure function", ()
 
     const pdf = await executeTool("generate_pdf", { title: "t", sections: [] }, ctx);
     expect(pdf.ok).toBe(true);
-    expect(ctx.outbox).toHaveLength(1);
-    expect(ctx.outbox[0].origin).toBe("generate_pdf");
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0].origin).toBe("generate_pdf");
 
     // A read is ALLOWED THROUGH the permission layer — it reaches the tool and
     // fails only because this test has no database. That failure is the proof:

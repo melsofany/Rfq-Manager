@@ -390,7 +390,11 @@ describe("AI assistant agent loop", () => {
 
   it("reads an image through Gemini into text, and sends no image_url to the chat model", async () => {
     extractDocumentText.mockResolvedValue("فاتورة رقم ٤٤١ — ٣ أصناف");
-    chatCompletion.mockResolvedValue({ content: "الفاتورة من ٣ أصناف.", finishReason: "stop", toolCalls: [] });
+    chatCompletion.mockResolvedValue({
+      content: "الفاتورة من ٣ أصناف.",
+      finishReason: "stop",
+      toolCalls: [],
+    });
 
     const { runAgent } = await import("../../modules/ai-assistant/agent");
     const out = await runAgent({

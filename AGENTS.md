@@ -6347,3 +6347,69 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
   (مغطّاة في `communication_rules`). النصّ يبقى **تحت 10,000** حرف.
 - **`ai-prompt-structure.test.ts` +2**: وجود `<reasoning>`، وقواعد الشكل، والاتساق —
   **الثلاثة تفشل** عند حذفها (تم التحقق فعليًا)، فالحارس يقيس السلوك لا وجود ملف.
+
+## AI assistant — task lanes and tappable questions (feat/ai-task-lanes)
+
+- **Two complaints, two root causes.** The operator asked for (1) interactive
+  choices and (2) no context bleeding when more than one task is in play. Both
+  had a concrete cause in the code, not a prompt problem:
+  - **Buttons existed and were switched off.** `agent-ui.ts` + `sendWhatsAppChoices`
+    already send 3 reply buttons / 10-row lists, and `ask_user` is in the
+    always-available core tool set — but `handler.ts` `deliverQuestion()` gated
+    the whole path on `settings.readOnlyMode === false`. `readOnlyMode` is the
+    trial assurance that the assistant CHANGES nothing (default ON), so for the
+    whole trial every question was downgraded to numbered plain text. A tappable
+    prompt changes nothing, so it now has its own switch: **`interactive_choices`**
+    (schema + `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in `init-db.ts`, default
+    TRUE, portal toggle next to the trial switch, `PUT /ai-assistant/settings`).
+    `readOnlyMode` keeps its original meaning only.
+  - **One flat lane per phone.** `loadHistory()` returned the last 12 rows of
+    `ai_assistant_messages` for the phone and `ai_assistant_state` is ONE row per
+    phone, so with two tasks in play the other task's turns and entities were
+    always in the prompt and a follow-up like «وطب آخر سعر له؟» could resolve
+    against the wrong task's part. No wording fixes that — the other task's turns
+    are physically in the message list.
+- **The fix: task lanes.** `ai_assistant_topics` (one row per open task, its own
+  `last_document_*` / `last_supplier` / `last_part_no` / `last_period` /
+  `last_job_id`, `status`, `last_activity_at`, UNIQUE `(phone, topic_id)`) plus
+  `ai_assistant_messages.topic_id`. History, remembered entities and the saved
+  state are read and written **per lane**.
+- **Routing is deterministic, never a model call** (`lanes.ts`, pure): a document
+  number (+3) or part/supplier/customer (+2) the lane itself recorded decides the
+  lane; a follow-up that names nothing («له/بتاعه/كمّل», 90 chars or less, no id)
+  stays in the active lane; anything else opens a NEW lane. `last_period` and
+  `last_job_id` are deliberately NOT scored — «2026» and a bare job number appear
+  in questions about anything. One shared title word is not enough to claim a
+  message (that is how a new task would land inside an old lane).
+- **The other tasks are made visible, not hidden.** `renderOpenLanesBlock` returns
+  "" for a single open lane (a one-task conversation reads exactly as before) and
+  otherwise lists the open tasks, marks the current one, and forbids taking a
+  number/entity/period from another task or merging two tasks in one reply — and
+  tells the model to `ask_user` with the task names when the question belongs to
+  another one. A tap on such a question comes back as «اخترت: <title>», which the
+  router then matches to that lane's title.
+- **Everything degrades to the previous behaviour.** `loadOpenTopics` /
+  `loadTopicState` / `saveTopicState` are best-effort (each swallows its error);
+  a failed lane routing leaves `topicId` undefined and the turn runs on the legacy
+  per-phone history. `/reset` closes the lanes along with the history, the state,
+  the source gate and the scan cache.
+- **Read-only guarantee still holds**: the lane table is the assistant's own
+  conversation bookkeeping (a title in the operator's words + the entities already
+  tracked in `state`), so it joins `messages`/`state`/`pending_questions` in the
+  allowlist of `ai-hard-limits.test.ts`. No business table is written.
+- Tests: `shared/ai-lanes.test.ts` (26 — anchors, follow-up detection incl. the
+  shadda spelling, document-number routing over recency, new-lane for an unrelated
+  request, tie-break, title/anchor rendering, "nothing for one lane");
+  `ai-interactive-handler.test.ts` +3 (buttons in read-only mode, the
+  `interactiveChoices` fallback, lane opened/continued/closed on reset).
+- **The source-choice gate is per LANE too** (`sourceKey(phone, topicId)` =
+  `<phone>:<topicId>`). It used to be one gate per phone, so a census waiting on
+  «من فين؟» in one task could be completed by a bare «2» typed in another task.
+  `clearSourceChoicesFor(phone)` exists for `/reset`, which must drop every lane's
+  gate (a plain `clearSourceChoice(phone)` misses the lane keys and leaves a
+  stale gate that swallows the next message as a source answer).
+- **Still per phone, deliberately left out of this PR**: the scan cache
+  (`scanCacheKey`) and the background job list. Both are shared by the census
+  machinery, whose resume/idempotency depends on the key a job was STARTED with;
+  re-keying them needs its own change and its own tests, and shipping it untested
+  would risk a resumable census that no longer resumes.

@@ -52,6 +52,8 @@ import {
   inferStatePatch,
 } from "./conversation";
 import { systemPrompt } from "./system-prompt";
+import { renderOpenLanesBlock } from "./lanes";
+import { loadOpenTopics, loadTopicState, saveTopicState } from "./topics";
 import { EMAIL_TOOLS } from "./answer-guard";
 import {
   answerConfidence,
@@ -142,11 +144,26 @@ export const VERIFY_MIN_REMAINING_MS = 30_000;
 export const RETRY_MIN_REMAINING_MS = 35_000;
 export const MAX_REFUSAL_REASKS = 1;
 
-async function loadHistory(phone: string): Promise<ChatMessage[]> {
+/**
+ * The turns of ONE task lane.
+ *
+ * Without `topicId` this is the legacy per-phone history, kept for turns whose
+ * lane could not be resolved. With it, the history is the lane's own: a second
+ * task running in the same thread can no longer put its questions and answers
+ * into this task's prompt, which is the bleed the lanes exist to stop.
+ */
+async function loadHistory(phone: string, topicId?: string): Promise<ChatMessage[]> {
   const rows = await db
     .select()
     .from(aiAssistantMessagesTable)
-    .where(eq(aiAssistantMessagesTable.phone, phone))
+    .where(
+      topicId
+        ? and(
+            eq(aiAssistantMessagesTable.phone, phone),
+            eq(aiAssistantMessagesTable.topicId, topicId),
+          )
+        : eq(aiAssistantMessagesTable.phone, phone),
+    )
     .orderBy(desc(aiAssistantMessagesTable.id))
     .limit(MAX_HISTORY);
   return rows
@@ -155,18 +172,36 @@ async function loadHistory(phone: string): Promise<ChatMessage[]> {
     .map((r) => ({ role: r.role as "user" | "assistant", content: r.content }));
 }
 
+/**
+ * The source-choice key for a turn: one gate per TASK, not per phone.
+ *
+ * A census started in one task must not answer a «من فين؟» asked in another —
+ * that is the same bleed the lanes exist to stop, one layer down.
+ */
+function sourceKey(phone: string, topicId?: string): string {
+  return topicId ? `${phone}:${topicId}` : phone;
+}
+
 /** Rebuild the source-choice gate from the stored conversation after a restart. */
-async function recoverGateState(phone: string): Promise<void> {
-  if (hasSourceState(phone)) return;
+async function recoverGateState(phone: string, topicId?: string): Promise<void> {
+  const key = sourceKey(phone, topicId);
+  if (hasSourceState(key)) return;
   try {
     const rows = await db
       .select()
       .from(aiAssistantMessagesTable)
-      .where(eq(aiAssistantMessagesTable.phone, phone))
+      .where(
+        topicId
+          ? and(
+              eq(aiAssistantMessagesTable.phone, phone),
+              eq(aiAssistantMessagesTable.topicId, topicId),
+            )
+          : eq(aiAssistantMessagesTable.phone, phone),
+      )
       .orderBy(desc(aiAssistantMessagesTable.id))
       .limit(6);
     recoverSourceState(
-      phone,
+      key,
       rows.reverse().map((r) => ({
         role: r.role,
         content: r.content,
@@ -184,9 +219,12 @@ async function saveMessage(
   role: string,
   content: string,
   toolCalls?: unknown,
+  topicId?: string,
 ): Promise<void> {
   try {
-    await db.insert(aiAssistantMessagesTable).values({ phone, role, content, toolCalls });
+    await db
+      .insert(aiAssistantMessagesTable)
+      .values({ phone, role, content, toolCalls, topicId: topicId ?? null });
   } catch (err) {
     logger.warn({ err, phone }, "AI assistant: failed to persist message");
   }
@@ -194,6 +232,12 @@ async function saveMessage(
 
 export interface AgentInput {
   phone: string;
+  /**
+   * The task lane this turn belongs to (`handler.ts` resolves it before the run).
+   * It selects which history and which remembered entities the model is given,
+   * so two tasks in one thread cannot answer from each other's data.
+   */
+  topicId?: string;
   text?: string;
   imageUrl?: string;
   audio?: { buffer: Buffer; mimeType: string };
@@ -324,38 +368,59 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
   // latencies together on the path of every single question. Nothing here
   // depends on anything else in the group, so the only correct behaviour is to
   // overlap them.
-  const [history, memories, vocabulary, conversationState, orgProfiles] = await Promise.all([
-    loadHistory(input.phone),
-    // Core memory: the memories most relevant to THIS message are injected into
-    // the system prompt, so a fact taught weeks ago is available without the model
-    // having to spend a tool round asking for it (and without the whole table
-    // crowding the context). Retrieval is local keyword scoring — no model quota.
-    recallMemories({
-      phone: input.phone,
-      query: userText,
-      limit: 12,
-      trackUse: true,
-    }),
-    // The real supplier/customer vocabulary, prefetched so the model can tell an
-    // invented name from a real one. Two cheap selects, cached upstream — no model
-    // quota spent, and it is what makes a name checkable before it is written
-    // rather than after the operator challenges it.
-    settings.allowDatabase
-      ? entityVocabulary()
-      : Promise.resolve({ suppliers: [] as EntityName[], customers: [] as EntityName[] }),
-    // What the conversation was last about, so «وطب آخر سعر له؟» resolves "له"
-    // without the operator restating the part. Read-only, best-effort.
-    loadConversationState(input.phone),
-    // What the assistant has LEARNED about each counterparty: their aliases,
-    // mail domains and the FORMATS of the document numbers they issue
-    // (`26R…` = EDC's RFQ, `P26E…` = their PO). Injected so a number it has
-    // never seen is still recognised instead of guessed at. Best-effort: a read
-    // failure degrades to "nothing learned yet".
-    settings.allowDatabase ? loadOrgProfiles() : Promise.resolve([] as OrgProfile[]),
-  ]);
+  const [history, memories, vocabulary, conversationState, orgProfiles, openLanes] =
+    await Promise.all([
+      loadHistory(input.phone, input.topicId),
+      // Core memory: the memories most relevant to THIS message are injected into
+      // the system prompt, so a fact taught weeks ago is available without the model
+      // having to spend a tool round asking for it (and without the whole table
+      // crowding the context). Retrieval is local keyword scoring — no model quota.
+      recallMemories({
+        phone: input.phone,
+        query: userText,
+        limit: 12,
+        trackUse: true,
+      }),
+      // The real supplier/customer vocabulary, prefetched so the model can tell an
+      // invented name from a real one. Two cheap selects, cached upstream — no model
+      // quota spent, and it is what makes a name checkable before it is written
+      // rather than after the operator challenges it.
+      settings.allowDatabase
+        ? entityVocabulary()
+        : Promise.resolve({ suppliers: [] as EntityName[], customers: [] as EntityName[] }),
+      // What THIS TASK was last about, so «وطب آخر سعر له؟» resolves "له" without
+      // the operator restating the part — and without borrowing another task's
+      // part. An unknown lane yields an empty state: a pronoun it cannot resolve is
+      // better than one it resolves wrongly. Read-only, best-effort.
+      input.topicId
+        ? loadTopicState(input.phone, input.topicId).then(
+            (state) =>
+              state ?? {
+                lastDocumentType: null,
+                lastDocumentNumber: null,
+                lastSupplier: null,
+                lastCustomer: null,
+                lastPartNo: null,
+                lastPeriod: null,
+                lastJobId: null,
+              },
+          )
+        : loadConversationState(input.phone),
+      // What the assistant has LEARNED about each counterparty: their aliases,
+      // mail domains and the FORMATS of the document numbers they issue
+      // (`26R…` = EDC's RFQ, `P26E…` = their PO). Injected so a number it has
+      // never seen is still recognised instead of guessed at. Best-effort: a read
+      // failure degrades to "nothing learned yet".
+      settings.allowDatabase ? loadOrgProfiles() : Promise.resolve([] as OrgProfile[]),
+      // The other tasks open in this thread. With two or more, the prompt lists
+      // them so the model knows they exist and must not be mixed; with one it adds
+      // nothing at all, so a single-task conversation reads exactly as before.
+      loadOpenTopics(input.phone).catch(() => []),
+    ]);
   const memoryBlock = renderMemoryBlock(memories);
   const vocabularyBlock = renderVocabularyBlock(vocabulary);
   const stateBlock = renderConversationState(conversationState);
+  const openLanesBlock = renderOpenLanesBlock(openLanes, input.topicId);
   const orgProfilesBlock = renderOrgProfilesBlock(orgProfiles);
   const learningLead = renderLearningLead({ memories, orgProfiles, vocabulary });
   // An explicit plan keeps a multi-step request on track: without it each round
@@ -371,6 +436,7 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
       systemPrompt(settings) +
       routeHint(plan) +
       stateBlock +
+      openLanesBlock +
       memoryBlock +
       learningLead +
       planBlock +
@@ -1038,7 +1104,7 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
     : s.input.document
       ? `[ملف: ${s.input.document.filename || "ملف"}] ${s.userText}`.trim()
       : s.userText;
-  await saveMessage(s.input.phone, "user", historyText);
+  await saveMessage(s.input.phone, "user", historyText, undefined, s.input.topicId);
   // When the turn ended on a question, the QUESTION is what the assistant said.
   // Storing an empty turn would leave the next message («اخترت: …») with no
   // question to answer — the model would see a bare choice out of context.
@@ -1048,14 +1114,20 @@ async function finishRun(s: RunState, answer: string): Promise<AgentOutput> {
     "assistant",
     askedHistory ?? finalText,
     s.usedTools.length ? s.usedTools : null,
+    s.input.topicId,
   );
 
   // Record what this turn was about, so a follow-up can resolve «له/بتاعه».
   // Only explicitly-named entities are recorded (see inferStatePatch) and it is
   // best-effort — a state-write failure must never surface to the operator.
-  void saveConversationState(s.input.phone, inferStatePatch({ userText: s.userText })).catch(
-    () => {},
-  );
+  // Per LANE when the turn has one, so an entity learned in this task is never
+  // handed to the other task's next question.
+  const statePatch = inferStatePatch({ userText: s.userText });
+  if (s.input.topicId) {
+    void saveTopicState(s.input.phone, s.input.topicId, statePatch).catch(() => {});
+  } else {
+    void saveConversationState(s.input.phone, statePatch).catch(() => {});
+  }
 
   // Learn from the exchange. Fire-and-forget: the reply is already produced, and
   // a memory-write failure must never turn a good answer into an error the
@@ -1113,12 +1185,12 @@ export async function runAgent(input: AgentInput): Promise<AgentOutput> {
   // three datasets give different numbers. This runs before any model call, so
   // the question costs no quota.
   if (typeof input.text === "string" && !input.imageUrl && !input.document && !input.audio) {
-    await recoverGateState(input.phone);
-    const gate = resolveSourceChoice(input.phone, input.text);
+    await recoverGateState(input.phone, input.topicId);
+    const gate = resolveSourceChoice(sourceKey(input.phone, input.topicId), input.text);
     if (gate.kind === "ask") {
       // Persisted so the question survives a restart (see `recoverSourceState`).
-      await saveMessage(input.phone, "user", input.text);
-      await saveMessage(input.phone, "assistant", gate.reply);
+      await saveMessage(input.phone, "user", input.text, undefined, input.topicId);
+      await saveMessage(input.phone, "assistant", gate.reply, undefined, input.topicId);
       return { reply: gate.reply, attachments: [] };
     }
     input = { ...input, text: gate.text };

@@ -13,7 +13,7 @@ import {
   sendWhatsAppDocument,
   sendWhatsAppChoices,
 } from "../communications/service";
-import { findAuthorizedUser, loadSettings, isAiConfigured } from "./config";
+import { findAuthorizedUser, loadSettings, isAiConfigured, type AiSettings } from "./config";
 import { runAgent } from "./agent";
 import {
   buildOptionPayload,
@@ -150,8 +150,14 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
       // conversation.
       const { clearConversationState } = await import("./conversation");
       await clearConversationState(phone);
-      const { clearSourceChoice } = await import("./source-choice");
-      clearSourceChoice(phone);
+      // Every lane's gate, not just the phone's: gates are keyed per lane.
+      const { clearSourceChoicesFor } = await import("./source-choice");
+      clearSourceChoicesFor(phone);
+      // And drop the TASK LANES: a reset means «ابدأ من جديد», so a lane from
+      // before the reset must not receive the next question or hand it an entity
+      // the operator just cleared.
+      const { closeAllTopics } = await import("./topics");
+      await closeAllTopics(phone);
       // And drop the CACHED CENSUS. A reset means "start over with no prior
       // result": leaving the scan cache (or its Postgres mirror) in place would
       // let the next question reuse a cursor and a row set produced before the
@@ -233,14 +239,18 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
       return;
     }
 
-    const result = await runAgent(payload);
+    // Which TASK this message belongs to. Resolved before the run because the
+    // lane decides which history and which entities the model is given: with two
+    // tasks in play, the other task's turns must not be in the prompt at all.
+    payload.topicId = await laneForTurn(phone, text || payload.text || "");
 
+    const result = await runAgent(payload);
     if (result.ui && result.ui.length > 0) {
       // A question replaces the text reply: the question IS the answer, and the
       // model's prose would only repeat it. `readOnlyMode` is carried in so the
       // trial switch degrades to plain text instead of interactive payloads.
       for (const question of result.ui) {
-        await deliverQuestion(phone, question, settings.readOnlyMode);
+        await deliverQuestion(phone, question, settings);
       }
     } else {
       await sendWhatsAppText(phone, result.reply);
@@ -279,6 +289,36 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
   }
 }
 
+/**
+ * Which task lane this message belongs to, creating one when it starts a new task.
+ *
+ * Returns undefined when lane routing itself fails: the turn then runs on the
+ * legacy single history, which is exactly what shipped before lanes existed. A
+ * bookkeeping failure must never cost the operator an answer.
+ */
+async function laneForTurn(phone: string, text: string): Promise<string | undefined> {
+  try {
+    const { loadOpenTopics, createTopic } = await import("./topics");
+    const { resolveLane, laneTitle, newTopicId } = await import("./lanes");
+    const lanes = await loadOpenTopics(phone);
+    const decision = resolveLane(text, lanes);
+    if (decision.kind === "continue" && decision.topicId) {
+      logger.info(
+        { phone, topicId: decision.topicId, reason: decision.reason },
+        "AI assistant: message routed to an open task lane",
+      );
+      return decision.topicId;
+    }
+    const topicId = newTopicId();
+    await createTopic(phone, { topicId, title: laneTitle(text) });
+    logger.info({ phone, topicId, reason: decision.reason }, "AI assistant: new task lane opened");
+    return topicId;
+  } catch (err) {
+    logger.warn({ err, phone }, "AI assistant: lane routing failed — using the single history");
+    return undefined;
+  }
+}
+
 /** The payload of a tapped interactive element, if it is one of ours. */
 function tappedOption(msg: WaInboundMessage): { questionId: string; index: number } | null {
   const payload =
@@ -290,16 +330,21 @@ function tappedOption(msg: WaInboundMessage): { questionId: string; index: numbe
  * Delivers a question with tappable answers.
  *
  * The question is stored BEFORE it is sent: a button whose answer cannot be
- * resolved is worse than no button. A storage failure — or read-only mode,
- * where nothing interactive leaves the process — falls back to plain text with
- * the options numbered, which the operator can always answer by typing.
+ * resolved is worse than no button. A storage failure — or the `interactiveChoices`
+ * switch being off — falls back to plain text with the options numbered, which
+ * the operator can always answer by typing.
+ *
+ * This is gated on `interactiveChoices`, NOT on `readOnlyMode`: the trial
+ * assurance means «the assistant changes nothing», and a tappable question
+ * changes nothing. Conflating the two silently turned every question into plain
+ * text for the whole trial.
  */
 async function deliverQuestion(
   phone: string,
   request: UiRequest,
-  readOnlyMode: boolean,
+  settings: AiSettings,
 ): Promise<void> {
-  if (!readOnlyMode) {
+  if (settings.interactiveChoices) {
     try {
       await createPendingQuestion(phone, request);
       const options = request.options.map((option, index) => ({

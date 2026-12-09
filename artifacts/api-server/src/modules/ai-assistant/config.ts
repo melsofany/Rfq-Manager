@@ -212,6 +212,16 @@ export interface AiSettings {
    * approval can lift it while it is on.
    */
   readOnlyMode: boolean;
+  /**
+   * Whether a question the assistant asks is delivered as tappable buttons (or a
+   * list) instead of numbered plain text.
+   *
+   * Separate from `readOnlyMode` on purpose. That switch is the assurance that
+   * the assistant CHANGES nothing; a tappable prompt changes nothing either, so
+   * using it to suppress interactive messages meant the trial silently turned
+   * every question into plain text and the operator never saw a button.
+   */
+  interactiveChoices: boolean;
 }
 
 export const DEFAULT_SETTINGS: AiSettings = {
@@ -224,6 +234,7 @@ export const DEFAULT_SETTINGS: AiSettings = {
   allowDatabase: true,
   allowReadOnlySql: true,
   readOnlyMode: true,
+  interactiveChoices: true,
   allowPdf: true,
 };
 
@@ -323,6 +334,9 @@ export async function loadSettings(): Promise<AiSettings> {
       // The DB row predates this column, so an absent value keeps the SAFE
       // default (read-only ON) rather than silently unlocking writes.
       readOnlyMode: row.readOnlyMode ?? DEFAULT_SETTINGS.readOnlyMode,
+      // Interactive questions default ON: an absent column (a row created before
+      // the switch existed) must not keep the operator on plain-text questions.
+      interactiveChoices: row.interactiveChoices ?? DEFAULT_SETTINGS.interactiveChoices,
     };
   } catch (err) {
     logger.warn({ err }, "AI assistant: could not load settings, using defaults");

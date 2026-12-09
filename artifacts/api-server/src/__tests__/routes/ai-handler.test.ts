@@ -36,6 +36,17 @@ vi.mock("../../modules/communications/service", () => ({
   sendWhatsAppChoices: (...a: unknown[]) => sendWhatsAppChoices(...a),
 }));
 
+// Task-lane persistence. The routing is pure and tested in
+// `shared/ai-lanes.test.ts`; here the lane only has to reach the agent.
+vi.mock("../../modules/ai-assistant/topics", () => ({
+  loadOpenTopics: vi.fn(async () => []),
+  createTopic: vi.fn(async () => {}),
+  closeAllTopics: vi.fn(async () => {}),
+  loadTopicState: vi.fn(async () => null),
+  saveTopicState: vi.fn(async () => {}),
+  touchTopic: vi.fn(async () => {}),
+}));
+
 const { handleAiAssistantMessage, pendingAiAssistantWork } =
   await import("../../modules/ai-assistant/handler");
 

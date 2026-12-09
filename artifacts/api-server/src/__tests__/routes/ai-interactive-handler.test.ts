@@ -21,6 +21,20 @@ const m = vi.hoisted(() => ({
   sendWhatsAppDocument: vi.fn(),
   sendWhatsAppChoices: vi.fn(),
   downloadInboundMedia: vi.fn(),
+  loadOpenTopics: vi.fn(),
+  createTopic: vi.fn(),
+  closeAllTopics: vi.fn(),
+}));
+
+// Task lanes are persistence; the ROUTING itself is pure and covered by
+// `shared/ai-lanes.test.ts`. Here the lane only has to exist and reach the agent.
+vi.mock("../../modules/ai-assistant/topics", () => ({
+  loadOpenTopics: (...a: unknown[]) => m.loadOpenTopics(...a),
+  createTopic: (...a: unknown[]) => m.createTopic(...a),
+  closeAllTopics: (...a: unknown[]) => m.closeAllTopics(...a),
+  loadTopicState: vi.fn(async () => null),
+  saveTopicState: vi.fn(async () => {}),
+  touchTopic: vi.fn(async () => {}),
 }));
 
 vi.mock("../../modules/ai-assistant/config", () => ({
@@ -65,6 +79,7 @@ const settings = {
   systemPrompt: null,
   language: "ar",
   readOnlyMode: false,
+  interactiveChoices: true,
 };
 
 const question = {
@@ -81,6 +96,9 @@ beforeEach(() => {
   m.createPendingQuestion.mockResolvedValue(undefined);
   m.sendWhatsAppText.mockResolvedValue("wamid");
   m.sendWhatsAppChoices.mockResolvedValue("wamid");
+  m.loadOpenTopics.mockResolvedValue([]);
+  m.createTopic.mockResolvedValue(undefined);
+  m.closeAllTopics.mockResolvedValue(undefined);
 });
 
 describe("delivering a question", () => {
@@ -103,9 +121,22 @@ describe("delivering a question", () => {
     expect(m.sendWhatsAppText).not.toHaveBeenCalled();
   });
 
-  it("falls back to numbered text in read-only mode", async () => {
-    // The trial switch means nothing interactive leaves the process.
+  it("still sends tappable choices in read-only mode", async () => {
+    // The regression this locks: `readOnlyMode` is the trial assurance that the
+    // assistant CHANGES nothing. A tappable question changes nothing, so the
+    // trial must not downgrade it — that conflation is why the operator never
+    // saw a button.
     m.loadSettings.mockResolvedValue({ ...settings, readOnlyMode: true });
+    m.runAgent.mockResolvedValue({ reply: "", attachments: [], ui: [question] });
+
+    await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "أي مورد؟" } });
+    await pendingAiAssistantWork();
+
+    expect(m.sendWhatsAppChoices).toHaveBeenCalled();
+  });
+
+  it("falls back to numbered text when interactive choices are switched off", async () => {
+    m.loadSettings.mockResolvedValue({ ...settings, interactiveChoices: false });
     m.runAgent.mockResolvedValue({ reply: "", attachments: [], ui: [question] });
 
     await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "أي مورد؟" } });
@@ -130,6 +161,47 @@ describe("delivering a question", () => {
   });
 });
 
+describe("task lanes", () => {
+  it("opens a lane for a new task and hands it to the agent", async () => {
+    await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "كم عدد الموردين؟" } });
+    await pendingAiAssistantWork();
+
+    expect(m.loadOpenTopics).toHaveBeenCalledWith(PHONE);
+    expect(m.createTopic).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({ title: "كم عدد الموردين؟" }),
+    );
+    const payload = m.runAgent.mock.calls[0][0];
+    expect(typeof payload.topicId).toBe("string");
+    expect(payload.topicId.length).toBeGreaterThan(0);
+  });
+
+  it("keeps a follow-up in the lane that is already open", async () => {
+    m.loadOpenTopics.mockResolvedValue([
+      {
+        topicId: "lane-pump",
+        title: "آخر سعر بند المضخة",
+        lastActivityAt: Date.now(),
+        lastPartNo: "PUMP-12",
+      },
+    ]);
+
+    await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "وطب آخر سعر له؟" } });
+    await pendingAiAssistantWork();
+
+    expect(m.createTopic).not.toHaveBeenCalled();
+    expect(m.runAgent.mock.calls[0][0].topicId).toBe("lane-pump");
+  });
+
+  it("closes the open lanes on a reset", async () => {
+    await handleAiAssistantMessage(PHONE, { type: "text", text: { body: "/reset" } });
+    await pendingAiAssistantWork();
+
+    expect(m.closeAllTopics).toHaveBeenCalledWith(PHONE);
+    expect(m.runAgent).not.toHaveBeenCalled();
+  });
+});
+
 describe("answering a question", () => {
   it("turns a tap into the operator's next message", async () => {
     m.resolvePendingQuestion.mockResolvedValue({ status: "ok", question });
@@ -141,7 +213,13 @@ describe("answering a question", () => {
     await pendingAiAssistantWork();
 
     expect(m.resolvePendingQuestion).toHaveBeenCalledWith(PHONE, "q1");
-    expect(m.runAgent).toHaveBeenCalledWith({ phone: PHONE, text: "اخترت: مورد ب" });
+    // The tap is the operator's next message; the turn is also routed to a task
+    // lane, which is what `topicId` carries.
+    expect(m.runAgent).toHaveBeenCalledWith({
+      phone: PHONE,
+      text: "اخترت: مورد ب",
+      topicId: expect.any(String),
+    });
   });
 
   it("stays silent on a redelivered tap instead of running the agent twice", async () => {
@@ -182,6 +260,7 @@ describe("answering a question", () => {
     expect(m.runAgent).toHaveBeenCalledWith({
       phone: PHONE,
       text: "اكتب سؤالك نصيًا وسأجيبك فورًا.",
+      topicId: expect.any(String),
     });
   });
 });

@@ -106,7 +106,12 @@ describe("the prompt states the limits and cannot be displaced", () => {
           // assistant asked, and whether it was answered. It holds no supplier,
           // RFQ or price — it is the assistant's own conversation state, on the
           // same footing as `messages` and `state`.
-          !/messages|memories|jobs|scansessions|scan_sessions|state|profiles|incidents|users|audit|tasklog|pendingquestions|pending_questions/i.test(
+          // `topics` is the same kind of row: the assistant's OWN task lanes —
+          // the operator's own words as a title, plus the entity names already
+          // being tracked in `state`. It holds no supplier, RFQ, price or
+          // document; it is conversation bookkeeping, which is why the lanes
+          // could not be built without either a table here or a business write.
+          !/messages|memories|jobs|scansessions|scan_sessions|state|profiles|incidents|users|audit|tasklog|pendingquestions|pending_questions|topics/i.test(
             table,
           )
         ) {

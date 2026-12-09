@@ -35,7 +35,41 @@ export const aiAssistantMessagesTable = pgTable("ai_assistant_messages", {
   role: text("role").notNull(),
   content: text("content").notNull(),
   toolCalls: jsonb("tool_calls").$type<unknown>(),
+  /**
+   * The task lane this turn belongs to (see `ai-assistant/lanes.ts`). NULL on
+   * rows written before lanes existed, and on a turn whose lane could not be
+   * resolved — both fall back to the legacy per-phone history.
+   */
+  topicId: text("topic_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ─── Task lanes ────────────────────────────────────────────────────────────
+// One row per task the operator has going in the same WhatsApp thread. Each lane
+// owns its own entity memory, so two tasks cannot resolve each other's pronouns
+// and an answer can never quote a figure from the other task.
+//
+// `topic_id` is an opaque short id minted by the assistant; `title` is the
+// operator's own words so a lane is recognisable in a button or a prompt line.
+// A lane is `open` while it can still receive messages and `closed` after it
+// goes quiet (12h) or the operator resets the conversation.
+export const aiAssistantTopicsTable = pgTable("ai_assistant_topics", {
+  id: serial("id").primaryKey(),
+  phone: text("phone").notNull(),
+  topicId: text("topic_id").notNull(),
+  title: text("title").notNull(),
+  /** open | closed */
+  status: text("status").notNull().default("open"),
+  lastDocumentType: text("last_document_type"),
+  lastDocumentNumber: text("last_document_number"),
+  lastSupplier: text("last_supplier"),
+  lastCustomer: text("last_customer"),
+  lastPartNo: text("last_part_no"),
+  lastPeriod: text("last_period"),
+  lastJobId: integer("last_job_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 // ─── Settings (single row, key='default') ──────────────────────────────────
@@ -59,6 +93,17 @@ export const aiAssistantSettingsTable = pgTable("ai_assistant_settings", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   readOnlyMode: boolean("read_only_mode").notNull().default(true),
+  /**
+   * Whether a question the assistant asks arrives as tappable buttons/a list
+   * instead of numbered plain text.
+   *
+   * Its own switch, because it is NOT a capability: sending the operator a
+   * tappable prompt changes nothing in the system, while `readOnlyMode` is the
+   * assurance that the assistant changes nothing. Those two were conflated, so
+   * the trial switch silently downgraded every question to plain text — the
+   * operator never saw a button.
+   */
+  interactiveChoices: boolean("interactive_choices").notNull().default(true),
 });
 
 // ─── Long-term memory ──────────────────────────────────────────────────────
@@ -163,6 +208,7 @@ export type AiAssistantSettings = typeof aiAssistantSettingsTable.$inferSelect;
 export type AiAssistantMemory = typeof aiAssistantMemoriesTable.$inferSelect;
 export type AiAssistantState = typeof aiAssistantStateTable.$inferSelect;
 export type AiAssistantJob = typeof aiAssistantJobsTable.$inferSelect;
+export type AiAssistantTopic = typeof aiAssistantTopicsTable.$inferSelect;
 
 // ─── Persisted scan sessions ───────────────────────────────────────────────
 // A resumable email/item census lives in an in-process cache, so a restart
