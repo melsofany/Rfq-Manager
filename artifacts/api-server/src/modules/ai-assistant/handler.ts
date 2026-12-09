@@ -278,7 +278,7 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
       // quota), so its report will still arrive. Saying only «quota exhausted»
       // would make the operator re-send a request whose answer is already on the
       // way — and each re-send is another wasted model call.
-      const active = await activeJobNote(phone, topicId).catch(() => "");
+      const active = await activeJobNote(phone, payload.topicId).catch(() => "");
       if (active) message = `${message}\n${active}`;
     }
     try {

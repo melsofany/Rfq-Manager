@@ -439,6 +439,7 @@ describe("async jobs", () => {
     const line = describeJob({
       id: 7,
       phone: "2010",
+      topicId: null,
       kind: "email_census",
       status: "running",
       question: null,
