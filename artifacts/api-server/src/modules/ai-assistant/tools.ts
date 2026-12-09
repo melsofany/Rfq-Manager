@@ -28,7 +28,7 @@ import {
 } from "@workspace/db";
 import { and, or, ilike, eq, desc, inArray } from "drizzle-orm";
 import { breakerAllow, breakerRecord } from "./guardrails";
-import { normalizeUiRequest, type UiRequest } from "./agent-ui";
+import { normalizeSuggestionRequest, normalizeUiRequest, type UiRequest } from "./agent-ui";
 import type { SQL, AnyColumn } from "drizzle-orm";
 import {
   TABLES,
@@ -2942,6 +2942,35 @@ async function executeToolInner(
             note:
               "تم عرض السؤال على المدير كخيارات قابلة للضغط. لا تُكمل المهمة الآن ولا تُنفّذ أي خطوة " +
               "بناءً على اختيار لم يصلك: أنهِ دورك، وسيصل اختياره في رسالة تالية.",
+          },
+        };
+      }
+      case "suggest_next_steps": {
+        // The ANSWER has already been written when this is called; the chips
+        // only name what the operator is most likely to ask next. One step is
+        // valid here (unlike `ask_user`, where a single option is not a choice).
+        const request = normalizeSuggestionRequest({ lead: args.lead, steps: args.steps });
+        if (!request) {
+          return {
+            ok: false,
+            error: "اقتراح غير صالح: اكتب خطوة واحدة على الأقل، كل خطوة ≤ 24 حرفًا (حتى 10).",
+          };
+        }
+        if (!ctx.ui) {
+          return {
+            ok: false,
+            error: "واجهة الخيارات غير متاحة في هذا التشغيل — اذكر الخطوة التالية في نص الرد.",
+          };
+        }
+        ctx.ui.push(request);
+        return {
+          ok: true,
+          data: {
+            suggested: true,
+            steps: request.options.map((o) => o.label),
+            note:
+              "ستظهر هذه الخطوات كأزرار تحت ردّك. أنهِ دورك الآن — ردّك المكتوب هو الجواب، " +
+              "ولا تنفّذ أي خطوة منها قبل أن يطلبها المدير.",
           },
         };
       }

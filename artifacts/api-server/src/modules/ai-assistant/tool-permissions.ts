@@ -74,6 +74,9 @@ const TOOL_EFFECTS: Record<string, ToolEffect> = {
   // the person who asked for the work, never to a third party. Classifying it
   // `send` would make the assistant unable to clarify anything.
   ask_user: "read",
+  // Same class as `ask_user`: it shapes the reply to the person who asked,
+  // sends nothing to a third party, and changes no data.
+  suggest_next_steps: "read",
   // `generate_pdf` builds a file but sends nothing — delivery is a separate,
   // classified act. Treating it as `send` would block report generation.
   generate_pdf: "write",

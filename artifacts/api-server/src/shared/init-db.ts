@@ -1843,6 +1843,13 @@ export async function initDb(): Promise<void> {
         ON ai_assistant_pending_questions (phone, created_at);
     `);
 
+    // Whether a pending row is a QUESTION (the reply depends on the answer) or a
+    // SUGGESTION (the reply stands; a tap is the next request). Own statement so
+    // a sibling failure cannot roll it back silently.
+    await client.query(
+      `ALTER TABLE ai_assistant_pending_questions ADD COLUMN IF NOT EXISTS kind TEXT`,
+    );
+
     // The trial-run assurance: the agent reads and changes nothing. Its own
     // statement (a sibling failure would roll an ALTER back silently), and an
     // ADD COLUMN IF NOT EXISTS because the table already exists in production —

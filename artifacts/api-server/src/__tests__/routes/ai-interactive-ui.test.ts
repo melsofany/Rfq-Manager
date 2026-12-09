@@ -264,6 +264,38 @@ describe("the ask_user tool", () => {
   });
 });
 
+describe("suggesting the next step", () => {
+  it("accepts ONE step — a suggestion is not a choice", async () => {
+    const c = ctx();
+    const res = await executeTool("suggest_next_steps", { steps: ["اعمل PDF"] }, c);
+    expect(res.ok).toBe(true);
+    expect(c.ui).toHaveLength(1);
+    expect((c.ui[0] as any).kind).toBe("suggest");
+    expect((c.ui[0] as any).body).toBe("الخطوة التالية");
+  });
+
+  it("refuses an empty set — that is not a next step", async () => {
+    const c = ctx();
+    const res = await executeTool("suggest_next_steps", { steps: [] }, c);
+    expect(res.ok).toBe(false);
+    expect(c.ui).toHaveLength(0);
+  });
+
+  it("keeps the model's lead-in line when it gives one", async () => {
+    const c = ctx();
+    await executeTool("suggest_next_steps", { lead: "تحب أكمّل؟", steps: ["اعمل PDF"] }, c);
+    expect((c.ui[0] as any).body).toBe("تحب أكمّل؟");
+  });
+
+  it("classifies it as a read and offers it wherever the assistant answers", () => {
+    expect(toolEffect("suggest_next_steps")).toBe("read");
+    for (const intent of ["document_lookup", "email_search", "analytics", "supplier_lookup"]) {
+      expect(toolsForIntent(intent as never), intent).toContain("suggest_next_steps");
+    }
+    expect(toolsForIntent("email_search", "email")).toContain("suggest_next_steps");
+  });
+});
+
 describe("registry wiring", () => {
   it("classifies ask_user as a read — it asks the operator, not a third party", () => {
     expect(toolEffect("ask_user")).toBe("read");

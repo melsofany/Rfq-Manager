@@ -208,7 +208,12 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
       }
       // Stated as a choice so the transcript reads correctly: the question is
       // already the previous assistant turn, so «اخترت: X» answers it.
-      payload.text = `اخترت: ${option.label}`;
+      //
+      // A tap on a SUGGESTION is not an answer — nothing was asked. It is the
+      // operator's next request, so it goes in as the request itself; prefixing
+      // it with «اخترت:» would leave the model reading a choice nobody offered.
+      payload.text =
+        resolution.question.kind === "suggest" ? option.label : `اخترت: ${option.label}`;
     } else if (msg.type === "text") {
       payload.text = text;
     } else if (msg.type === "image" || msg.type === "sticker") {
@@ -254,15 +259,25 @@ async function respondToAuthorizedUser(phone: string, msg: WaInboundMessage): Pr
     laneTopicId = payload.topicId;
 
     const result = await runAgent(payload);
-    if (result.ui && result.ui.length > 0) {
-      // A question replaces the text reply: the question IS the answer, and the
-      // model's prose would only repeat it. `readOnlyMode` is carried in so the
-      // trial switch degrades to plain text instead of interactive payloads.
-      for (const question of result.ui) {
+    // A question replaces the text reply: the question IS the answer, and the
+    // model's prose would only repeat it. `readOnlyMode` is carried in so the
+    // trial switch degrades to plain text instead of interactive payloads.
+    //
+    // A SUGGESTION is the opposite: the answer already stands, and the chips
+    // only offer what to do next — so the text goes FIRST and the chips ride
+    // after it. Sending the chips alone would throw the answer away.
+    const ui = result.ui ?? [];
+    const questions = ui.filter((request) => request.kind !== "suggest");
+    const suggestions = ui.filter((request) => request.kind === "suggest");
+    if (questions.length > 0) {
+      for (const question of questions) {
         await deliverQuestion(phone, question, settings);
       }
     } else {
       await sendWhatsAppText(phone, result.reply);
+    }
+    for (const suggestion of suggestions) {
+      await deliverQuestion(phone, suggestion, settings);
     }
 
     for (const att of result.attachments) {

@@ -492,11 +492,18 @@ export async function runToolLoop(opts: {
       // could answer the wrong branch of the choice. The handler sends the
       // choices; any prose here is suppressed by it.
       //
-      // Detected from the OUTCOME (a successful `ask_user`) rather than from a
-      // callback so the engine stays independent of the caller's context — and a
-      // FAILED ask_user must not end the run, since nothing was shown.
+      // Detected from the OUTCOME (a successful `ask_user` / `suggest_next_steps`)
+      // rather than from a callback so the engine stays independent of the
+      // caller's context — and a FAILED call must not end the run, since nothing
+      // was shown.
+      //
+      // `suggest_next_steps` ends the turn too, but for the opposite reason: the
+      // answer is already written, and the chips offer the NEXT message, so
+      // continuing would start work the operator has not chosen.
       const askedOperator = outcomes.some(
-        (o) => o.call.function.name === "ask_user" && !o.raw.startsWith("ERROR:"),
+        (o) =>
+          (o.call.function.name === "ask_user" || o.call.function.name === "suggest_next_steps") &&
+          !o.raw.startsWith("ERROR:"),
       );
       if (askedOperator) {
         finalText = result.content?.trim() || "";
