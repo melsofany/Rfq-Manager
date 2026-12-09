@@ -1669,6 +1669,52 @@ export async function initDb(): Promise<void> {
       );
     `);
 
+    // Task lanes: one row per task the operator has going in the same WhatsApp
+    // thread, each with its OWN entity memory, so two tasks cannot resolve each
+    // other's pronouns or quote each other's figures (`ai-assistant/lanes.ts`).
+    // Own statement, per the rule above: a sibling failure must not roll this
+    // CREATE back silently and leave lane writes hitting a missing table.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS ai_assistant_topics (
+        id SERIAL PRIMARY KEY,
+        phone TEXT NOT NULL,
+        topic_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        last_document_type TEXT,
+        last_document_number TEXT,
+        last_supplier TEXT,
+        last_customer TEXT,
+        last_part_no TEXT,
+        last_period TEXT,
+        last_job_id INTEGER,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_activity_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (phone, topic_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ai_topics_open
+        ON ai_assistant_topics (phone, status, last_activity_at DESC);
+    `);
+
+    // The lane a turn belongs to. Nullable: rows written before lanes existed,
+    // and a turn whose lane could not be resolved, both fall back to the legacy
+    // per-phone history rather than losing their context.
+    await client.query(`ALTER TABLE ai_assistant_messages ADD COLUMN IF NOT EXISTS topic_id TEXT`);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_ai_messages_topic
+        ON ai_assistant_messages (phone, topic_id, id DESC)
+    `);
+
+    // Tappable questions get their own switch. `read_only_mode` is the trial
+    // assurance that the assistant changes nothing; it was ALSO gating
+    // interactive messages, so the trial silently downgraded every question to
+    // numbered plain text. Sending a tappable prompt changes nothing, so it
+    // needs its own flag (default on).
+    await client.query(
+      `ALTER TABLE ai_assistant_settings ADD COLUMN IF NOT EXISTS interactive_choices BOOLEAN NOT NULL DEFAULT TRUE`,
+    );
+
     // Async jobs (P4/P6). Indexed by phone + created_at for the job list, and a
     // partial-ish lookup on (job_key, status) for idempotent re-issue.
     await client.query(`

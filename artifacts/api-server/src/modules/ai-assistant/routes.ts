@@ -282,6 +282,7 @@ router.put("/ai-assistant/settings", guard, async (req, res): Promise<void> => {
     allowReadOnlySql,
     allowPdf,
     readOnlyMode,
+    interactiveChoices,
   } = req.body ?? {};
   const patch: Record<string, unknown> = { updatedAt: new Date() };
   if (enabled !== undefined) patch.enabled = Boolean(enabled);
@@ -296,6 +297,9 @@ router.put("/ai-assistant/settings", guard, async (req, res): Promise<void> => {
   // The trial assurance. Writable so the operator can END the trial themselves
   // without a deploy — but never silently: the UI shows the current state.
   if (readOnlyMode !== undefined) patch.readOnlyMode = Boolean(readOnlyMode);
+  // Tappable questions. Not a capability switch: it only decides whether a
+  // question the assistant asks arrives as buttons or as numbered text.
+  if (interactiveChoices !== undefined) patch.interactiveChoices = Boolean(interactiveChoices);
 
   const [row] = await db
     .update(aiAssistantSettingsTable)

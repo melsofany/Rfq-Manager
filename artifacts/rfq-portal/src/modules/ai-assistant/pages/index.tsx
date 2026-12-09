@@ -105,6 +105,8 @@ interface AiSettings {
   allowDatabase: boolean;
   allowPdf: boolean;
   readOnlyMode: boolean;
+  /** Tappable questions (buttons / list) instead of numbered plain text. */
+  interactiveChoices: boolean;
   apiKeySet: boolean;
   imapConfigured: boolean;
   defaultModel?: string;
@@ -417,6 +419,7 @@ export default function AiAssistantPage() {
           allowDatabase: settings.allowDatabase,
           allowPdf: settings.allowPdf,
           readOnlyMode: settings.readOnlyMode,
+          interactiveChoices: settings.interactiveChoices,
         }),
       });
       if (!r.ok) throw new Error(`${r.status}`);
@@ -1096,6 +1099,18 @@ export default function AiAssistantPage() {
                   <Switch
                     checked={settings.readOnlyMode}
                     onCheckedChange={(v) => setSettings({ ...settings, readOnlyMode: v })}
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border p-3">
+                  <div className="space-y-0.5">
+                    <Label>أسئلة بأزرار تفاعلية</Label>
+                    <p className="text-xs text-muted-foreground">
+                      مفعّل: سؤال المساعد يوصلك بأزرار/قائمة للاختيار. مُعطّل: أرقام في نص عادي.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={settings.interactiveChoices}
+                    onCheckedChange={(v) => setSettings({ ...settings, interactiveChoices: v })}
                   />
                 </div>
                 <div className="flex items-center justify-between rounded-lg border p-3">

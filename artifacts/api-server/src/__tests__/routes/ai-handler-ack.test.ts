@@ -66,6 +66,17 @@ vi.mock("../../modules/communications/service", () => ({
   sendWhatsAppDocument: vi.fn(async () => ({})),
 }));
 
+// Lane persistence is mocked: this file's @workspace/db and drizzle-orm mocks are
+// partial, and lane bookkeeping must not be what a webhook-ack test depends on.
+vi.mock("../../modules/ai-assistant/topics", () => ({
+  loadOpenTopics: vi.fn(async () => []),
+  createTopic: vi.fn(async () => {}),
+  closeAllTopics: vi.fn(async () => {}),
+  loadTopicState: vi.fn(async () => null),
+  saveTopicState: vi.fn(async () => {}),
+  touchTopic: vi.fn(async () => {}),
+}));
+
 const settingsRow = {
   enabled: true,
   model: "gemini-3.8-flash",
@@ -110,6 +121,11 @@ describe("AI assistant webhook acknowledgement", () => {
 
     // Owned immediately, while the agent is still working.
     expect(owned).toBe(true);
+    // The turn now resolves its TASK LANE before the agent starts, so wait for
+    // the agent to actually be running — the claim under test is that the
+    // webhook was acked BEFORE the answer exists, not that the run began in the
+    // same tick.
+    await vi.waitFor(() => expect(runAgent).toHaveBeenCalled());
     expect(sendWhatsAppText).not.toHaveBeenCalled();
 
     release();
