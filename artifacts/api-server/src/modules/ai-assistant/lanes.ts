@@ -66,6 +66,17 @@ export interface LaneDecision {
  * Opaque on purpose: it travels into `ai_assistant_messages.topic_id` and into a
  * log line, and it must never be mistaken for a business identifier.
  */
+/**
+ * The identity of one task lane, as a string.
+ *
+ * `<phone>` alone is the legacy single-task identity, so every key built without
+ * a lane keeps the exact shape it had before lanes existed — that is what lets a
+ * census started before the upgrade still be resumed afterwards.
+ */
+export function laneKey(phone: string, topicId?: string | null): string | undefined {
+  return topicId ? `${phone}:${topicId}` : undefined;
+}
+
 export function newTopicId(): string {
   return randomBytes(6).toString("hex");
 }

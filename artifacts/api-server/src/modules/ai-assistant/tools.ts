@@ -56,6 +56,7 @@ import {
   isPdfAttachment,
   extractPdfText,
   scanCacheKey,
+  itemScanKey,
   type EmailCensusResult,
   type EmailCensusNumber,
   type EmailMailboxError,
@@ -120,6 +121,7 @@ import {
   type ToolDefinition,
 } from "./llm";
 import { loadSettings, type AiSettings } from "./config";
+import { laneKey } from "./lanes";
 import { logger } from "../../shared/logger";
 
 /**
@@ -155,6 +157,15 @@ export interface OutboxAttachment {
 export interface ToolContext {
   settings: AiSettings;
   phone: string;
+  /**
+   * The task lane this turn belongs to.
+   *
+   * Everything the assistant keeps about a census — its scan/session key and its
+   * job row — is scoped by it, so a scan started in one conversation can never be
+   * resumed, reported or cancelled from another. Absent on a lane-less turn, and
+   * then every key keeps its pre-lane shape.
+   */
+  topicId?: string;
   /**
    * Effects the OPERATOR approved for this task. `send` is refused without it,
    * so a message to a supplier is a step the operator authorised — never
@@ -785,14 +796,17 @@ async function launchCensusJob(
  */
 async function buildCensusJobOpts(opts: {
   phone: string;
+  /** The lane that owns this census — its scan key and job row are scoped by it. */
+  topicId?: string;
   question: string;
   scanArgs: CensusJobArgs;
   settings: AiSettings;
 }): Promise<CreateJobOpts> {
-  const { phone, question, scanArgs, settings } = opts;
-  const key = scanCacheKey("items", scanArgs as unknown as Record<string, unknown>);
+  const { phone, topicId, question, scanArgs, settings } = opts;
+  const key = itemScanKey(scanArgs as unknown as Record<string, unknown>, laneKey(phone, topicId));
   return censusJobOpts({
     phone,
+    topicId,
     question,
     args: scanArgs,
     runBatch: async (deadline) => {
@@ -1859,7 +1873,10 @@ async function executeToolInner(
         // drive a resumed census.
         const scanDeadline = Date.now() + budgetForScan;
         const { session } = await runItemScan(
-          scanCacheKey("items", scanArgs),
+          itemScanKey(
+            scanArgs as unknown as Record<string, unknown>,
+            laneKey(ctx.phone, ctx.topicId),
+          ),
           scanArgs,
           scanDeadline,
         );
@@ -2647,7 +2664,7 @@ async function executeToolInner(
         // that as confirmation the job existed and kept reporting its progress.
         // A miss on a named id is evidence, not a reason to change the subject.
         if (askedId !== null && !one) {
-          const existing = await listJobs(ctx.phone, 10);
+          const existing = await listJobs(ctx.phone, 10, ctx.topicId);
           return {
             ok: true,
             data: {
@@ -2665,7 +2682,9 @@ async function executeToolInner(
             },
           };
         }
-        const rows = one ? [one] : await listJobs(ctx.phone, Math.min(Number(args.limit ?? 5), 20));
+        const rows = one
+          ? [one]
+          : await listJobs(ctx.phone, Math.min(Number(args.limit ?? 5), 20), ctx.topicId);
         if (!rows.length) {
           return {
             ok: true,
@@ -2760,7 +2779,7 @@ async function executeToolInner(
         const jobs =
           Number.isFinite(id) && id > 0
             ? [await getJob(id)].filter(Boolean)
-            : (await listJobs(ctx.phone, 20)).filter((j) => j.result != null);
+            : (await listJobs(ctx.phone, 20, ctx.topicId)).filter((j) => j.result != null);
         const job = jobs[0] as (typeof jobs)[number] | undefined;
         if (!job) {
           return {
@@ -2959,6 +2978,10 @@ registerJobRunner("email_census", {
     const question = job.question ?? "حصر بنود البريد";
     return {
       phone: job.phone,
+      // The row's lane, so the resumed census writes to (and reads) the SAME
+      // lane-scoped scan session it was started with. A pre-lane row has none,
+      // which rebuilds the legacy key and resumes the old cursor untouched.
+      topicId: job.topicId ?? undefined,
       kind: job.kind,
       question,
       params,
@@ -2970,6 +2993,7 @@ registerJobRunner("email_census", {
         const settings = await loadSettings();
         const opts = await buildCensusJobOpts({
           phone: job.phone,
+          topicId: job.topicId ?? undefined,
           question,
           scanArgs: params,
           settings,

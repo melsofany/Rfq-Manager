@@ -312,6 +312,19 @@ export function scanCacheKey(prefix: string, opts: Record<string, unknown>): str
 }
 
 /**
+ * The cache/session key of ONE lane's item census.
+ *
+ * `lane` is `laneKey(phone, topicId)`. A census's parsed rows and cursor live
+ * under this key, so leaving the lane out let a scan started in one conversation
+ * be resumed — and reported — from another. Without a lane the key is
+ * byte-identical to the pre-lane form, which is what keeps an in-flight census
+ * started before this change resumable after it.
+ */
+export function itemScanKey(args: Record<string, unknown>, lane?: string): string {
+  return lane ? scanCacheKey("items", { ...args, lane }) : scanCacheKey("items", args);
+}
+
+/**
  * Run `produce` once per key within the TTL window.
  *
  * Exported so the tool layer can memoize a small DERIVED result (e.g. the

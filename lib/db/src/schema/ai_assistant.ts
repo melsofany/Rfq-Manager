@@ -175,6 +175,12 @@ export const aiAssistantStateTable = pgTable("ai_assistant_state", {
 export const aiAssistantJobsTable = pgTable("ai_assistant_jobs", {
   id: serial("id").primaryKey(),
   phone: text("phone").notNull(),
+  /**
+   * The task lane this job belongs to. A census started in one conversation must
+   * not be listed, resumed or cancelled from another, so the job list and the
+   * scan key are both scoped by it. NULL on rows created before lanes existed.
+   */
+  topicId: text("topic_id"),
   /** e.g. "email_census", "email_items", "compare_email_db". */
   kind: text("kind").notNull(),
   /** queued | running | completed | failed | cancelled */
