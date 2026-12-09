@@ -194,7 +194,57 @@ export function anchorsIn(text: string): string[] {
   return [...out];
 }
 
-/** True when the message leans on something already said, without naming it. */
+/**
+ * Words that open a question which cannot stand alone: «كام؟» after a list, «امتى؟»
+ * after a date, «ازاي؟» after a number. They are not in FOLLOW_UP_TOKENS because
+ * they name nothing; they only point at the previous turn.
+ */
+const CONTEXT_QUESTION_TOKENS = new Set(
+  [
+    "كام",
+    "كم",
+    "امتي",
+    "مين",
+    "ليه",
+    "ليش",
+    "ازاي",
+    "فين",
+    "بكام",
+    "قد",
+    "ايه",
+    "بقى",
+    "باقي",
+    "تاني",
+    "كده",
+    "وريني",
+    "قولي",
+    "هات",
+    "اعمل",
+    "اعملها",
+    "اعمله",
+    "طلع",
+    "اطلع",
+    "طب",
+  ].map((t) => normalize(t)),
+);
+
+/** A short message, in characters, that can lean on the previous turn. */
+const SHORT_CONTEXT_MAX_CHARS = 34;
+
+/**
+ * True when the message leans on something already said, without naming it.
+ *
+ * Two ways to qualify:
+ *   1. it carries one of the explicit follow-up words («له»، «بتاعه»، «كمّل») —
+ *      regardless of length, because those words are unambiguous;
+ *   2. it is SHORT and opens with a word that cannot answer anything on its own
+ *      («كام؟»، «امتى؟»، «ازاي؟») and carries no new identity — no document-like
+ *      token, no Latin/uppercase name, no 3+ digit number.
+ *
+ * The second rule is what the fixed list got wrong: «كام؟» is the most common
+ * follow-up an operator types, and it opened a brand-new lane with no history,
+ * so the assistant answered a bare question with no context at all.
+ */
 export function looksLikeFollowUp(text: string): boolean {
   const raw = (text || "").trim();
   if (!raw || raw.length > FOLLOW_UP_MAX_CHARS) return false;
@@ -203,7 +253,18 @@ export function looksLikeFollowUp(text: string): boolean {
   if (anchorsIn(raw).length > 0) return false;
   const normalized = normalize(raw);
   const tokens = normalized.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  return tokens.some((t) => FOLLOW_UP_SET.has(t));
+  if (tokens.some((t) => FOLLOW_UP_SET.has(t))) return true;
+
+  if (normalized.length > SHORT_CONTEXT_MAX_CHARS) return false;
+  // A name or a number is a new subject: «كام بند في ميل EDC؟» is not a follow-up
+  // just because it starts with «كام».
+  if (/[A-Z]/.test(raw)) return false;
+  if (/\d{3,}/.test(raw)) return false;
+  // «وباقي البنود؟» carries the same word as «باقي»: the conjunction is glued to
+  // it, so the prefix is stripped before matching.
+  const bare = (t: string) =>
+    t.length > 3 && (t.startsWith("و") || t.startsWith("ف")) ? t.slice(1) : t;
+  return tokens.some((t) => CONTEXT_QUESTION_TOKENS.has(t) || CONTEXT_QUESTION_TOKENS.has(bare(t)));
 }
 
 /** The lane's own recorded entities, strongest first, as normalised strings. */
@@ -282,14 +343,16 @@ export function resolveLane(text: string, lanes: LaneView[]): LaneDecision {
     });
   const best = scored[0];
 
-  if (best && best.score >= 3) {
+  // A lane the message NAMES beats "follow the active lane". This order is the
+  // fix for the misroute that answered from the wrong task: «EDC ورّد إيه الشهر
+  // ده؟» names a supplier recorded in another lane, but the follow-up word «ده»
+  // used to win first and the turn continued the ACTIVE lane — so the answer came
+  // from a task the operator had not asked about.
+  if (best && best.score >= 2) {
     return { kind: "continue", topicId: best.lane.topicId, reason: `تطابق ${best.evidence}` };
   }
   if (looksLikeFollowUp(text)) {
     return { kind: "continue", topicId: active.topicId, reason: "متابعة للمهمة النشطة" };
-  }
-  if (best && best.score >= 2) {
-    return { kind: "continue", topicId: best.lane.topicId, reason: `تطابق ${best.evidence}` };
   }
   return { kind: "new", reason: "طلب جديد لا يخص أي مهمة مفتوحة" };
 }
