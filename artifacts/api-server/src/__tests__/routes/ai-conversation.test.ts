@@ -149,4 +149,56 @@ describe("conversation state", () => {
       expect(p.lastDocumentNumber ?? p.lastSupplier ?? p.lastPartNo ?? p.lastPeriod).toBeFalsy();
     });
   });
+
+  /**
+   * The live transcript this replays:
+   *   1. «ايه اخر امر شراء صادر لمورد» → the assistant answers PO-2026-000122.
+   *   2. «مين المورد والبيانات ايه» → it asked «حدد المورد المطلوب» instead of
+   *      resolving the order it had just shown.
+   * Cause: state recorded only what the OPERATOR typed, so the order the answer
+   * printed was never an anchor and the follow-up had nothing to resolve through.
+   */
+  describe("the document the answer itself displayed is an anchor", () => {
+    const emptyState = {
+      lastDocumentType: null,
+      lastDocumentNumber: null,
+      lastSupplier: null,
+      lastCustomer: null,
+      lastPartNo: null,
+      lastPeriod: null,
+      lastJobId: null,
+    };
+
+    it("records the order the reply printed, so the next question resolves through it", () => {
+      const turn2 = inferStatePatch({
+        userText: "ايه اخر امر شراء صادر لمورد",
+        assistantText:
+          "آخر أمر شراء صادر: *PO-2026-000122* · رقم الملف P26E19999 · بتاريخ 2026-12-09 · من purchase_orders",
+      });
+      expect(turn2.lastDocumentNumber).toBe("PO-2026-000122");
+      expect(turn2.lastDocumentType).toBe("أمر شراء");
+
+      // The prompt fragment the follow-up turn receives must name the order and
+      // must send the model to the document lookup rather than to a question.
+      const block = renderConversationState({ ...emptyState, ...turn2 });
+      expect(block).toContain("PO-2026-000122");
+      expect(block).toContain("lookup_document");
+    });
+
+    it("never turns a count in the reply into a document", () => {
+      const p = inferStatePatch({
+        userText: "كام امر شراء الشهر ده؟",
+        assistantText: "12 أمر شراء في ديسمبر 2026.",
+      });
+      expect(p.lastDocumentNumber ?? null).toBeNull();
+    });
+
+    it("keeps the number the operator named over one the reply mentions", () => {
+      const p = inferStatePatch({
+        userText: "أمر الشراء P26E11407 تبع مين؟",
+        assistantText: "الملف P26E11407 · أمر شراء PO-2026-000122",
+      });
+      expect(p.lastDocumentNumber).toBe("P26E11407");
+    });
+  });
 });

@@ -6543,3 +6543,32 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
 - Tests: `ai-prompt-structure.test.ts` +3 (the old phrase is gone and the new one
   present, the instruction-leak rule exists, the "question about HOW" rule exists),
   `ai-interactive-ui.test.ts` +1 (the `ask_user` description carries both bans).
+
+## The follow-up asks about the document it just displayed
+
+Live transcript, after the leak fix shipped:
+
+1. «ايه اخر امر شراء صادر لمورد» → a correct answer naming PO-2026-000122.
+2. «مين المورد والبيانات ايه» → «من فضلك حدد المورد المطلوب عرضه ومتابعة بياناته.»
+
+- **What was NOT the cause** (checked, not assumed): the lane router keeps the
+  message in the same lane (`resolveLane` → continue, «رسالة قصيرة بلا موضوع
+  جديد»), the history in that lane carries the previous answer, the intent is
+  `supplier_lookup`, and `lookup_document` is in that intent's tool set. The
+  model could see the order and could look it up.
+- **The cause**: nothing recorded the order as an anchor. `inferStatePatch` read
+  only `opts.userText` — its `lastToolData` parameter was declared and never
+  used — so a turn whose ANSWER produced the document left `lastDocumentNumber`
+  null and the state block empty. The follow-up then had no "this is what we are
+  talking about" line to resolve against, and asked which supplier instead.
+- **The fix**: `inferStatePatch` now also reads the reply (`assistantText`), and
+  records a document id only in the three shapes this system prints
+  (`PO-…`, `CPO-…`, `P26E…`). A count in a reply never becomes a document, and a
+  number the operator typed still wins. The state block's own instruction now
+  says a follow-up about the displayed document resolves through its number with
+  `lookup_document` and does not ask which document.
+- No prompt-budget cost: the state block is a runtime fragment, not the base
+  prompt, and the base prompt is already at 9,983 of its 10,000 ceiling.
+- Tests: `ai-conversation.test.ts` +3 — it records PO-2026-000122 from the live
+  answer and renders it into the block, a count is never a document, and the
+  operator's own number wins.

@@ -118,7 +118,8 @@ export function renderConversationState(state: ConversationState): string {
   if (parts.length === 0) return "";
   return (
     "\n\nسياق المحادثة الحالي (استخدمه لحلّ الضمائر مثل «له/بتاعه»، " +
-    "ولا تفترض أنه لا يزال صحيحًا إن خالفه سؤال جديد):\n- " +
+    "وسؤال تابع عن المستند المعروض — «مين المورّد؟»، «البيانات؟» — يُحلّ من رقمه بـlookup_document " +
+    "ولا تسأل أي مستند، ولا تفترض أنه لا يزال صحيحًا إن خالفه سؤال جديد):\n- " +
     parts.join("\n- ")
   );
 }
@@ -128,8 +129,33 @@ export function renderConversationState(state: ConversationState): string {
  * returned. Deliberately conservative: it records what was EXPLICITLY named, not
  * an inference, because a wrong "last part" silently poisons the next question.
  */
+/**
+ * A document id as a reply prints it. Deliberately narrow: only the three shapes
+ * this system issues. A bare number is never a document — «12 أمر شراء» must not
+ * become the next turn's subject.
+ */
+function documentIdIn(text: string): string | null {
+  if (!text) return null;
+  const m = text.match(/\b(?:PO|CPO)-\d{4}-\d{3,}\b/i) ?? text.match(/\bP\d{2}E\d{4,}\b/i);
+  return m ? m[0].toUpperCase() : null;
+}
+
+/** The document kind a reply names, for the state line only (never for a claim). */
+function documentTypeIn(text: string): string | null {
+  const map: Array<[RegExp, string]> = [
+    [/أمر شراء|أوامر الشراء|purchase order/i, "أمر شراء"],
+    [/طلب تسعير|طلبات التسعير|\bRFQ\b/i, "طلب تسعير"],
+    [/عرض سعر|عروض|\boffer\b/i, "عرض سعر"],
+    [/فاتورة|invoice/i, "فاتورة"],
+  ];
+  for (const [re, label] of map) if (re.test(text)) return label;
+  return null;
+}
+
 export function inferStatePatch(opts: {
   userText: string;
+  /** What the assistant itself printed this turn — its entities are evidence too. */
+  assistantText?: string;
   lastToolData?: unknown;
 }): Partial<ConversationState> {
   const patch: Partial<ConversationState> = {};
@@ -140,6 +166,20 @@ export function inferStatePatch(opts: {
     text.match(/\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{4,}\b/i)?.[0] ??
     text.match(/\b\d{5,}\b/)?.[0];
   if (docNo) patch.lastDocumentNumber = docNo;
+
+  // The entity the ANSWER produced is an anchor as well. After a reply that
+  // printed «PO-2026-000122», the operator's «مين المورد والبيانات ايه» is about
+  // THAT order; a state block without it leaves the model nothing to resolve
+  // against, and it asks "which supplier" about the order it just displayed.
+  // Only a real document id counts — a count in the reply never becomes one.
+  if (!patch.lastDocumentNumber) {
+    const fromAnswer = documentIdIn(opts.assistantText ?? "");
+    if (fromAnswer) {
+      patch.lastDocumentNumber = fromAnswer;
+      const type = documentTypeIn(opts.assistantText ?? "");
+      if (type) patch.lastDocumentType = type;
+    }
+  }
 
   // A year or a "last N days/months" phrase — enough to scope a follow-up.
   const year = text.match(/\b(20\d{2})\b/);
