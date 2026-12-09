@@ -225,3 +225,110 @@ describe("laneAnchorSummary", () => {
     expect(laneAnchorSummary(lane({ topicId: "x", title: "t" }))).toBe("");
   });
 });
+
+/**
+ * The misroute that answered from the wrong task, and the follow-ups that opened
+ * an empty lane.
+ *
+ * Live report: "the replies are different from the question". Two causes, both
+ * reproduced here against the real router:
+ *   1. a message that NAMES a lane's own entity was sent to the ACTIVE lane,
+ *      because the follow-up check ran before the entity score;
+ *   2. «كام؟» and friends, the most common follow-ups in this product, were not in
+ *      the fixed word list, so they opened a NEW lane whose history is empty.
+ */
+describe("lanes: which task a message belongs to", () => {
+  it("sends a message that names an older lane's supplier to THAT lane", () => {
+    const decision = resolveLane("EDC ورّد إيه الشهر ده؟", [
+      lane({
+        topicId: "pump",
+        title: "أسعار المضخة",
+        lastActivityAt: NOW - 60_000,
+        lastSupplier: "EDC",
+      }),
+      lane({ topicId: "census", title: "حصر بنود الميل", lastActivityAt: NOW }),
+    ]);
+    // The follow-up word «ده» must not outrank the entity the message names.
+    expect(decision).toMatchObject({ kind: "continue", topicId: "pump" });
+  });
+
+  it("sends a message that repeats an older lane's title words to that lane", () => {
+    const decision = resolveLane("أسعار الموردين الشهر ده؟", [
+      lane({ topicId: "prices", title: "أسعار الموردين الشهرية", lastActivityAt: NOW - 60_000 }),
+      lane({ topicId: "census", title: "حصر بنود الميل", lastActivityAt: NOW }),
+    ]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "prices" });
+  });
+
+  it("still lets a document number win over everything", () => {
+    const decision = resolveLane("P26E11407 اتبعت؟", [
+      lane({
+        topicId: "po",
+        title: "أمر شراء",
+        lastActivityAt: NOW - 60_000,
+        lastDocumentNumber: "P26E11407",
+      }),
+      lane({ topicId: "census", title: "حصر بنود الميل", lastActivityAt: NOW }),
+    ]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "po" });
+  });
+
+  it("keeps a short follow-up with no identity in the active lane", () => {
+    for (const text of ["كام؟", "امتى؟", "ليه؟", "ازاي؟", "وباقي البنود؟", "وبعد كده؟"]) {
+      const decision = resolveLane(text, [
+        lane({ topicId: "active", title: "حصر بنود الميل", lastActivityAt: NOW }),
+      ]);
+      expect(decision, text).toMatchObject({ kind: "continue", topicId: "active" });
+    }
+  });
+
+  it("does not treat a short question that names a new subject as a follow-up", () => {
+    // Starts with «كام» but names something: a new task, not a continuation.
+    expect(looksLikeFollowUp("كام بند في ميل EDC؟")).toBe(false);
+    expect(looksLikeFollowUp("كام بند في 2026؟")).toBe(false);
+  });
+
+  it("leaves a long message that merely contains a follow-up word alone", () => {
+    const long =
+      "عايز أعرف كمان كل البنود اللي اتسعرت للعميل في الربع الأخير مع أسماء الموردين وأرقام أوامر الشراء بتاعتهم";
+    expect(looksLikeFollowUp(long)).toBe(false);
+  });
+});
+
+/**
+ * The reported WhatsApp turn, end to end at the router.
+ *
+ * «ايه اخر امر شراء صادر لمورد» opened a lane and the assistant asked «هل تقصد
+ * موردًا محددًا أم كل الموردين؟». The operator answered «كل الموردين» — and that
+ * answer opened a SECOND lane, so the model never saw the question it was
+ * answering and produced a supplier ranking instead of the last purchase order.
+ */
+describe("lanes: the reported turn", () => {
+  const opened = (title: string): LaneView =>
+    lane({ topicId: "lane-1", title, lastActivityAt: NOW });
+
+  it("keeps the answer to a clarifying question in the lane that asked it", () => {
+    const decision = resolveLane("كل الموردين", [opened("ايه اخر امر شراء صادر لمورد")]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "lane-1" });
+  });
+
+  it("keeps a TAPPED answer in the same lane", () => {
+    // A tap arrives as «اخترت: <label>», which used to read as a new task too.
+    const decision = resolveLane("اخترت: كل الموردين", [opened("ايه اخر امر شراء صادر لمورد")]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "lane-1" });
+  });
+
+  it("keeps a short request for a file in the same lane", () => {
+    const decision = resolveLane("اعمل PDF", [opened("ايه اخر امر شراء صادر لمورد")]);
+    expect(decision).toMatchObject({ kind: "continue", topicId: "lane-1" });
+  });
+
+  it("still opens a lane for a new task stated in a full sentence", () => {
+    const decision = resolveLane("ايه اخر امر شراء صادر لمورد", [opened("حصر بنود الميل")]);
+    expect(decision.kind).toBe("new");
+  });
+
+  it("does not claim a one-word task name", () => {
+    expect(resolveLane("حصر", [opened("حصر بنود الميل")]).kind).toBe("new");
+  });
+});

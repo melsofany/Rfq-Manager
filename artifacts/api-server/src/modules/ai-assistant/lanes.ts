@@ -194,7 +194,107 @@ export function anchorsIn(text: string): string[] {
   return [...out];
 }
 
-/** True when the message leans on something already said, without naming it. */
+/**
+ * Words that open a question which cannot stand alone: «كام؟» after a list, «امتى؟»
+ * after a date, «ازاي؟» after a number. They are not in FOLLOW_UP_TOKENS because
+ * they name nothing; they only point at the previous turn.
+ */
+const CONTEXT_QUESTION_TOKENS = new Set(
+  [
+    "كام",
+    "كم",
+    "امتي",
+    "مين",
+    "ليه",
+    "ليش",
+    "ازاي",
+    "فين",
+    "بكام",
+    "قد",
+    "ايه",
+    "بقى",
+    "باقي",
+    "تاني",
+    "كده",
+    "وريني",
+    "قولي",
+    "هات",
+    "اعمل",
+    "اعملها",
+    "اعمله",
+    "طلع",
+    "اطلع",
+    "طب",
+  ].map((t) => normalize(t)),
+);
+
+/**
+ * A short message that names nothing new belongs to the ACTIVE lane.
+ *
+ * This is the rule the live transcript needed: the operator was asked «هل تقصد
+ * موردًا محددًا أم كل الموردين؟» and answered «كل الموردين». That answer carries
+ * no question word and no entity, so the word list rejected it, and it opened a
+ * new lane whose history was empty — the model then never saw the question it was
+ * answering and produced a supplier ranking instead of the last purchase order.
+ *
+ * So: a message under this length that carries no document/part anchor, no Latin
+ * name and no number is a continuation. A NEW task in this product almost always
+ * names something (a supplier, a part, an order, a period) or is longer than this.
+ */
+const SHORT_CONTINUATION_MAX_CHARS = 24;
+
+/** File-format words are not identities: «اعمل PDF» continues the task. */
+const FORMAT_WORDS = new Set(["pdf", "excel", "xls", "xlsx", "csv", "word", "doc", "docx"]);
+
+/** True when the message carries a new subject of its own. */
+export function namesNewSubject(text: string): boolean {
+  const raw = (text || "").trim();
+  if (!raw) return false;
+  if (anchorsIn(raw).length > 0) return true;
+  if (/\d/.test(raw)) return true;
+  const latin: string[] = raw.match(/[A-Za-z]{2,}/g) ?? [];
+  return latin.some((word) => !FORMAT_WORDS.has(word.toLowerCase()));
+}
+
+/** A short message with nothing new in it continues the task already in play. */
+export function looksLikeContinuation(text: string): boolean {
+  const raw = (text || "").trim();
+  if (!raw) return false;
+  if (normalize(raw).length > SHORT_CONTINUATION_MAX_CHARS) return false;
+  // ONE word is a task name, not an answer: «حصر» alone asks for a new census, and
+  // the existing rule that a single shared word must not claim a message stays.
+  // Single-word continuations («كام؟»، «امتى؟») are caught by the question-word
+  // rule that runs before this one.
+  const tokens = normalize(raw)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  if (tokens.length < 2) return false;
+  return !namesNewSubject(raw);
+}
+
+/**
+ * A short message, in characters, that can lean on the previous turn.
+ *
+ * Kept tight on purpose: at 34 characters «ايه اخر امر شراء صادر لمورد», a
+ * complete new question that merely opens with a question word, read as a
+ * follow-up and would have been appended to whatever lane was active.
+ */
+const SHORT_CONTEXT_MAX_CHARS = 18;
+
+/**
+ * True when the message leans on something already said, without naming it.
+ *
+ * Two ways to qualify:
+ *   1. it carries one of the explicit follow-up words («له»، «بتاعه»، «كمّل») —
+ *      regardless of length, because those words are unambiguous;
+ *   2. it is SHORT and opens with a word that cannot answer anything on its own
+ *      («كام؟»، «امتى؟»، «ازاي؟») and carries no new identity — no document-like
+ *      token, no Latin/uppercase name, no 3+ digit number.
+ *
+ * The second rule is what the fixed list got wrong: «كام؟» is the most common
+ * follow-up an operator types, and it opened a brand-new lane with no history,
+ * so the assistant answered a bare question with no context at all.
+ */
 export function looksLikeFollowUp(text: string): boolean {
   const raw = (text || "").trim();
   if (!raw || raw.length > FOLLOW_UP_MAX_CHARS) return false;
@@ -203,7 +303,18 @@ export function looksLikeFollowUp(text: string): boolean {
   if (anchorsIn(raw).length > 0) return false;
   const normalized = normalize(raw);
   const tokens = normalized.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  return tokens.some((t) => FOLLOW_UP_SET.has(t));
+  if (tokens.some((t) => FOLLOW_UP_SET.has(t))) return true;
+
+  if (normalized.length > SHORT_CONTEXT_MAX_CHARS) return false;
+  // A name or a number is a new subject: «كام بند في ميل EDC؟» is not a follow-up
+  // just because it starts with «كام».
+  if (/[A-Z]/.test(raw)) return false;
+  if (/\d{3,}/.test(raw)) return false;
+  // «وباقي البنود؟» carries the same word as «باقي»: the conjunction is glued to
+  // it, so the prefix is stripped before matching.
+  const bare = (t: string) =>
+    t.length > 3 && (t.startsWith("و") || t.startsWith("ف")) ? t.slice(1) : t;
+  return tokens.some((t) => CONTEXT_QUESTION_TOKENS.has(t) || CONTEXT_QUESTION_TOKENS.has(bare(t)));
 }
 
 /** The lane's own recorded entities, strongest first, as normalised strings. */
@@ -282,14 +393,22 @@ export function resolveLane(text: string, lanes: LaneView[]): LaneDecision {
     });
   const best = scored[0];
 
-  if (best && best.score >= 3) {
+  // A lane the message NAMES beats "follow the active lane". This order is the
+  // fix for the misroute that answered from the wrong task: «EDC ورّد إيه الشهر
+  // ده؟» names a supplier recorded in another lane, but the follow-up word «ده»
+  // used to win first and the turn continued the ACTIVE lane — so the answer came
+  // from a task the operator had not asked about.
+  if (best && best.score >= 2) {
     return { kind: "continue", topicId: best.lane.topicId, reason: `تطابق ${best.evidence}` };
   }
   if (looksLikeFollowUp(text)) {
     return { kind: "continue", topicId: active.topicId, reason: "متابعة للمهمة النشطة" };
   }
-  if (best && best.score >= 2) {
-    return { kind: "continue", topicId: best.lane.topicId, reason: `تطابق ${best.evidence}` };
+  // Nothing scored and nothing named: a short message is a continuation, not a
+  // new task. Opening a lane here is what left the model answering a bare
+  // «كل الموردين» with no question in view.
+  if (looksLikeContinuation(text)) {
+    return { kind: "continue", topicId: active.topicId, reason: "رسالة قصيرة بلا موضوع جديد" };
   }
   return { kind: "new", reason: "طلب جديد لا يخص أي مهمة مفتوحة" };
 }

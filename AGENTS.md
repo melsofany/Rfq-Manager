@@ -6490,3 +6490,27 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
   working and the answer arrives in the next round; a suggest round WITH text
   still ends after one call), `ai-interactive-handler.test.ts` +1 (blank reply
   plus chips sends no text).
+
+## Router fix: the wrong lane, and the follow-up that opened an empty one
+
+- **Reported live**: «الردود مختلفة عن السؤال». Two causes in `resolveLane`,
+  both reproduced against the real function before anything was changed.
+- **Cause 1, wrong lane.** `looksLikeFollowUp` was checked BEFORE the
+  `score >= 2` branch, so a message that NAMES a lane's own entity still
+  continued the ACTIVE lane when it also carried a follow-up word: «EDC ورّد إيه
+  الشهر ده؟» went to the census lane although EDC was recorded in the price lane.
+  Fixed by ordering: a lane the message names (entity or title words, score >= 2)
+  now beats "follow the active lane", and only a message that names nothing falls
+  back to the active lane.
+- **Cause 2, empty lane.** `looksLikeFollowUp` matched a fixed 25-word list, so
+  «كام؟»، «امتى؟»، «ليه؟»، «ازاي؟»، «وباقي البنود؟»، «وبعد كده؟» opened a NEW lane.
+  A new lane has no rows, so `loadHistory` returned nothing and the model answered
+  a bare question with no context (and with 2+ lanes it was told to ask which task
+  was meant). Now a short message that opens with a word that cannot stand alone
+  is a follow-up too, with two guards: a Latin/uppercase name or a 3+ digit number
+  makes it a new subject, and a conjunction glued to the word («وباقي») is
+  stripped before matching.
+- Tests: `shared/ai-lanes.test.ts` +6 (the EDC misroute, the title-word misroute,
+  a document number still winning, six short follow-ups staying in the active
+  lane, «كام بند في ميل EDC؟» and «كام بند في 2026؟» NOT being follow-ups, and a
+  long message that merely says «كمان» staying a new task). Existing 25 kept.
