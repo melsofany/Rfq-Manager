@@ -490,3 +490,34 @@ describe("unified engine: the answer is always funded", () => {
     expect(deadline).toBeLessThanOrEqual(withDeadline.deadline);
   });
 });
+
+describe("unified engine: a suggestion must not truncate the answer", () => {
+  it("keeps working when the model suggests before it has written anything", async () => {
+    // Live regression from #563: a successful `suggest_next_steps` ended the run
+    // unconditionally, so a round that called it with no text left `finalText`
+    // empty. The operator then received chips and no answer.
+    script = [
+      { tool: "suggest_next_steps", args: { steps: ["اعمل PDF"] }, thought: "" },
+      { answer: "٤٢ بندًا مسعّرًا في ٧ طلبات." },
+    ];
+
+    const out = await run(4);
+
+    expect(out.finalText).toBe("٤٢ بندًا مسعّرًا في ٧ طلبات.");
+    expect(chatCompletion).toHaveBeenCalledTimes(2);
+  });
+
+  it("still ends the turn when the suggesting round also wrote the answer", async () => {
+    script = [
+      { tool: "suggest_next_steps", args: { steps: ["اعمل PDF"] }, thought: "٤٢ بندًا مسعّرًا." },
+      { answer: "جواب ثانٍ لا يجب أن يصل" },
+    ];
+
+    const out = await run(4);
+
+    expect(out.finalText).toBe("٤٢ بندًا مسعّرًا.");
+    // One round only: the chips offer the NEXT message, so continuing would start
+    // work the operator has not chosen.
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
+  });
+});

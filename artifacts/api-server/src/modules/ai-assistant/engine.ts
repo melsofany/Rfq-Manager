@@ -497,14 +497,21 @@ export async function runToolLoop(opts: {
       // caller's context — and a FAILED call must not end the run, since nothing
       // was shown.
       //
-      // `suggest_next_steps` ends the turn too, but for the opposite reason: the
-      // answer is already written, and the chips offer the NEXT message, so
-      // continuing would start work the operator has not chosen.
-      const askedOperator = outcomes.some(
-        (o) =>
-          (o.call.function.name === "ask_user" || o.call.function.name === "suggest_next_steps") &&
-          !o.raw.startsWith("ERROR:"),
-      );
+      // A suggestion is NOT a question: the reply stands on its own, and the
+      // chips only offer the next message. So it ends the turn only when the
+      // round that suggested also wrote the answer — otherwise the operator is
+      // left with chips and no answer, which is the "the reply is not the
+      // answer" report this guards against. Ending unconditionally truncated the
+      // run whenever the model suggested before it had written anything.
+      const wroteAnswer = (result.content ?? "").trim().length > 0;
+      const suggestedWithAnswer =
+        wroteAnswer &&
+        outcomes.some(
+          (o) => o.call.function.name === "suggest_next_steps" && !o.raw.startsWith("ERROR:"),
+        );
+      const askedOperator =
+        outcomes.some((o) => o.call.function.name === "ask_user" && !o.raw.startsWith("ERROR:")) ||
+        suggestedWithAnswer;
       if (askedOperator) {
         finalText = result.content?.trim() || "";
         break;

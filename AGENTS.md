@@ -6471,3 +6471,22 @@ Render يُنشر الملف ويُخدَم كنصّ عادي (`/_redirects` = 2
 - Tests: `ai-assistant.test.ts` +2 — the sandboxed phone and `preview: true`
   reach `runAgent`, the response carries `{reply, ui}`, and an empty message is
   refused without a model call.
+
+## Suggestion chips must not truncate the answer
+
+- **The regression**: in the next-step chips change, a successful
+  `suggest_next_steps` ended the run the same way `ask_user` does. But a question
+  replaces the reply while a suggestion sits UNDER it, so ending the turn was only
+  safe when the same round had already written the answer. When the model called
+  the tool before writing anything, `finalText` became empty and the operator got
+  chips with no answer.
+- **The rule now**: `suggest_next_steps` ends the turn only if the suggesting
+  round produced text; otherwise the loop continues and the model still answers.
+  `ask_user` is unchanged — a question always ends the turn, because its answer
+  arrives as a separate message.
+- **The handler never sends an empty body**: if the reply is blank, nothing is
+  sent and the chips still go out (WhatsApp rejects an empty message anyway).
+- Tests: `ai-unified-engine.test.ts` +2 (a suggest round with no text keeps
+  working and the answer arrives in the next round; a suggest round WITH text
+  still ends after one call), `ai-interactive-handler.test.ts` +1 (blank reply
+  plus chips sends no text).
