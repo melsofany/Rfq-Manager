@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import express from "express";
 import request from "supertest";
+import { createHmac } from "node:crypto";
 
 /**
  * Two operator reports, both about the WhatsApp screen.
@@ -38,8 +39,6 @@ vi.mock("../../modules/communications/service", async (importOriginal) => {
     sendWhatsAppText: sendText,
     uploadWhatsAppMedia: vi.fn(async () => "media-123"),
     Whatsapp: {
-      // routes.ts assigns `Whatsapp.on.message` at module load.
-      on: {},
       sendMessage: vi.fn(async (_id: string, _to: string, message: any) => {
         sentMessages.push(message);
         return { messages: [{ id: "wamid.OUT" }] };
@@ -49,8 +48,9 @@ vi.mock("../../modules/communications/service", async (importOriginal) => {
   };
 });
 
+const logInfo = vi.fn();
 vi.mock("../../shared/logger", () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  logger: { info: logInfo, warn: vi.fn(), error: vi.fn() },
 }));
 
 const selectRows: Record<string, any[]> = {};
@@ -88,7 +88,13 @@ const { default: router, normalizePhone } = await import("../../modules/communic
 
 function app() {
   const a = express();
-  a.use(express.json());
+  a.use(
+    express.json({
+      verify: (req, _res, bytes) => {
+        (req as typeof req & { rawBody?: Buffer }).rawBody = bytes;
+      },
+    }),
+  );
   a.use("/api", router);
   return a;
 }
@@ -227,4 +233,37 @@ describe("a WhatsApp send and its local history write have separate outcomes", (
     expect(sendText).toHaveBeenCalledTimes(2);
     expect(writeMessage).toHaveBeenCalledTimes(1);
   });
+});
+
+it("processes multiple statuses across entries in a verified UTF-8 callback", async () => {
+  const secret = "local-unit-test-secret";
+  vi.stubEnv("WHATSAPP_APP_SECRET", secret);
+  logInfo.mockClear();
+  const changes = (ids: string[]) => [
+    {
+      field: "messages",
+      value: {
+        contacts: [{ profile: { name: "مورد تجريبي 📦" } }],
+        statuses: ids.map((id) => ({ id, status: "delivered" })),
+      },
+    },
+  ];
+  const raw = JSON.stringify({
+    object: "whatsapp_business_account",
+    entry: [{ changes: changes(["wamid.1", "wamid.2"]) }, { changes: changes(["wamid.3"]) }],
+  });
+  const signature = `sha256=${createHmac("sha256", secret).update(raw, "utf8").digest("hex")}`;
+  try {
+    const res = await request(app())
+      .post("/api/webhook/whatsapp")
+      .set("Content-Type", "application/json")
+      .set("X-Hub-Signature-256", signature)
+      .send(raw);
+    expect(res.status).toBe(200);
+    for (const id of ["wamid.1", "wamid.2", "wamid.3"]) {
+      expect(logInfo).toHaveBeenCalledWith({ id, status: "delivered" }, "WhatsApp status update");
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
