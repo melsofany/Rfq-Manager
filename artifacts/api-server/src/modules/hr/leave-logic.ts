@@ -37,3 +37,23 @@ export function daysInYear(startYmd: string, endYmd: string, year: number): numb
   const e = endYmd < ye ? endYmd : ye;
   return inclusiveDays(s, e);
 }
+
+/**
+ * Days of ANNUAL leave consumed in a year.
+ *
+ * The annual balance belongs to the annual leave type: a sick, unpaid or
+ * casual day does not eat into it. Filtering by the type is the rule, and it
+ * has to be applied wherever a balance is reported — the balance screen, the
+ * leave report and the end-of-service payout — or the same employee shows
+ * three different remainders.
+ */
+export function annualLeaveUsedDays(
+  requests: { leaveTypeId: number; startDate: string; endDate: string }[],
+  annualLeaveTypeId: number | null | undefined,
+  year: number,
+): number {
+  if (annualLeaveTypeId === null || annualLeaveTypeId === undefined) return 0;
+  return requests
+    .filter((r) => r.leaveTypeId === annualLeaveTypeId)
+    .reduce((sum, r) => sum + daysInYear(r.startDate, r.endDate, year), 0);
+}

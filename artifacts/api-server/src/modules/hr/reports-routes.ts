@@ -19,7 +19,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { requireHr } from "./routes";
 import { isValidPeriod } from "./discipline-logic";
-import { daysInYear, remainingBalance } from "./leave-logic";
+import { annualLeaveUsedDays, remainingBalance } from "./leave-logic";
 import { round2 } from "./payroll-logic";
 
 const router: IRouter = Router();
@@ -215,9 +215,13 @@ router.get("/hr/reports/leave", async (req, res): Promise<void> => {
     year,
     annualDays: allocated,
     rows: emps.map((e) => {
-      const used = approved
-        .filter((r) => r.employeeId === e.id)
-        .reduce((acc, r) => acc + daysInYear(r.startDate, r.endDate, year), 0);
+      // Annual leave only: the same rule the balance screen uses, so the two
+      // reports cannot disagree about one employee's remainder.
+      const used = annualLeaveUsedDays(
+        approved.filter((r) => r.employeeId === e.id),
+        annual?.id ?? null,
+        year,
+      );
       return { employeeId: e.id, name: e.name, used, remaining: remainingBalance(allocated, used) };
     }),
   });

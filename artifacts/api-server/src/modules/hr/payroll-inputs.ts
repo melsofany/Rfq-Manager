@@ -11,7 +11,7 @@
  */
 import { db, hrPayAdjustmentsTable, hrDisciplinaryCasesTable } from "@workspace/db";
 import { and, eq, inArray } from "drizzle-orm";
-import { round2 } from "./payroll-logic";
+import { decidedInPeriod, round2 } from "./payroll-logic";
 
 export interface PeriodAdjustment {
   employeeId: number;
@@ -64,8 +64,8 @@ export async function loadPeriodFines(
       ),
     );
   for (const k of rows) {
-    if (!k.decidedAt) continue;
-    if (new Date(k.decidedAt).toISOString().slice(0, 7) !== period) continue;
+    // The month the decision was taken in, on the company's calendar (Cairo).
+    if (!decidedInPeriod(k.decidedAt, period)) continue;
     out.set(k.employeeId, round2((out.get(k.employeeId) ?? 0) + Number(k.penaltyAmount ?? 0)));
   }
   return out;

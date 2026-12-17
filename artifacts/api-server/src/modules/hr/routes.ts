@@ -29,6 +29,7 @@ import { hrLeaveRequestsTable, hrLeaveTypesTable } from "@workspace/db";
 import { missionExcusal, withinMissionWindow } from "./missions-logic";
 import { resolveEmployeeShift, lateMinutesFor, isAbsent } from "./attendance-exception-logic";
 import { pairDayPunches } from "./punch-pairing";
+import { attendanceState, presentCount } from "./attendance-summary";
 
 const router: IRouter = Router();
 
@@ -454,7 +455,10 @@ export async function buildAttendance(
       lateGraceMinutes: graceMin,
       totals: {
         employees: rows.length,
-        present: rows.filter((r) => !r.absent).length,
+        // At work: not absent, not on leave, not on a mission, not a day off,
+        // and with a complete punch pair. The same rule the range report uses —
+        // "not absent" counted a leave day and a day off as present too.
+        present: presentCount(rows),
         absent: rows.filter((r) => r.absent).length,
         onLeave: rows.filter((r) => r.onLeave).length,
         onMission: rows.filter((r) => r.onMission).length,
@@ -934,15 +938,13 @@ router.get("/hr/attendance/range.csv", async (req, res): Promise<void> => {
     ["date", "employee_no", "name", "first_in", "last_out", "late_minutes", "state"].join(","),
   );
   for (const r of body.rows) {
-    const state = r.absent
-      ? "absent"
-      : r.onLeave
-        ? "leave"
-        : r.onMission
-          ? "mission"
-          : r.incomplete
-            ? "incomplete"
-            : "present";
+    const state = attendanceState({
+      absent: r.absent,
+      onLeave: r.onLeave,
+      onMission: r.onMission,
+      incomplete: r.incomplete,
+      dayOffKind: null,
+    });
     lines.push(
       [r.date, r.employeeNo, r.fullName, r.firstIn ?? "", r.lastOut ?? "", r.lateMinutes, state]
         .map(csvCell)

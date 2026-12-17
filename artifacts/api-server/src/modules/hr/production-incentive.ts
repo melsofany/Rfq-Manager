@@ -26,20 +26,10 @@ import {
   hrProductionCreditsTable,
 } from "@workspace/db";
 import { and, eq, inArray, lte } from "drizzle-orm";
-
-export const CAIRO_TZ = "Africa/Cairo";
+import { cairoPeriod } from "./payroll-logic";
 
 /** YYYY-MM of a date in Cairo time, so month boundaries follow the company's calendar. */
-export function cairoPeriod(d: Date): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: CAIRO_TZ,
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(d);
-  const y = parts.find((p) => p.type === "year")!.value;
-  const m = parts.find((p) => p.type === "month")!.value;
-  return `${y}-${m}`;
-}
+export { CAIRO_TZ, cairoPeriod } from "./payroll-logic";
 
 /**
  * Amount a basis month should have paid so far, minus what it already paid.

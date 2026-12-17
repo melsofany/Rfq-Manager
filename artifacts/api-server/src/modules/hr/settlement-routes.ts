@@ -20,7 +20,7 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { requireHr } from "./routes";
-import { isValidYmd, daysInYear, remainingBalance } from "./leave-logic";
+import { isValidYmd, annualLeaveUsedDays, remainingBalance } from "./leave-logic";
 import {
   computeSettlement,
   eligibilityForYears,
@@ -141,10 +141,9 @@ router.post("/hr/employees/:id/settlements", async (req, res): Promise<void> => 
     .where(
       and(eq(hrLeaveRequestsTable.employeeId, id), eq(hrLeaveRequestsTable.status, "approved")),
     );
-  const usedThisYear = approved.reduce(
-    (acc, r) => acc + daysInYear(r.startDate, r.endDate, year),
-    0,
-  );
+  // Only ANNUAL leave consumes the annual balance — a sick or unpaid day does
+  // not, and counting it here would pay out fewer unused days than are owed.
+  const usedThisYear = annualLeaveUsedDays(approved, annualType?.id ?? null, year);
   const unusedLeaveDays = remainingBalance(annualType?.annualDays ?? 0, usedThisYear);
 
   // لو مرتب شهر الخروج اتحسب وفيه الموظف، الأيام دي متدفعتش تاني في التسوية
