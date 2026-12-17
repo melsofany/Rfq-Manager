@@ -2270,11 +2270,15 @@ router.post("/whatsapp/send", requireAuth, async (req, res): Promise<void> => {
         { method: "POST", headers: { "Content-Type": "application/json" }, body: apiBody },
       );
       const data = (await r.json()) as { messages?: Array<{ id: string }>; error?: unknown };
-      if (!r.ok) throw new Error(`WhatsApp API error: ${JSON.stringify(data.error)}`);
+      if (!r.ok || data.error) throw new Error(`WhatsApp API error: ${JSON.stringify(data.error)}`);
       outboundWaId = data.messages?.[0]?.id ?? null;
     } else {
       outboundWaId = await sendWhatsAppText(phone, message);
     }
+    if (!outboundWaId)
+      throw new Error(
+        "WhatsApp returned no message ID; sending could not be confirmed. Check before retrying.",
+      );
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
     logger.error({ err, phone: normalized }, "WhatsApp send failed");
@@ -2286,16 +2290,22 @@ router.post("/whatsapp/send", requireAuth, async (req, res): Promise<void> => {
     res.status(400).json({ error: userMessage, detail: errMsg });
     return;
   }
-  await db.insert(whatsappChatsTable).values({
-    waMessageId: outboundWaId,
-    direction: "outbound",
-    phone: normalized,
-    supplierId: supplierId ?? null,
-    body: message,
-    replyToMessageId: replyToWaMessageId ?? null,
-    isRead: true,
-  });
-  res.json({ ok: true });
+  try {
+    await db.insert(whatsappChatsTable).values({
+      waMessageId: outboundWaId,
+      direction: "outbound",
+      phone: normalized,
+      supplierId: supplierId ?? null,
+      body: message,
+      replyToMessageId: replyToWaMessageId ?? null,
+      isRead: true,
+    });
+    res.json({ ok: true, waMessageId: outboundWaId, historyRecorded: true });
+  } catch (err) {
+    // Meta accepted the send. A history failure must not invite a duplicate send.
+    logger.error({ err, waMessageId: outboundWaId }, "WhatsApp sent but history write failed");
+    res.json({ ok: true, waMessageId: outboundWaId, historyRecorded: false });
+  }
 });
 
 // ─── POST /api/whatsapp/forward ──────────────────────────────────────────
@@ -2734,22 +2744,33 @@ router.post("/whatsapp/broadcast", requireAuth, async (req, res): Promise<void> 
     ok: boolean;
     error?: string;
     waId?: string | null;
+    historyRecorded?: boolean;
   }> = [];
   for (let i = 0; i < phones.length; i++) {
     const phone = phones[i];
     const supplierId = supplierIds?.[i];
     try {
       const waId = await sendWhatsAppText(phone, message);
+      if (!waId)
+        throw new Error(
+          "WhatsApp returned no message ID; sending could not be confirmed. Check before retrying.",
+        );
       const normalized = normalizePhone(phone);
-      await db.insert(whatsappChatsTable).values({
-        waMessageId: waId,
-        direction: "outbound",
-        phone: normalized,
-        supplierId: supplierId ?? null,
-        body: message,
-        isRead: true,
-      });
-      results.push({ phone, supplierId, ok: true, waId });
+      let historyRecorded = false;
+      try {
+        await db.insert(whatsappChatsTable).values({
+          waMessageId: waId,
+          direction: "outbound",
+          phone: normalized,
+          supplierId: supplierId ?? null,
+          body: message,
+          isRead: true,
+        });
+        historyRecorded = true;
+      } catch (err) {
+        logger.error({ err, waMessageId: waId }, "WhatsApp sent but history write failed");
+      }
+      results.push({ phone, supplierId, ok: true, waId, historyRecorded });
       logger.info({ phone: normalized, supplierId }, "Broadcast message sent");
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -2894,7 +2915,7 @@ router.get("/whatsapp/diagnose", requireAuth, async (req, res): Promise<void> =>
     WHATSAPP_PHONE_NUMBER_ID: WA_PHONE_ID
       ? "✓ set (" + WA_PHONE_ID.slice(0, 5) + "...)"
       : "✗ missing",
-    WHATSAPP_TOKEN: WA_TOKEN ? "✓ set (length=" + WA_TOKEN.length + ")" : "✗ missing",
+    WHATSAPP_TOKEN: WA_TOKEN ? "✓ set" : "✗ missing",
     WHATSAPP_APP_SECRET: process.env.WHATSAPP_APP_SECRET
       ? "✓ set (signature verification enabled)"
       : "✗ missing — webhook signature verification disabled",
