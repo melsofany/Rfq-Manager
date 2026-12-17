@@ -52,6 +52,55 @@ describe("what the inbox shows for an unrendered message type", () => {
     expect(body).not.toContain("unsupported");
   });
 
+  it("carries Meta's own error code and details when the payload has them", () => {
+    // The live payload: type unsupported, error 131051. The code is what tells
+    // the operator this is a WhatsApp type limit, not a bug in our app.
+    const msg = {
+      type: "unsupported",
+      unsupported: { type: "poll" },
+      errors: [
+        {
+          code: 131051,
+          title: "Unsupported message type",
+          details: "Message type is not currently supported",
+          error_data: { details: "Message type is currently not supported." },
+        },
+      ],
+    } as unknown as AnyMsg;
+    const { body } = describeInboundBody(msg);
+    expect(body).toContain("131051");
+    expect(body).toContain("Message type is not currently supported");
+    expect(body).not.toContain("Unsupported message type");
+  });
+
+  it("invents no reason when the payload carries no error block", () => {
+    const msg = { type: "unsupported", unsupported: { type: "poll" } } as unknown as AnyMsg;
+    const { body } = describeInboundBody(msg);
+    expect(body).not.toContain("كود الخطأ");
+    expect(body).toContain("كنص عادي");
+  });
+
+  it("treats Meta's older `unknown` spelling as the same thing", () => {
+    // Meta's documented example for a withheld type uses type "unknown".
+    const msg = {
+      type: "unknown",
+      errors: [
+        { code: 131051, details: "Message type is not currently supported", title: "Unsupported message type" },
+      ],
+    } as unknown as AnyMsg;
+    const { body } = describeInboundBody(msg);
+    expect(body).toContain("غير مدعوم");
+    expect(body).toContain("131051");
+    expect(body).not.toContain("غير مفهومة");
+  });
+
+  it("tells the operator what to ask the sender to do", () => {
+    const msg = { type: "unsupported" } as unknown as AnyMsg;
+    const { body } = describeInboundBody(msg);
+    expect(body).toContain("كنص عادي");
+    expect(body).toContain("لم يصل");
+  });
+
   it("falls back to something actionable, naming no internal type", () => {
     const msg = { type: "some_future_type" } as unknown as AnyMsg;
     const { body } = describeInboundBody(msg);
