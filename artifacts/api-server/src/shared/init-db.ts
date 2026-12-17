@@ -2688,13 +2688,15 @@ export async function initDb(): Promise<void> {
          FROM ${table} cat`,
       );
       const plan = planCategoryDedupe(
-        (rows as Array<Record<string, unknown>>).map((r): CategoryRow => ({
-          id: Number(r.id),
-          name: String(r.name),
-          parentId: r.parent_id == null ? null : Number(r.parent_id),
-          isActive: r.is_active as boolean,
-          refCount: Number(r.ref_count ?? 0),
-        })),
+        (rows as Array<Record<string, unknown>>).map(
+          (r): CategoryRow => ({
+            id: Number(r.id),
+            name: String(r.name),
+            parentId: r.parent_id == null ? null : Number(r.parent_id),
+            isActive: r.is_active as boolean,
+            refCount: Number(r.ref_count ?? 0),
+          }),
+        ),
       );
       for (const stmt of categoryDedupeSql(table, [...refs], plan, { parentColumn: parent })) {
         await client.query(stmt);
@@ -3919,7 +3921,7 @@ export async function initDb(): Promise<void> {
   // unconditionally so switching AI_DELEGATE_MODE=on needs no separate deploy,
   // and inert while the flag is off.
   try {
-    await db.execute(sql`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS ai_model_requests (
         id UUID PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -3932,7 +3934,7 @@ export async function initDb(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
-    await db.execute(sql`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS ai_model_answers (
         request_id UUID PRIMARY KEY REFERENCES ai_model_requests(id) ON DELETE CASCADE,
         content TEXT,
