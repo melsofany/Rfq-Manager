@@ -379,6 +379,71 @@ export async function submitAnswer(input: SubmitInput): Promise<SubmitResult> {
   return { ok: true, status: 200 };
 }
 
+export interface DelegatedRequestView {
+  request_id: string;
+  kind: string;
+  model: string | null;
+  messages: unknown;
+  tools: unknown;
+  tool_choice: string | null;
+  deadline_at: string;
+  status: string;
+}
+
+export interface RequestViewResult {
+  status: number;
+  body?: DelegatedRequestView;
+  reason?: string;
+}
+
+/**
+ * Read one request for the worker, so it never needs database credentials.
+ *
+ * Read-only: it never changes the request's status, never marks it expired and
+ * never acknowledges it. An expired request is refused with 410 exactly as the
+ * answer endpoint would refuse its answer.
+ */
+export async function getRequestForWorker(
+  requestId: string,
+  token: string | null,
+): Promise<RequestViewResult> {
+  if (!delegateToken()) {
+    return { status: 503, reason: "delegated model is not configured" };
+  }
+  if (!tokenMatches(token)) {
+    return { status: 401, reason: "invalid token" };
+  }
+  const id = (requestId ?? "").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    return { status: 400, reason: "invalid request_id" };
+  }
+  await ensureTables();
+  const row = firstRow(
+    await db.execute(sql`
+      SELECT id, kind, model, messages, tools, tool_choice, deadline_at, status
+      FROM ai_model_requests WHERE id = ${id} LIMIT 1
+    `),
+  );
+  if (!row) return { status: 404, reason: "unknown request" };
+  const deadline = row.deadline_at ? new Date(String(row.deadline_at)).getTime() : 0;
+  if (deadline && Date.now() > deadline) {
+    return { status: 410, reason: "request expired" };
+  }
+  return {
+    status: 200,
+    body: {
+      request_id: String(row.id),
+      kind: String(row.kind),
+      model: row.model == null ? null : String(row.model),
+      messages: row.messages,
+      tools: row.tools ?? null,
+      tool_choice: row.tool_choice == null ? null : String(row.tool_choice),
+      deadline_at: new Date(String(row.deadline_at)).toISOString(),
+      status: String(row.status),
+    },
+  };
+}
+
 /**
  * One delegated completion: enqueue, wait, and hand the result back in the shape
  * `chatCompletion` already returns. Returns null when the worker did not answer
