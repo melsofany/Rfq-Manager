@@ -169,7 +169,7 @@ Whatsapp.on.message = async ({ phoneID, from, message, name, reply }) => {
   try {
     const msg = message as unknown as ServerMessage;
     // Record FIRST, before any handler can own (and consume) the message.
-    if (msg.type !== "reaction") await recordInboundOnce(from, msg, name);
+    if (msg.type !== "reaction") await recordInboundAndAnswer(from, msg, name);
     if (msg.type === "reaction") {
       await handleReactionWebhook(from, msg);
     } else if (await handleAiAssistantMessage(from, msg as unknown as WaInboundMessage)) {
@@ -308,7 +308,7 @@ async function dispatchWebhookPayload(body: MetaWebhookBody): Promise<void> {
       const from = contact?.wa_id ?? message.from;
       const name = contact?.profile?.name;
 
-      if (message.type !== "reaction") await recordInboundOnce(from, message, name);
+      if (message.type !== "reaction") await recordInboundAndAnswer(from, message, name);
       if (message.type === "reaction") {
         await handleReactionWebhook(from, message);
       } else if (await handleAiAssistantMessage(from, message as unknown as WaInboundMessage)) {
@@ -1093,6 +1093,23 @@ async function recordInboundOnce(
   }
 }
 
+/**
+ * Record an inbound message, then answer it when Meta told us it withheld the
+ * content.
+ *
+ * BOTH webhook paths call this, so the library path and the raw-payload
+ * fallback cannot drift: the fallback silently lost the reply link for weeks
+ * because a field was added to one writer and not the other.
+ */
+async function recordInboundAndAnswer(
+  phone: string,
+  msg: ServerMessage,
+  senderName?: string | null,
+): Promise<void> {
+  await recordInboundOnce(phone, msg, senderName);
+  await answerUnsupportedOnce(phone, msg);
+}
+
 export async function handleRepMessage(phone: string, msg: ServerMessage): Promise<boolean> {
   const listId = msg.interactive?.list_reply?.id;
   const buttonId = msg.interactive?.button_reply?.id;
@@ -1619,6 +1636,112 @@ async function handleWorkOrderButton(phone: string, msg: ServerMessage): Promise
 }
 
 /**
+ * Meta reports a message whose CONTENT it did not deliver: the type is one it
+ * does not support (error 131051). Both of Meta's spellings arrive this way —
+ * `unsupported` and the older `unknown` — and neither carries the message.
+ */
+const UNSUPPORTED_MESSAGE_TYPES = new Set(["unsupported", "unknown"]);
+
+type MetaInboundError = {
+  code?: number | string;
+  details?: string;
+  title?: string;
+  error_data?: { details?: string };
+};
+
+export function isUnsupportedInbound(msg: ServerMessage): boolean {
+  const type = (msg as { type?: unknown }).type;
+  return typeof type === "string" && UNSUPPORTED_MESSAGE_TYPES.has(type);
+}
+
+/**
+ * Meta's OWN words for why the content was withheld, verbatim.
+ *
+ * Returns null when the payload carries no error block, so a message with no
+ * stated reason gets no invented one.
+ */
+export function unsupportedInboundReason(msg: ServerMessage): string | null {
+  const first = ((msg as { errors?: MetaInboundError[] }).errors ?? [])[0];
+  if (!first) return null;
+  const details = [first.details, first.error_data?.details].find((d) => (d ?? "").trim());
+  const code = first.code == null || first.code === "" ? null : String(first.code);
+  const parts = [code ? `كود الخطأ ${code}` : null, details ?? null].filter(
+    (p): p is string => Boolean(p),
+  );
+  return parts.length > 0 ? parts.join(" — ") : null;
+}
+
+/**
+ * The inbox line for a message whose content Meta never sent us.
+ *
+ * The old line — «⚠️ نوع رسالة غير مدعوم من واتساب (لم يُقرأ محتواها)» — told
+ * the operator nothing they could act on. This one says who did what, what is
+ * missing, and what to ask the sender to do, and appends Meta's error code and
+ * details when the payload has them.
+ */
+export function describeUnsupportedInbound(msg: ServerMessage): string {
+  const reason = unsupportedInboundReason(msg);
+  const body =
+    "⚠️ رسالة من نوع غير مدعوم على واتساب — المحتوى لم يصل. اطلب من المرسل إرسالها كنص عادي.";
+  return reason ? `${body} (${reason})` : body;
+}
+
+/**
+ * Ask the sender to resend as text — at most ONCE per sender per day.
+ *
+ * One reply per message would turn a phone that keeps sending the same
+ * unsupported type into a loop of our own making, so the cooldown is the loop
+ * guard; the map only ever holds senders we answered in the last day.
+ */
+const UNSUPPORTED_REPLY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const unsupportedReplySentAt = new Map<string, number>();
+
+export const UNSUPPORTED_RESEND_AS_TEXT =
+  "وصلتنا رسالة منك نوعها غير مدعوم على واتساب، ولم نتمكن من قراءة محتواها. برجاء إرسالها مرة أخرى كنص عادي.";
+
+export function unsupportedReplyDue(phone: string, now: number = Date.now()): boolean {
+  const key = normalizePhone(phone);
+  if (!key) return false;
+  const last = unsupportedReplySentAt.get(key);
+  return last == null || now - last >= UNSUPPORTED_REPLY_COOLDOWN_MS;
+}
+
+export function markUnsupportedReplySent(phone: string, now: number = Date.now()): void {
+  const key = normalizePhone(phone);
+  if (!key) return;
+  if (unsupportedReplySentAt.size >= 500) {
+    // Entries whose cooldown already expired cannot block anything, so
+    // forgetting them changes no answer and keeps the map bounded.
+    for (const [k, at] of unsupportedReplySentAt) {
+      if (now - at >= UNSUPPORTED_REPLY_COOLDOWN_MS) unsupportedReplySentAt.delete(k);
+    }
+  }
+  unsupportedReplySentAt.set(key, now);
+}
+
+/** Test seam: the cooldown is module state, so each test starts from empty. */
+export function clearUnsupportedReplyCooldown(): void {
+  unsupportedReplySentAt.clear();
+}
+
+async function answerUnsupportedOnce(phone: string, msg: ServerMessage): Promise<void> {
+  if (!isUnsupportedInbound(msg)) return;
+  if (!unsupportedReplyDue(phone)) return;
+  // The operator's own assistant thread is private and is not a supplier
+  // conversation; nobody there is waiting to be told to resend as text.
+  if (await isAiAssistantPhone(phone)) return;
+  try {
+    await sendWhatsAppText(phone, UNSUPPORTED_RESEND_AS_TEXT);
+    markUnsupportedReplySent(phone);
+    logger.info({ phone }, "WhatsApp unsupported message: asked the sender to resend as text");
+  } catch (err) {
+    // A failed courtesy reply must not swallow the message itself: the row is
+    // already recorded and the operator still sees it in the inbox.
+    logger.warn({ err, phone }, "WhatsApp unsupported-message auto-reply failed — non-fatal");
+  }
+}
+
+/**
  * Describe an inbound WhatsApp message as the console should show it.
  *
  * Extracted so the supplier bot and the generic handler render a message the
@@ -1717,8 +1840,8 @@ export function describeInboundBody(msg: ServerMessage): {
     body = `ℹ️ ${sys ?? "رسالة نظام من واتساب"}`;
   } else if (msg.type === "system") {
     body = "ℹ️ رسالة نظام من واتساب";
-  } else if (msg.type === "unsupported") {
-    body = "⚠️ نوع رسالة غير مدعوم من واتساب (لم يُقرأ محتواها)";
+  } else if (isUnsupportedInbound(msg)) {
+    body = describeUnsupportedInbound(msg);
   } else {
     // NEVER put the raw type token in the body. It is our own diagnostic and it
     // reached the operator as a message («الرساله مش واضحه؟» was a reply to it).
