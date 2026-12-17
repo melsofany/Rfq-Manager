@@ -12,6 +12,7 @@ import {
   type ChatMessage,
 } from "./llm";
 import { loadSettings, modelForPath, MAX_HISTORY, type AiSettings } from "./config";
+import { delegatedRunBudgetMs } from "./delegated";
 import { recallMemories, renderMemoryBlock, distillMemories } from "./memory";
 import { planFor, renderPlan, newTaskRecord, advancePlan } from "./task-plan";
 import { toTaskLogRow, persistTaskLog } from "./task-log";
@@ -118,7 +119,22 @@ export const MAX_TOOL_ROUNDS = DEEP_MAX_ROUNDS;
  * so a single completion can use its full share, but far below the worst case of
  * rounds × models × attempts × timeout.
  */
-export const AGENT_BUDGET_MS = Number(process.env.AI_RUN_BUDGET_MS) || 200_000;
+const BASE_AGENT_BUDGET_MS = Number(process.env.AI_RUN_BUDGET_MS) || 200_000;
+
+/**
+ * The run budget in force right now.
+ *
+ * A delegated turn waits on an external worker, and each hop costs a round
+ * trip, so the default budget would kill the turn between hops. In delegated
+ * mode the budget comes from AI_DELEGATE_RUN_BUDGET_MS; otherwise it is the
+ * value it always was.
+ */
+export function agentBudgetMs(): number {
+  return delegatedRunBudgetMs(BASE_AGENT_BUDGET_MS);
+}
+
+/** Kept for importers that only read the configured value. */
+export const AGENT_BUDGET_MS = BASE_AGENT_BUDGET_MS;
 
 /**
  * Rounds with the full toolset before the last one, which forbids tools. A
@@ -343,7 +359,7 @@ async function prepareRun(input: AgentInput, settings: AiSettings) {
   // The run deadline, known before any tool runs. `executeTool` clamps its own
   // ceiling to what is left of it, so a long tool returns a partial result the
   // model can still report instead of completing after the run has aborted.
-  const runDeadline = Date.now() + AGENT_BUDGET_MS;
+  const runDeadline = Date.now() + agentBudgetMs();
   const ctx: ToolContext = {
     settings,
     phone: input.phone,
@@ -618,7 +634,7 @@ async function runEngineLoop(s: RunState): Promise<void> {
     // The engine's budget extension measures the REAL remainder of the run
     // budget, so it can never grant a round the operator's deadline cannot
     // afford (nor strand a resumable census it still has time to finish).
-    remainingBudgetMs: AGENT_BUDGET_MS - (Date.now() - s.startedAt),
+    remainingBudgetMs: agentBudgetMs() - (Date.now() - s.startedAt),
   });
   s.rounds = loop.rounds;
   s.finalText = loop.finalText;
@@ -820,7 +836,7 @@ async function runLegacyRounds(s: RunState): Promise<void> {
     if (
       !s.extended &&
       !s.steered &&
-      s.trace.canExtend(round + 1, AGENT_BUDGET_MS - (Date.now() - s.startedAt), s.steered) &&
+      s.trace.canExtend(round + 1, agentBudgetMs() - (Date.now() - s.startedAt), s.steered) &&
       s.effectiveRounds < HARD_MAX_STEPS
     ) {
       s.effectiveRounds += 1;
@@ -852,7 +868,7 @@ async function verifyDraft(s: RunState): Promise<void> {
   let refusals = 0;
   for (let pass = 0; s.plan.verify && pass <= MAX_REFUSAL_REASKS; pass++) {
     if (!s.finalText) break;
-    const remaining = AGENT_BUDGET_MS - (Date.now() - s.startedAt);
+    const remaining = agentBudgetMs() - (Date.now() - s.startedAt);
     if (s.runBudget.signal.aborted || remaining < VERIFY_MIN_REMAINING_MS) break;
 
     // (a) Numbers the answer cites that appear nowhere in the evidence.
@@ -1225,7 +1241,7 @@ export async function runAgent(input: AgentInput): Promise<AgentOutput> {
   // Hard ceiling on the WHOLE run (every round, every model, every tool). The
   // operator is waiting in a chat window: past this point a late answer is
   // worse than an honest "it timed out", because they have already given up.
-  const runTimer = setTimeout(() => s.runBudget.abort(), AGENT_BUDGET_MS);
+  const runTimer = setTimeout(() => s.runBudget.abort(), agentBudgetMs());
 
   try {
     if (mastraEngineEnabled()) {

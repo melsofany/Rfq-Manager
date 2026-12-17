@@ -8,6 +8,7 @@ import path from "path";
 import { existsSync } from "fs";
 import { getPool } from "@workspace/db";
 import router from "./routes";
+import { submitAnswer } from "./modules/ai-assistant/delegated";
 import admsRouter from "./modules/hr/adms";
 import { logger } from "./shared/logger";
 
@@ -125,6 +126,27 @@ app.use(
   }),
 );
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+
+// Delegated model answers arrive from the external worker, not from a browser
+// session, so this route authenticates with a bearer token rather than a user
+// permission. It is inert unless AI_DELEGATE_MODE=on and a token is configured.
+app.post("/api/ai/delegated/answer", async (req, res) => {
+  const header = req.get("authorization") ?? "";
+  const bearer = header.replace(/^Bearer\s+/i, "").trim();
+  const token = bearer || (req.get("x-delegate-token") ?? "").trim();
+  const body = (req.body ?? {}) as {
+    request_id?: unknown;
+    content?: unknown;
+    tool_calls?: unknown;
+  };
+  const result = await submitAnswer({
+    requestId: typeof body.request_id === "string" ? body.request_id : "",
+    token: token || null,
+    content: typeof body.content === "string" ? body.content : null,
+    toolCalls: body.tool_calls ?? null,
+  });
+  res.status(result.status).json(result.ok ? { ok: true } : { error: result.reason ?? "rejected" });
+});
 
 app.use("/api", router);
 
