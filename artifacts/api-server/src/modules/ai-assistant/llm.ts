@@ -362,6 +362,7 @@ export async function chatCompletion(opts: {
   if (delegateMode() === "shadow") {
     void enqueueModelRequest({
       kind: "shadow",
+      notify: false,
       model: opts.model,
       messages: opts.messages,
       tools: opts.tools,
