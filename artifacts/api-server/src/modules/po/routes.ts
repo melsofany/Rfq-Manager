@@ -960,6 +960,10 @@ router.post("/po/:id/dispatch", requireAuth, async (req, res): Promise<void> => 
           notes,
           items: pdfItems,
         });
+        if (!wamid)
+          throw new Error(
+            "WhatsApp returned no message ID; sending could not be confirmed. Check before retrying.",
+          );
         whatsappSent = true;
 
         // Save to whatsapp_chats so the message appears in the chat history
