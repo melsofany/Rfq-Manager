@@ -122,6 +122,47 @@ export const DELEGATE_READONLY_TOOLS: ReadonlySet<string> = new Set([
   "recall_memory",
 ]);
 
+/**
+ * The outbox tables, created on first use.
+ *
+ * Created here rather than at boot so the change touches one module: a flag
+ * that is off costs nothing, and the first delegated request pays for two
+ * idempotent CREATE TABLE IF NOT EXISTS statements once per process.
+ */
+let tablesReady: Promise<void> | null = null;
+
+function ensureTables(): Promise<void> {
+  if (!tablesReady) {
+    tablesReady = (async () => {
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS ai_model_requests (
+          id UUID PRIMARY KEY,
+          kind TEXT NOT NULL,
+          model TEXT,
+          messages JSONB NOT NULL,
+          tools JSONB,
+          tool_choice TEXT,
+          deadline_at TIMESTAMPTZ NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS ai_model_answers (
+          request_id UUID PRIMARY KEY REFERENCES ai_model_requests(id) ON DELETE CASCADE,
+          content TEXT,
+          tool_calls JSONB NOT NULL DEFAULT '[]'::jsonb,
+          answered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+    })().catch((err) => {
+      tablesReady = null;
+      throw err;
+    });
+  }
+  return tablesReady;
+}
+
 export interface DelegatedAnswer {
   content: string | null;
   toolCalls: ToolCall[];
@@ -141,6 +182,7 @@ export interface EnqueueInput {
  * out as soon as the row exists, never on a timer and never batched.
  */
 export async function enqueueModelRequest(input: EnqueueInput): Promise<string> {
+  await ensureTables();
   const id = randomUUID();
   const deadline = new Date(Date.now() + Math.max(1_000, input.waitMs)).toISOString();
   await db.execute(sql`
@@ -285,6 +327,7 @@ export async function submitAnswer(input: SubmitInput): Promise<SubmitResult> {
   if (!tokenMatches(input.token)) {
     return { ok: false, status: 401, reason: "invalid token" };
   }
+  await ensureTables();
   const requestId = (input.requestId ?? "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
     return { ok: false, status: 400, reason: "invalid request_id" };
