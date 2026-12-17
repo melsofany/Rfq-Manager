@@ -62,10 +62,10 @@ describe("the automatic 'resend as text' reply", () => {
     expect(UNSUPPORTED_RESEND_AS_TEXT).not.toContain("unsupported");
   });
 
-  it("is wired into BOTH webhook paths, so neither can be fixed alone", () => {
+  it("is wired into the single webhook dispatch path", () => {
     const src = readFileSync(ROUTES, "utf8");
     const callSites = src.match(/await recordInboundAndAnswer\(/g) ?? [];
-    expect(callSites.length).toBe(2);
+    expect(callSites.length).toBe(1);
     expect(src.match(/await recordInboundOnce\(/g) ?? []).toHaveLength(1);
   });
 

@@ -119,8 +119,8 @@ app.use(
 app.use(
   express.json({
     limit: "50mb",
-    verify: (req: Request & { rawBody?: string }, _res, buf) => {
-      req.rawBody = buf.toString("utf8");
+    verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
+      if (/^\/api\/webhook\/whatsapp\/?$/i.test(req.path)) req.rawBody = buf;
     },
   }),
 );
