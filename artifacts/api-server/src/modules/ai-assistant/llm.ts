@@ -361,7 +361,10 @@ export async function chatCompletion(opts: {
   // failed shadow enqueue must never surface to the operator.
   if (delegateMode() === "shadow") {
     void enqueueModelRequest({
-      kind: "shadow",
+      // A tool-capable completion is an assistant turn; anything else is a
+      // single-shot text call (classification, second opinion).
+      kind: opts.tools && opts.tools.length ? "chat" : "text",
+      notify: false,
       model: opts.model,
       messages: opts.messages,
       tools: opts.tools,
