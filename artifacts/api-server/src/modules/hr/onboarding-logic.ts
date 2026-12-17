@@ -1,4 +1,5 @@
 /** Pure validation for hiring: national ID, IBAN, account, contract dates and salary. */
+import { hasAtMostTwoDecimals } from "./money";
 
 export const CONTRACT_TYPES = ["indefinite", "fixed", "probation", "part_time"] as const;
 
@@ -65,7 +66,7 @@ export function contractDatesError(
 
 /** Salary: non-negative with at most two decimals. */
 export function isValidSalary(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v) && v >= 0 && Math.round(v * 100) === v * 100;
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && hasAtMostTwoDecimals(v);
 }
 
 /** Employee photo: JPEG, PNG or WebP as a base64 data URL, at most 300 KB. */

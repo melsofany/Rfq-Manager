@@ -26,6 +26,7 @@ import { requireAuth } from "../../middlewares/auth";
 import { requireHr } from "./routes";
 import { isValidPeriod } from "./discipline-logic";
 import { computeProductionIncentive, type ProductionIncentiveResult } from "./production-incentive";
+import { decidedInPeriod } from "./payroll-logic";
 import { buildAttendance } from "./routes";
 import { deliverPayslips } from "./payroll-delivery";
 import { loadPeriodAdjustments, loadPeriodFines, staleAdjustmentFields } from "./payroll-inputs";
@@ -277,8 +278,9 @@ router.post("/hr/payroll/runs", async (req, res): Promise<void> => {
       .filter(
         (k) =>
           k.employeeId === employeeId &&
-          k.decidedAt &&
-          new Date(k.decidedAt).toISOString().slice(0, 7) === period,
+          // The month of the DECISION, on the company's calendar (Cairo) — an
+          // ISO slice filed a 01:00 decision on the 1st under the month before.
+          decidedInPeriod(k.decidedAt, period),
       )
       .reduce((acc, k) => acc + num(k.penaltyAmount), 0);
     const calc = computePayslip(

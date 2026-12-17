@@ -83,6 +83,44 @@ export function absenceDates(
 
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+export const CAIRO_TZ = "Africa/Cairo";
+
+/**
+ * YYYY-MM of an instant in Cairo time — the company's month, not UTC's.
+ *
+ * A decided fine, a production credit or any other payroll input stamped at
+ * 01:00 Cairo on the 1st is still 23:00 UTC on the last day of the PREVIOUS
+ * month. Slicing an ISO string therefore files that money under the wrong
+ * month; the payroll month has to follow the company calendar.
+ */
+export function cairoPeriod(d: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: CAIRO_TZ,
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === "year")!.value;
+  const m = parts.find((p) => p.type === "month")!.value;
+  return `${y}-${m}`;
+}
+
+/**
+ * Was this decision taken in the given payroll month?
+ *
+ * Fines are deducted in the month they were DECIDED, so the test has to use the
+ * company's month: a decision stamped 01:00 Cairo on 1 November is 23:00 UTC on
+ * 31 October, and an ISO slice silently deducted it from the wrong payslip.
+ */
+export function decidedInPeriod(
+  decidedAt: Date | string | null | undefined,
+  period: string,
+): boolean {
+  if (!decidedAt) return false;
+  const d = decidedAt instanceof Date ? decidedAt : new Date(decidedAt);
+  if (Number.isNaN(d.getTime())) return false;
+  return cairoPeriod(d) === period;
+}
+
 /** Progressive tax on a monthly amount using bracket limits (upTo = top of each bracket, null = and above). */
 export function monthlyIncomeTax(
   taxable: number,

@@ -1,4 +1,5 @@
 import { validateCardManager, validateCardTemplate } from "./card-logic";
+import { hasAtMostTwoDecimals } from "./money";
 import { COMPANY_DOC_FIELDS, sanitizeFields } from "./document-fields";
 import { isValidYmd } from "./leave-logic";
 /**
@@ -41,8 +42,7 @@ function optNum(
   const n = typeof v === "string" ? Number(v) : v;
   if (typeof n !== "number" || !Number.isFinite(n) || n < min || n > max)
     return { error: `${label} لازم يكون بين ${min} و ${max}` };
-  if (Math.round(n * 100) !== n * 100)
-    return { error: `${label} لازم يكون بمنزلتين عشريتين كحد أقصى` };
+  if (!hasAtMostTwoDecimals(n)) return { error: `${label} لازم يكون بمنزلتين عشريتين كحد أقصى` };
   return { value: n };
 }
 
