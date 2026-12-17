@@ -34,6 +34,7 @@ const sendGreetingWhatsAppMock = vi.fn().mockResolvedValue("wa-greet");
 vi.mock("../../modules/communications/service", () => ({
   sendRfqWhatsApp: (...a: any[]) => sendRfqWhatsAppMock(...a),
   sendSupplierGreetingWhatsApp: (...a: any[]) => sendGreetingWhatsAppMock(...a),
+  recordOutboundMessage: vi.fn().mockResolvedValue(undefined),
   get isWhatsAppConfigured() {
     return true;
   },
@@ -343,6 +344,36 @@ describe("POST /api/rfq/:id/send — الترحيب بالمورد", () => {
       email: "failed",
     });
     expect(updateSets.some((s) => "greetedAt" in s)).toBe(false);
+  });
+
+  it("does not mark a draft RFQ sent when neither channel confirmed the send", async () => {
+    sendRfqEmailMock.mockRejectedValueOnce(new Error("SMTP unavailable"));
+    sendRfqWhatsAppMock.mockResolvedValueOnce({ pdfSent: true, waMessageId: null });
+    queueSend(supplierRow());
+    const res = await request(testApp).post("/api/rfq/5/send").send(body);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ sent: 0, skipped: 0, failed: 1 });
+    expect(res.body.details[0]).toMatchObject({
+      status: "failed",
+      email: { status: "failed" },
+      whatsapp: { status: "failed", error: expect.stringContaining("no message ID") },
+    });
+    expect(updateSets.some((s) => s.status === "SENT")).toBe(false);
+  });
+
+  it("counts the RFQ as sent through email when WhatsApp rejects it", async () => {
+    sendRfqWhatsAppMock.mockRejectedValueOnce(new Error("template rejected"));
+    queueSend(supplierRow());
+    const res = await request(testApp).post("/api/rfq/5/send").send(body);
+
+    expect(res.body).toMatchObject({ sent: 1, skipped: 0, failed: 0 });
+    expect(res.body.details[0]).toMatchObject({
+      status: "sent",
+      email: { status: "sent" },
+      whatsapp: { status: "failed", error: "template rejected" },
+    });
+    expect(updateSets.some((s) => s.status === "SENT")).toBe(true);
   });
 
   it("does not greet a skipped supplier", async () => {
