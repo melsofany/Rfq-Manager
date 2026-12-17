@@ -134,7 +134,11 @@ app.post("/api/ai/delegated/answer", async (req, res) => {
   const header = req.get("authorization") ?? "";
   const bearer = header.replace(/^Bearer\s+/i, "").trim();
   const token = bearer || (req.get("x-delegate-token") ?? "").trim();
-  const body = (req.body ?? {}) as { request_id?: unknown; content?: unknown; tool_calls?: unknown };
+  const body = (req.body ?? {}) as {
+    request_id?: unknown;
+    content?: unknown;
+    tool_calls?: unknown;
+  };
   const result = await submitAnswer({
     requestId: typeof body.request_id === "string" ? body.request_id : "",
     token: token || null,
