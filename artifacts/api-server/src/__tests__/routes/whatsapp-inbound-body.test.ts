@@ -85,7 +85,11 @@ describe("what the inbox shows for an unrendered message type", () => {
     const msg = {
       type: "unknown",
       errors: [
-        { code: 131051, details: "Message type is not currently supported", title: "Unsupported message type" },
+        {
+          code: 131051,
+          details: "Message type is not currently supported",
+          title: "Unsupported message type",
+        },
       ],
     } as unknown as AnyMsg;
     const { body } = describeInboundBody(msg);
