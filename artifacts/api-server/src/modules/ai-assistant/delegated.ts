@@ -145,11 +145,20 @@ function ensureTables(): Promise<void> {
           deadline_at TIMESTAMPTZ NOT NULL,
           status TEXT NOT NULL DEFAULT 'pending',
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          token_hash TEXT
+          token_hash TEXT,
+          request_key TEXT
         )
       `);
       await db.execute(sql`
         ALTER TABLE ai_model_requests ADD COLUMN IF NOT EXISTS token_hash TEXT
+      `);
+      await db.execute(sql`
+        ALTER TABLE ai_model_requests ADD COLUMN IF NOT EXISTS request_key TEXT
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS ai_model_requests_pending_key
+          ON ai_model_requests (request_key)
+          WHERE status = 'pending'
       `);
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS ai_model_answers (
@@ -174,6 +183,8 @@ export interface DelegatedAnswer {
 
 export interface EnqueueInput {
   kind: string;
+  /** False in shadow mode: enqueue and log, never page anyone. */
+  notify?: boolean;
   model: string;
   messages: ChatMessage[];
   tools?: ToolDefinition[];
@@ -182,17 +193,49 @@ export interface EnqueueInput {
 }
 
 /**
+ * Identity of one logical completion: the same prompt, model and kind asked
+ * twice is the same request, and must not become two rows or two emails.
+ */
+function requestKey(input: EnqueueInput): string {
+  return createHash("sha256")
+    .update(input.kind)
+    .update("|")
+    .update(input.model)
+    .update("|")
+    .update(JSON.stringify(input.messages))
+    .digest("hex");
+}
+
+/**
  * Write the request and notify the worker in the same breath: the notice goes
  * out as soon as the row exists, never on a timer and never batched.
+ *
+ * A request identical to one already pending is coalesced onto it: no second
+ * row, no second notice. Shadow mode passes `notify: false` and only records.
  */
 export async function enqueueModelRequest(input: EnqueueInput): Promise<string> {
   await ensureTables();
+  const key = requestKey(input);
+  const pending = firstRow(
+    await db.execute(sql`
+      SELECT id FROM ai_model_requests
+      WHERE request_key = ${key} AND status = 'pending' AND deadline_at > NOW()
+      ORDER BY created_at DESC LIMIT 1
+    `),
+  );
+  if (pending) {
+    logger.info(
+      { requestId: String(pending.id), kind: input.kind },
+      "delegated model: request coalesced onto a pending one",
+    );
+    return String(pending.id);
+  }
   const id = randomUUID();
   const requestToken = newRequestToken();
   const deadline = new Date(Date.now() + Math.max(1_000, input.waitMs)).toISOString();
   await db.execute(sql`
     INSERT INTO ai_model_requests
-      (id, kind, model, messages, tools, tool_choice, deadline_at, status, token_hash)
+      (id, kind, model, messages, tools, tool_choice, deadline_at, status, token_hash, request_key)
     VALUES (
       ${id},
       ${input.kind},
@@ -202,11 +245,12 @@ export async function enqueueModelRequest(input: EnqueueInput): Promise<string> 
       ${input.toolChoice ?? "auto"},
       ${deadline},
       'pending',
-      ${hashToken(requestToken)}
+      ${hashToken(requestToken)},
+      ${key}
     )
   `);
   logger.info({ requestId: id, kind: input.kind, deadline }, "delegated model: request enqueued");
-  notifyWorker(id, input.kind, requestToken);
+  if (input.notify !== false) notifyWorker(id, input.kind, requestToken);
   return id;
 }
 
