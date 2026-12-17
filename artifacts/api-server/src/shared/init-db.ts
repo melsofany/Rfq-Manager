@@ -3914,4 +3914,33 @@ export async function initDb(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "init-db: review-placeholder prune failed (non-fatal)");
   }
+
+  // Delegated model calls: the request outbox and its answers. Created
+  // unconditionally so switching AI_DELEGATE_MODE=on needs no separate deploy,
+  // and inert while the flag is off.
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS ai_model_requests (
+        id UUID PRIMARY KEY,
+        kind TEXT NOT NULL,
+        model TEXT,
+        messages JSONB NOT NULL,
+        tools JSONB,
+        tool_choice TEXT,
+        deadline_at TIMESTAMPTZ NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS ai_model_answers (
+        request_id UUID PRIMARY KEY REFERENCES ai_model_requests(id) ON DELETE CASCADE,
+        content TEXT,
+        tool_calls JSONB NOT NULL DEFAULT '[]'::jsonb,
+        answered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  } catch (err) {
+    logger.warn({ err }, "init-db: delegated model tables failed (non-fatal)");
+  }
 }
