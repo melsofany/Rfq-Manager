@@ -24,7 +24,13 @@ import {
   isGeminiModelId,
   isProviderUnavailable,
 } from "./config";
-import { delegateCompletion, delegateWaitMs, isDelegating } from "./delegated";
+import {
+  delegateCompletion,
+  delegateMode,
+  delegateWaitMs,
+  enqueueModelRequest,
+  isDelegating,
+} from "./delegated";
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -350,6 +356,19 @@ export async function chatCompletion(opts: {
   // provider, so this runs BEFORE the provider-key check — the worker needs no
   // key here. The wait is clamped by the same completion budget the provider
   // path honours, so a delegated hop can never outlive the run.
+  // Shadow: record exactly what the worker would have been asked, then answer
+  // through the provider as always. Nothing here can change the reply, and a
+  // failed shadow enqueue must never surface to the operator.
+  if (delegateMode() === "shadow") {
+    void enqueueModelRequest({
+      kind: "shadow",
+      model: opts.model,
+      messages: opts.messages,
+      tools: opts.tools,
+      toolChoice: opts.toolChoice,
+      waitMs: delegateWaitMs(),
+    }).catch((err) => logger.warn({ err }, "delegated model: shadow enqueue failed"));
+  }
   if (isDelegating()) {
     const answer = await delegateCompletion({
       model: opts.model,

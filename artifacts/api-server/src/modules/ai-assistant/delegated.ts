@@ -205,6 +205,7 @@ export async function enqueueModelRequest(input: EnqueueInput): Promise<string> 
       ${hashToken(requestToken)}
     )
   `);
+  logger.info({ requestId: id, kind: input.kind, deadline }, "delegated model: request enqueued");
   notifyWorker(id, input.kind, requestToken);
   return id;
 }
