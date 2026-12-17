@@ -45,19 +45,23 @@ router.get("/healthz/whatsapp", async (_req, res): Promise<void> => {
     const phoneJson = (await phoneRes.json()) as Record<string, unknown>;
 
     let templates: unknown = null;
+    let templatesOk = true;
     if (waBaId) {
       const tplRes = await fetch(
         `https://graph.facebook.com/${apiVersion}/${waBaId}/message_templates?fields=name,status,language,category`,
         { headers: { Authorization: `Bearer ${waToken}` } },
       );
-      templates = await tplRes.json();
+      const { data, error } = (await tplRes.json()) as { data?: unknown; error?: unknown };
+      templatesOk = tplRes.ok && !error && Array.isArray(data);
+      // Do not expose Graph pagination URLs or unfiltered provider errors.
+      if (templatesOk) templates = data;
     }
 
     res.json({
-      ok: phoneRes.ok,
-      phone_details: phoneJson,
+      ok: phoneRes.ok && !phoneJson.error && templatesOk,
+      phone_details: phoneRes.ok && !phoneJson.error ? phoneJson : null,
       template_pdf: process.env.WHATSAPP_TEMPLATE_PDF || "rfq_pdf_ar",
-      template_text: process.env.WHATSAPP_TEMPLATE_TEXT || "rfq_supplier_alert",
+      template_text: process.env.WHATSAPP_TEMPLATE_TEXT || "rfq_send_ar",
       templates,
     });
   } catch (err) {
