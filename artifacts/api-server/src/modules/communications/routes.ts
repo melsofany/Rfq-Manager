@@ -1665,8 +1665,8 @@ export function unsupportedInboundReason(msg: ServerMessage): string | null {
   if (!first) return null;
   const details = [first.details, first.error_data?.details].find((d) => (d ?? "").trim());
   const code = first.code == null || first.code === "" ? null : String(first.code);
-  const parts = [code ? `كود الخطأ ${code}` : null, details ?? null].filter(
-    (p): p is string => Boolean(p),
+  const parts = [code ? `كود الخطأ ${code}` : null, details ?? null].filter((p): p is string =>
+    Boolean(p),
   );
   return parts.length > 0 ? parts.join(" — ") : null;
 }
