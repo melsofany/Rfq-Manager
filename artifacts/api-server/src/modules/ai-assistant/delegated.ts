@@ -332,10 +332,7 @@ export async function submitAnswer(input: SubmitInput): Promise<SubmitResult> {
   await db.execute(sql`
     UPDATE ai_model_requests SET status = 'answered' WHERE id = ${requestId}
   `);
-  logger.info(
-    { requestId, toolCalls: toolCalls.length },
-    "delegated model: answer accepted",
-  );
+  logger.info({ requestId, toolCalls: toolCalls.length }, "delegated model: answer accepted");
   return { ok: true, status: 200 };
 }
 
