@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { freezeOnDelivery } from "../rfq/attribution";
 import {
@@ -164,103 +165,35 @@ router.get("/webhook/whatsapp", (req, res): void => {
   }
 });
 
-// Register the inbound-message handler once at module load.
-Whatsapp.on.message = async ({ phoneID, from, message, name, reply }) => {
-  try {
-    const msg = message as unknown as ServerMessage;
-    // Record FIRST, before any handler can own (and consume) the message.
-    if (msg.type !== "reaction") await recordInboundAndAnswer(from, msg, name);
-    if (msg.type === "reaction") {
-      await handleReactionWebhook(from, msg);
-    } else if (await handleAiAssistantMessage(from, msg as unknown as WaInboundMessage)) {
-      // Allowlisted admin/manager AI assistant owns this message.
-      logger.info({ from }, "AI assistant message handled");
-    } else if (await handleRepMessage(from, msg)) {
-      // Internal chat: recorded but not mirrored — mark it handled, or the
-      // backfill replays it into the console as a phantom staff thread.
-      // Registered representative bot owns this message (text or rep_ menu).
-      logger.info({ from }, "Representative bot message handled");
-    } else if (msg.type === "interactive" && (await handleWorkOrderButton(from, msg))) {
-      logger.info({ from }, "Work-order interactive button handled");
-    } else {
-      await handleInboundMessage(phoneID, from, msg, name, reply);
-    }
-  } catch (err) {
-    logger.error({ err }, "WhatsApp inbound message handling error");
-  }
-};
-
-// Register the delivery-status handler once at module load.
-Whatsapp.on.status = async ({ status, id, error }) => {
-  if (status === "failed") {
-    const errCode = error?.code;
-    const errDetails = error?.error_data?.details;
-    logger.error({ id, status, error }, "WhatsApp message delivery FAILED");
-
-    let failureReason = "فشل تسليم رسالة واتساب";
-    if (errCode === 131042) {
-      failureReason =
-        "⚠️ فواتير واتساب بيزنس غير مسددة — يرجى تسوية الفاتورة على Meta Business لاستئناف إرسال الرسائل.";
-    } else if (errCode === 131026) {
-      failureReason = "رقم المستلم غير مسجل على واتساب";
-    } else if (errCode === 131047) {
-      failureReason = "انتهت نافذة المحادثة (24 ساعة)";
-    } else if (errDetails) {
-      failureReason = errDetails;
-    }
-    broadcastWaEvent({
-      type: "delivery_failed",
-      waMessageId: id,
-      reason: failureReason,
-      codes: errCode ? [errCode] : [],
-    });
-
-    try {
-      await db.delete(whatsappChatsTable).where(eq(whatsappChatsTable.waMessageId, id));
-      logger.info({ waMessageId: id }, "Removed chat records for failed WhatsApp delivery");
-    } catch (delErr) {
-      logger.warn(
-        { err: delErr, waMessageId: id },
-        "Could not remove failed delivery chat records",
-      );
-    }
-  } else {
-    logger.info({ id, status }, "WhatsApp status update");
-  }
-};
+// Meta signs the exact request bytes, not a decoded or re-serialized JSON string.
+export function isVerifiedWhatsAppWebhook(
+  rawBody: Buffer | undefined,
+  signature: string | undefined,
+  appSecret: string,
+): boolean {
+  if (!rawBody || !signature || !/^sha256=[a-f0-9]{64}$/i.test(signature)) return false;
+  const expected = createHmac("sha256", appSecret).update(rawBody).digest();
+  return timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"));
+}
 
 router.post(
   "/webhook/whatsapp",
-  async (req: Request & { rawBody?: string }, res): Promise<void> => {
+  async (req: Request & { rawBody?: Buffer }, res): Promise<void> => {
+    const appSecret = process.env.WHATSAPP_APP_SECRET;
+    if (!appSecret) {
+      logger.error("WhatsApp webhook is not configured: missing WHATSAPP_APP_SECRET");
+      res.sendStatus(503);
+      return;
+    }
+    if (!isVerifiedWhatsAppWebhook(req.rawBody, req.get("x-hub-signature-256"), appSecret)) {
+      logger.warn("WhatsApp webhook signature rejected");
+      res.sendStatus(403);
+      return;
+    }
+    // Preserve the current early acknowledgment of verified callbacks. A durable
+    // inbox is needed before changing acknowledgment/retry behavior.
     res.sendStatus(200);
     try {
-      const signature = req.headers["x-hub-signature-256"] as string | undefined;
-
-      // First attempt: let the library handle verification + routing.
-      // This works correctly when WHATSAPP_APP_SECRET in Render matches
-      // the App Secret in Meta Developer Portal AND the body is ASCII-only.
-      if (req.rawBody && signature) {
-        try {
-          await Whatsapp.post(req.body, req.rawBody, signature);
-          return; // Library handled everything — done.
-        } catch (sigErr) {
-          // Signature check can fail for two reasons:
-          //  1. WHATSAPP_APP_SECRET doesn't match Meta's App Secret.
-          //  2. whatsapp-api-js applies escapeUnicode() to rawBody before HMAC,
-          //     but Meta hashes the raw UTF-8 bytes — so Arabic/emoji content
-          //     causes a mismatch even with the correct secret.
-          // Either way: do NOT silently drop the message. Fall through and
-          // process the payload directly without verification.
-          logger.warn(
-            { err: String(sigErr) },
-            "WhatsApp webhook: signature verification failed — processing without verification. " +
-              "ACTION: confirm WHATSAPP_APP_SECRET in Render matches " +
-              "Meta Developers → App Settings → Basic → App Secret",
-          );
-        }
-      }
-
-      // Fallback / no-signature path: parse the Meta webhook body directly.
       await dispatchWebhookPayload(req.body as MetaWebhookBody);
     } catch (err) {
       logger.error({ err }, "WhatsApp webhook processing error");
@@ -289,51 +222,51 @@ interface MetaWebhookBody {
   }>;
 }
 
-/**
- * Parse and dispatch a Meta webhook payload without relying on the library's
- * secure post() wrapper. Called both as a fallback when signature verification
- * fails and as the primary path when no signature header is present.
- */
+/** Dispatch every notification in a verified Meta delivery. */
 async function dispatchWebhookPayload(body: MetaWebhookBody): Promise<void> {
   if (body.object !== "whatsapp_business_account") return;
-  const change = body.entry?.[0]?.changes?.[0];
-  if (!change?.value) return;
-
-  const phoneID = change.value.metadata?.phone_number_id ?? PHONE_NUMBER_ID;
-
-  if (change.field === "messages") {
-    if (change.value.messages?.length) {
-      const message = change.value.messages[0] as ServerMessage;
-      const contact = change.value.contacts?.[0];
-      const from = contact?.wa_id ?? message.from;
-      const name = contact?.profile?.name;
-
-      if (message.type !== "reaction") await recordInboundAndAnswer(from, message, name);
-      if (message.type === "reaction") {
-        await handleReactionWebhook(from, message);
-      } else if (await handleAiAssistantMessage(from, message as unknown as WaInboundMessage)) {
-        // Allowlisted admin/manager AI assistant owns this message.
-        logger.info({ from }, "AI assistant message handled");
-      } else if (await handleRepMessage(from, message)) {
-        // Registered representative bot owns this message (text or rep_ menu).
-        logger.info({ from }, "Representative bot message handled");
-      } else if (message.type === "interactive" && (await handleWorkOrderButton(from, message))) {
-        logger.info({ from }, "Work-order interactive button handled");
-      } else {
-        await handleInboundMessage(phoneID, from, message, name, async () => {});
+  for (const entry of body.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      if (change.field !== "messages" || !change.value) continue;
+      const { metadata, messages, contacts, statuses } = change.value;
+      const phoneID = metadata?.phone_number_id ?? PHONE_NUMBER_ID;
+      for (const message of messages ?? []) {
+        const from = message.from;
+        const name = contacts?.find((contact) => contact.wa_id === from)?.profile?.name;
+        if (!message.id || !from) continue;
+        try {
+          if (message.type !== "reaction") await recordInboundAndAnswer(from, message, name);
+          if (message.type === "reaction") {
+            await handleReactionWebhook(from, message);
+          } else if (await handleAiAssistantMessage(from, message as unknown as WaInboundMessage)) {
+            logger.info({ from }, "AI assistant message handled");
+          } else if (await handleRepMessage(from, message)) {
+            logger.info({ from }, "Representative bot message handled");
+          } else if (
+            message.type === "interactive" &&
+            (await handleWorkOrderButton(from, message))
+          ) {
+            logger.info({ from }, "Work-order interactive button handled");
+          } else {
+            await handleInboundMessage(phoneID, from, message, name);
+          }
+        } catch (err) {
+          logger.error({ err, waMessageId: message.id }, "WhatsApp inbound message handling error");
+        }
       }
-    } else if (change.value.statuses?.length) {
-      const s = change.value.statuses[0];
-      const status = s.status ?? "";
-      const id = s.id ?? "";
-      if (status === "failed") {
-        const errCode = s.errors?.[0]?.code;
-        const errDetails = s.errors?.[0]?.error_data?.details;
+      for (const { status, id, errors } of statuses ?? []) {
+        if (!id || !status) continue;
+        if (status !== "failed") {
+          logger.info({ id, status }, "WhatsApp status update");
+          continue;
+        }
+        const errCode = errors?.[0]?.code;
+        const errDetails = errors?.[0]?.error_data?.details;
         let failureReason = "فشل تسليم رسالة واتساب";
-        if (errCode === 131042)
+        if (errCode === 131042) {
           failureReason =
             "⚠️ فواتير واتساب بيزنس غير مسددة — يرجى تسوية الفاتورة على Meta Business لاستئناف إرسال الرسائل.";
-        else if (errCode === 131026) failureReason = "رقم المستلم غير مسجل على واتساب";
+        } else if (errCode === 131026) failureReason = "رقم المستلم غير مسجل على واتساب";
         else if (errCode === 131047) failureReason = "انتهت نافذة المحادثة (24 ساعة)";
         else if (errDetails) failureReason = errDetails;
         broadcastWaEvent({
@@ -344,11 +277,9 @@ async function dispatchWebhookPayload(body: MetaWebhookBody): Promise<void> {
         });
         try {
           await db.delete(whatsappChatsTable).where(eq(whatsappChatsTable.waMessageId, id));
-        } catch {
-          /* non-critical */
+        } catch (err) {
+          logger.warn({ err, waMessageId: id }, "Could not remove failed delivery chat records");
         }
-      } else {
-        logger.info({ id, status }, "WhatsApp status update");
       }
     }
   }
@@ -1097,9 +1028,7 @@ async function recordInboundOnce(
  * Record an inbound message, then answer it when Meta told us it withheld the
  * content.
  *
- * BOTH webhook paths call this, so the library path and the raw-payload
- * fallback cannot drift: the fallback silently lost the reply link for weeks
- * because a field was added to one writer and not the other.
+ * The verified webhook dispatcher calls this before handing off the message.
  */
 async function recordInboundAndAnswer(
   phone: string,
@@ -1875,7 +1804,6 @@ async function handleInboundMessage(
   phone: string,
   msg: ServerMessage,
   senderName: string | undefined,
-  reply: (message: import("whatsapp-api-js/types").ClientMessage) => Promise<unknown>,
 ): Promise<void> {
   const waMessageId = msg.id;
   const { mediaId, mimeType } = describeInboundBody(msg);
@@ -1920,8 +1848,6 @@ async function handleInboundMessage(
     "WhatsApp inbound message saved",
   );
   broadcastWaEvent({ type: "new_message", phone, senderName });
-
-  void reply;
 }
 
 // ─── Background: download + store media binary ─────────────────────────
@@ -2917,8 +2843,8 @@ router.get("/whatsapp/diagnose", requireAuth, async (req, res): Promise<void> =>
       : "✗ missing",
     WHATSAPP_TOKEN: WA_TOKEN ? "✓ set" : "✗ missing",
     WHATSAPP_APP_SECRET: process.env.WHATSAPP_APP_SECRET
-      ? "✓ set (signature verification enabled)"
-      : "✗ missing — webhook signature verification disabled",
+      ? "✓ set (required for webhook signature verification)"
+      : "✗ missing — inbound webhook requests will not be processed",
     WHATSAPP_BUSINESS_ACCOUNT_ID: WABA_ID
       ? "✓ set"
       : "✗ missing — add this env var to check template status",
