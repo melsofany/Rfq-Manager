@@ -28,11 +28,14 @@ vi.mock("../../shared/permissions", () => ({
 }));
 
 const sentMessages: any[] = [];
+const sendText = vi.fn();
+const writeMessage = vi.fn();
 vi.mock("../../modules/communications/service", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     isWhatsAppConfigured: true,
+    sendWhatsAppText: sendText,
     uploadWhatsAppMedia: vi.fn(async () => "media-123"),
     Whatsapp: {
       // routes.ts assigns `Whatsapp.on.message` at module load.
@@ -70,7 +73,7 @@ vi.mock("@workspace/db", async (importOriginal) => {
     select: vi.fn(() => chain(selectRows.chats ?? [])),
     insert: vi.fn(() => ({
       values: vi.fn(() => {
-        const p: any = Promise.resolve([{ id: 1 }]);
+        const p: any = writeMessage();
         p.onConflictDoNothing = () => p;
         p.catch = p.catch.bind(p);
         return p;
@@ -92,6 +95,8 @@ function app() {
 
 beforeEach(() => {
   sentMessages.length = 0;
+  sendText.mockReset().mockResolvedValue("wamid.OUT");
+  writeMessage.mockReset().mockResolvedValue([{ id: 1 }]);
   selectRows.chats = [];
 });
 
@@ -168,5 +173,58 @@ describe("the chat list groups one phone into ONE conversation", () => {
     expect(phones).toEqual(["201155351999"]);
     expect(new Set(phones).size).toBe(phones.length);
     expect(res.body[0].supplierId).toBe(406);
+  });
+});
+
+describe("a WhatsApp send and its local history write have separate outcomes", () => {
+  it("does not write or show a send as successful without a message ID", async () => {
+    sendText.mockResolvedValueOnce(null);
+    const res = await request(app()).post("/api/whatsapp/send").send({
+      phone: "201555010000",
+      message: "Test message",
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.detail).toContain("no message ID");
+    expect(writeMessage).not.toHaveBeenCalled();
+  });
+
+  it("does not report a rejected send as successful", async () => {
+    sendText.mockRejectedValueOnce(new Error("Meta rejected the message (131047)"));
+    const res = await request(app()).post("/api/whatsapp/send").send({
+      phone: "201555010000",
+      message: "Test message",
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("24");
+    expect(writeMessage).not.toHaveBeenCalled();
+  });
+
+  it("preserves an acknowledged send when its history write fails", async () => {
+    writeMessage.mockRejectedValueOnce(new Error("Database unavailable"));
+    const res = await request(app()).post("/api/whatsapp/send").send({
+      phone: "201555010000",
+      message: "Test message",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true, waMessageId: "wamid.OUT", historyRecorded: false });
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not encourage a duplicate broadcast when only the history write fails", async () => {
+    writeMessage.mockRejectedValueOnce(new Error("Database unavailable"));
+    sendText.mockResolvedValueOnce("wamid.FIRST").mockResolvedValueOnce(null);
+    const res = await request(app())
+      .post("/api/whatsapp/broadcast")
+      .send({
+        phones: ["201555010000", "201555010001"],
+        message: "Test message",
+      });
+    expect(res.body).toMatchObject({
+      successCount: 1,
+      failCount: 1,
+      results: [{ ok: true, waId: "wamid.FIRST", historyRecorded: false }, { ok: false }],
+    });
+    expect(sendText).toHaveBeenCalledTimes(2);
+    expect(writeMessage).toHaveBeenCalledTimes(1);
   });
 });
