@@ -24,6 +24,7 @@ import {
   isGeminiModelId,
   isProviderUnavailable,
 } from "./config";
+import { delegateCompletion, delegateWaitMs, isDelegating } from "./delegated";
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -345,6 +346,28 @@ export async function chatCompletion(opts: {
    */
   deadlineMs?: number;
 }): Promise<ChatResult> {
+  // Delegated mode: the request goes to an external worker instead of a
+  // provider, so this runs BEFORE the provider-key check — the worker needs no
+  // key here. The wait is clamped by the same completion budget the provider
+  // path honours, so a delegated hop can never outlive the run.
+  if (isDelegating()) {
+    const answer = await delegateCompletion({
+      model: opts.model,
+      messages: opts.messages,
+      tools: opts.tools,
+      toolChoice: opts.toolChoice,
+      waitMs: Math.max(1_000, Math.min(delegateWaitMs(), completionBudgetFor(opts.deadlineMs))),
+    });
+    if (answer) {
+      return {
+        content: answer.content,
+        toolCalls: answer.toolCalls,
+        finishReason: answer.toolCalls.length ? "tool_calls" : "stop",
+        modelUsed: "instinct-delegated",
+      };
+    }
+    throw new AiError("delegated model did not answer before the deadline");
+  }
   if (!AI_API_KEY && !DEEPSEEK_API_KEY) {
     throw new AiError("AI_API_KEY / OPENAI_API_KEY not configured");
   }
