@@ -8,7 +8,7 @@ import path from "path";
 import { existsSync } from "fs";
 import { getPool } from "@workspace/db";
 import router from "./routes";
-import { submitAnswer } from "./modules/ai-assistant/delegated";
+import { getRequestForWorker, submitAnswer } from "./modules/ai-assistant/delegated";
 import admsRouter from "./modules/hr/adms";
 import { logger } from "./shared/logger";
 
@@ -146,6 +146,20 @@ app.post("/api/ai/delegated/answer", async (req, res) => {
     toolCalls: body.tool_calls ?? null,
   });
   res.status(result.status).json(result.ok ? { ok: true } : { error: result.reason ?? "rejected" });
+});
+
+// The worker fetches the prompt from here, so it needs no database credentials.
+// Read-only and inert unless AI_DELEGATE_MODE is on and a token is configured.
+app.get("/api/ai/delegated/request/:requestId", async (req, res) => {
+  const header = req.get("authorization") ?? "";
+  const bearer = header.replace(/^Bearer\s+/i, "").trim();
+  const token = bearer || (req.get("x-delegate-token") ?? "").trim();
+  const result = await getRequestForWorker(req.params.requestId, token || null);
+  if (result.body) {
+    res.status(result.status).json(result.body);
+    return;
+  }
+  res.status(result.status).json({ error: result.reason ?? "rejected" });
 });
 
 app.use("/api", router);
