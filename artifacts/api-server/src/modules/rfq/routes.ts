@@ -1091,6 +1091,7 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     } | null;
   }> = [];
   let sent = 0;
+  let failed = 0;
   let skipped = 0;
 
   const baseUrl = resolvePublicBaseUrl(req);
@@ -1178,8 +1179,6 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     }
 
     const pricingUrl = `${baseUrl}/q/${token}`;
-    // Log only the last 6 chars of the token — never log full bearer token
-    const tokenSuffix = token.slice(-6);
 
     req.log.info(
       {
@@ -1188,7 +1187,6 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
         supplierName: supplier.name,
         hasEmail: !!supplier.email,
         hasPhone: !!supplier.phone,
-        tokenSuffix,
       },
       "RFQ send: processing supplier",
     );
@@ -1385,6 +1383,10 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
           employeePhone: employee?.phone,
           notes: rfq.notes ?? null,
         });
+        if (!sentWaId)
+          throw new Error(
+            "WhatsApp returned no message ID; sending could not be confirmed. Check before retrying.",
+          );
         whatsappStatus = "sent";
         req.log.info(
           { supplierId: supplier.id, phone: supplier.phone, pdfSent },
@@ -1448,7 +1450,9 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
       );
     }
 
-    sent++;
+    const accepted = emailStatus === "sent" || whatsappStatus === "sent";
+    if (accepted) sent++;
+    else failed++;
     req.log.info(
       { supplierId: supplier.id, supplierName: supplier.name, emailStatus, whatsappStatus },
       "RFQ send: supplier done",
@@ -1456,8 +1460,8 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     results.push({
       supplierId: supplier.id,
       supplierName: supplier.name,
-      status: "sent",
-      reason: null,
+      status: accepted ? "sent" : "failed",
+      reason: accepted ? null : "Neither channel confirmed the RFQ send",
       email: { status: emailStatus, error: emailError },
       whatsapp: { status: whatsappStatus, error: whatsappError },
       greeting,
@@ -1486,12 +1490,12 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     entityType: "rfq",
     entityId: rfqId,
     employeeId: req.session.employeeId,
-    description: `RFQ ${rfq.internalRfqNo} sent to ${sent} suppliers, ${skipped} skipped`,
+    description: `RFQ ${rfq.internalRfqNo} sent to ${sent} suppliers, ${failed} failed, ${skipped} skipped`,
     ipAddress: req.ip,
     userAgent: req.get("user-agent"),
   });
 
-  res.json({ sent, skipped, details: results });
+  res.json({ sent, skipped, failed, details: results });
 });
 
 router.get("/rfq/:id/sent-log", requireAuth, async (req, res): Promise<void> => {
