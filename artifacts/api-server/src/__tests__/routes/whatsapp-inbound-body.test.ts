@@ -73,6 +73,39 @@ describe("what the inbox shows for an unrendered message type", () => {
     expect(body).not.toContain("Unsupported message type");
   });
 
+  it("keeps the Arabic sentence and the English detail on separate lines", () => {
+    // One line mixed both directions and the operator read
+    // «Message type is currently not — 131051 (كود الخطأ ... supported)»: the
+    // bidi algorithm, not our text. Arabic above, detail below.
+    const msg = {
+      type: "unsupported",
+      errors: [
+        {
+          code: 131051,
+          details: "Message type is currently not supported.",
+          error_data: { details: "Message type is currently not supported." },
+        },
+      ],
+    } as unknown as AnyMsg;
+    const lines = describeInboundBody(msg).body.split("\n");
+    expect(lines).toHaveLength(2);
+    // The Arabic line carries no Latin text at all, so nothing there can flip.
+    expect(lines[0]).not.toMatch(/[A-Za-z]/);
+    expect(lines[0]).toContain("غير مدعوم");
+    // The detail line opens with the Arabic label, and the English run inside
+    // it is wrapped in an LTR isolate so it keeps its order even if the console
+    // collapses the newline.
+    expect(lines[1]).toContain("131051");
+    expect(lines[1]).toContain("\u2066Message type is currently not supported.\u2069");
+  });
+
+  it("still puts the detail on its own line when only the code arrived", () => {
+    const msg = { type: "unsupported", errors: [{ code: 131051 }] } as unknown as AnyMsg;
+    const lines = describeInboundBody(msg).body.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe("كود الخطأ 131051");
+  });
+
   it("invents no reason when the payload carries no error block", () => {
     const msg = { type: "unsupported", unsupported: { type: "poll" } } as unknown as AnyMsg;
     const { body } = describeInboundBody(msg);
