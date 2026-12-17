@@ -1642,6 +1642,14 @@ async function handleWorkOrderButton(phone: string, msg: ServerMessage): Promise
  */
 const UNSUPPORTED_MESSAGE_TYPES = new Set(["unsupported", "unknown"]);
 
+/**
+ * Left-to-right isolate (LRI) and its terminator (PDI). Inside Arabic text the
+ * bidi algorithm otherwise reorders an English run, and the operator sees the
+ * words of the error scrambled rather than the error.
+ */
+const LRI = "\u2066";
+const PDI = "\u2069";
+
 type MetaInboundError = {
   code?: number | string;
   details?: string;
@@ -1660,15 +1668,15 @@ export function isUnsupportedInbound(msg: ServerMessage): boolean {
  * Returns null when the payload carries no error block, so a message with no
  * stated reason gets no invented one.
  */
-export function unsupportedInboundReason(msg: ServerMessage): string | null {
+export function unsupportedInboundReason(
+  msg: ServerMessage,
+): { code: string | null; details: string | null } | null {
   const first = ((msg as { errors?: MetaInboundError[] }).errors ?? [])[0];
   if (!first) return null;
-  const details = [first.details, first.error_data?.details].find((d) => (d ?? "").trim());
+  const details = [first.details, first.error_data?.details].find((d) => (d ?? "").trim()) ?? null;
   const code = first.code == null || first.code === "" ? null : String(first.code);
-  const parts = [code ? `كود الخطأ ${code}` : null, details ?? null].filter((p): p is string =>
-    Boolean(p),
-  );
-  return parts.length > 0 ? parts.join(" — ") : null;
+  if (!code && !details) return null;
+  return { code, details };
 }
 
 /**
@@ -1683,7 +1691,17 @@ export function describeUnsupportedInbound(msg: ServerMessage): string {
   const reason = unsupportedInboundReason(msg);
   const body =
     "⚠️ رسالة من نوع غير مدعوم على واتساب — المحتوى لم يصل. اطلب من المرسل إرسالها كنص عادي.";
-  return reason ? `${body} (${reason})` : body;
+  if (!reason) return body;
+  // The Arabic sentence stands alone on its own line, and the technical detail
+  // sits BELOW it. On one line the two directions collided: the operator read
+  // «Message type is currently not — 131051 (كود الخطأ ... supported)», which is
+  // bidi reordering, not our text. The English run is wrapped in an LTR isolate
+  // (LRI … PDI) so it keeps its order even when the console collapses the
+  // newline into a space.
+  const detail = reason.details ? `${LRI}${reason.details}${PDI}` : null;
+  if (reason.code && detail) return `${body}\nكود الخطأ ${reason.code} — ${detail}`;
+  if (reason.code) return `${body}\nكود الخطأ ${reason.code}`;
+  return detail ? `${body}\n${detail}` : body;
 }
 
 /**
