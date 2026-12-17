@@ -24,7 +24,7 @@
  *   AI_DELEGATE_POLL_MS       answer polling interval (default 500ms)
  *   AI_DELEGATE_RUN_BUDGET_MS run budget while delegating (default 900s)
  */
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { logger } from "../../shared/logger";
@@ -144,8 +144,12 @@ function ensureTables(): Promise<void> {
           tool_choice TEXT,
           deadline_at TIMESTAMPTZ NOT NULL,
           status TEXT NOT NULL DEFAULT 'pending',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          token_hash TEXT
         )
+      `);
+      await db.execute(sql`
+        ALTER TABLE ai_model_requests ADD COLUMN IF NOT EXISTS token_hash TEXT
       `);
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS ai_model_answers (
@@ -184,10 +188,11 @@ export interface EnqueueInput {
 export async function enqueueModelRequest(input: EnqueueInput): Promise<string> {
   await ensureTables();
   const id = randomUUID();
+  const requestToken = newRequestToken();
   const deadline = new Date(Date.now() + Math.max(1_000, input.waitMs)).toISOString();
   await db.execute(sql`
     INSERT INTO ai_model_requests
-      (id, kind, model, messages, tools, tool_choice, deadline_at, status)
+      (id, kind, model, messages, tools, tool_choice, deadline_at, status, token_hash)
     VALUES (
       ${id},
       ${input.kind},
@@ -196,10 +201,11 @@ export async function enqueueModelRequest(input: EnqueueInput): Promise<string> 
       ${input.tools && input.tools.length ? JSON.stringify(input.tools) : null}::jsonb,
       ${input.toolChoice ?? "auto"},
       ${deadline},
-      'pending'
+      'pending',
+      ${hashToken(requestToken)}
     )
   `);
-  notifyWorker(id, input.kind);
+  notifyWorker(id, input.kind, requestToken);
   return id;
 }
 
@@ -207,7 +213,7 @@ export async function enqueueModelRequest(input: EnqueueInput): Promise<string> 
  * Tell the worker a request is waiting. Best effort: a failed notice must not
  * fail the request, because the worker also polls the table.
  */
-function notifyWorker(id: string, kind: string): void {
+function notifyWorker(id: string, kind: string, requestToken: string): void {
   const to = delegateNotifyTo();
   if (!to) {
     logger.warn({ requestId: id, kind }, "delegated model: no AI_DELEGATE_NOTIFY_TO set");
@@ -218,9 +224,13 @@ function notifyWorker(id: string, kind: string): void {
     subject: `[RFQ] model request waiting: ${kind} ${id.slice(0, 8)}`,
     body:
       `A model request is waiting for the worker.\n\n` +
-      `request_id: ${id}\nkind: ${kind}\n\n` +
-      `Fetch it from ai_model_requests and POST the answer to /api/ai/delegated/answer ` +
-      `with the bearer token.`,
+      `request_id: ${id}\n` +
+      `kind: ${kind}\n` +
+      `token: ${requestToken}\n\n` +
+      `Send the token as "Authorization: Bearer <token>". It works for this request ` +
+      `only, once, and until the deadline.\n` +
+      `GET /api/ai/delegated/request/${id} returns the prompt.\n` +
+      `POST /api/ai/delegated/answer with request_id, content and tool_calls returns the answer.`,
   }).catch((err) => logger.warn({ err, requestId: id }, "delegated model: notice failed"));
 }
 
@@ -321,12 +331,6 @@ export function parseToolCalls(value: unknown): ToolCall[] | null {
  * deadline, and refuses anything whose tool calls do not parse.
  */
 export async function submitAnswer(input: SubmitInput): Promise<SubmitResult> {
-  if (!delegateToken()) {
-    return { ok: false, status: 503, reason: "delegated model is not configured" };
-  }
-  if (!tokenMatches(input.token)) {
-    return { ok: false, status: 401, reason: "invalid token" };
-  }
   await ensureTables();
   const requestId = (input.requestId ?? "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
@@ -351,15 +355,34 @@ export async function submitAnswer(input: SubmitInput): Promise<SubmitResult> {
 
   const request = firstRow(
     await db.execute(sql`
-      SELECT status, deadline_at FROM ai_model_requests WHERE id = ${requestId} LIMIT 1
+      SELECT status, deadline_at, token_hash FROM ai_model_requests WHERE id = ${requestId} LIMIT 1
     `),
   );
   if (!request) return { ok: false, status: 404, reason: "unknown request" };
 
+  // Two ways in: the long-lived bearer, or the one-time token minted for this
+  // request and delivered in its notification. The one-time token authorises
+  // this request_id only, and only once.
+  const shared = delegateToken();
+  const rowHash = request.token_hash == null ? null : String(request.token_hash);
+  const viaShared = shared ? tokenMatches(input.token) : false;
+  const viaRequest = rowHash && input.token ? hashToken(input.token) === rowHash : false;
+  if (!shared && !rowHash) {
+    return { ok: false, status: 503, reason: "delegated model is not configured" };
+  }
+  if (!viaShared && !viaRequest) {
+    return { ok: false, status: 401, reason: "invalid token" };
+  }
+
   const existing = firstRow(
     await db.execute(sql`SELECT 1 FROM ai_model_answers WHERE request_id = ${requestId} LIMIT 1`),
   );
-  if (existing) return { ok: true, status: 200 };
+  if (existing) {
+    // The shared bearer is idempotent; a one-time token is spent.
+    return viaShared
+      ? { ok: true, status: 200 }
+      : { ok: false, status: 410, reason: "already answered" };
+  }
 
   const deadline = request.deadline_at ? new Date(String(request.deadline_at)).getTime() : 0;
   if (deadline && Date.now() > deadline) {
@@ -377,6 +400,16 @@ export async function submitAnswer(input: SubmitInput): Promise<SubmitResult> {
   `);
   logger.info({ requestId, toolCalls: toolCalls.length }, "delegated model: answer accepted");
   return { ok: true, status: 200 };
+}
+
+/** SHA-256 of a one-time request token, as stored on the request row. */
+function hashToken(raw: string): string {
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+/** A fresh one-time token for one request. Returned once, never stored raw. */
+function newRequestToken(): string {
+  return randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
 }
 
 export interface DelegatedRequestView {
@@ -407,12 +440,6 @@ export async function getRequestForWorker(
   requestId: string,
   token: string | null,
 ): Promise<RequestViewResult> {
-  if (!delegateToken()) {
-    return { status: 503, reason: "delegated model is not configured" };
-  }
-  if (!tokenMatches(token)) {
-    return { status: 401, reason: "invalid token" };
-  }
   const id = (requestId ?? "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
     return { status: 400, reason: "invalid request_id" };
@@ -420,11 +447,21 @@ export async function getRequestForWorker(
   await ensureTables();
   const row = firstRow(
     await db.execute(sql`
-      SELECT id, kind, model, messages, tools, tool_choice, deadline_at, status
+      SELECT id, kind, model, messages, tools, tool_choice, deadline_at, status, token_hash
       FROM ai_model_requests WHERE id = ${id} LIMIT 1
     `),
   );
   if (!row) return { status: 404, reason: "unknown request" };
+  const shared = delegateToken();
+  const rowHash = row.token_hash == null ? null : String(row.token_hash);
+  const viaShared = shared ? tokenMatches(token) : false;
+  const viaRequest = rowHash && token ? hashToken(token) === rowHash : false;
+  if (!shared && !rowHash) {
+    return { status: 503, reason: "delegated model is not configured" };
+  }
+  if (!viaShared && !viaRequest) {
+    return { status: 401, reason: "invalid token" };
+  }
   const deadline = row.deadline_at ? new Date(String(row.deadline_at)).getTime() : 0;
   if (deadline && Date.now() > deadline) {
     return { status: 410, reason: "request expired" };
