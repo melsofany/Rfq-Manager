@@ -7,6 +7,17 @@ import { existsSync } from "fs";
 // Customer quotation (عرض سعر) PDF — sent to the customer by WhatsApp / email.
 // Same brand and fonts as the purchase-order PDF (see modules/po/po-pdf.ts).
 
+// bidi-js ships no type declarations; this is the shape we use.
+declare module "bidi-js" {
+  interface Bidi {
+    getEmbeddingLevels: (text: string, direction?: string) => unknown;
+    getReorderedString: (text: string, embeddingLevels: unknown) => string;
+  }
+  export default function bidiFactory(): Bidi;
+}
+
+const bidi = bidiFactory();
+
 export const COMPANY_PHONE = "+201113331703";
 export const COMPANY_ADDRESS = "ش.الإسكندرية - برج نجمة مطروح، الدور الرابع - مرسي مطروح";
 export const COMPANY_CR = "س-ت: 21618";
