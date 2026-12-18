@@ -337,6 +337,9 @@ export default function CustomerRfqPrintPage() {
           <thead>
             <tr className="bg-[#1a3a5c] text-white">
               <th className="border border-slate-300 px-2 py-1.5 text-center">م</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-center whitespace-nowrap">
+                كود الصنف
+              </th>
               <th className="border border-slate-300 px-2 py-1.5 text-left">رقم القطعة</th>
               <th className="border border-slate-300 px-2 py-1.5 text-left">البند</th>
               <th className="border border-slate-300 px-2 py-1.5 text-left">الوصف</th>
@@ -354,6 +357,12 @@ export default function CustomerRfqPrintPage() {
             {lines.map((l, i) => (
               <tr key={l.id} className="even:bg-slate-50">
                 <td className="border border-slate-300 px-2 py-1 text-center">{i + 1}</td>
+                <td
+                  className="border border-slate-300 px-2 py-1 text-center whitespace-nowrap"
+                  dir="ltr"
+                >
+                  {l.itemCode || "—"}
+                </td>
                 <td className="border border-slate-300 px-2 py-1" dir="ltr">
                   {l.partNo || "—"}
                 </td>
