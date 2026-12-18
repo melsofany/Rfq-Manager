@@ -17,7 +17,7 @@ import {
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { decryptField, isHrKeyConfigured } from "../../shared/hr-crypto";
 import { withoutAutoLinks } from "./card-logic";
 import {
@@ -34,7 +34,7 @@ import {
 import { COMPANY_DOC_FIELDS, EMPLOYEE_DOC_FIELDS, sanitizeFields } from "./document-fields";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 const DOC_HEADERS = {
   "Cache-Control": "private, no-store",
