@@ -513,6 +513,8 @@ export interface CustomerRfqLineItemInput {
 export interface CustomerRfqLineItem {
   id: number;
   customerRfqId: number;
+  /** The description translated once and stored; shown under the original, never instead of it. */
+  descriptionTranslation?: string | null;
   /** @nullable */
   partNo?: string | null;
   /** @nullable */

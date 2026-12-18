@@ -731,7 +731,17 @@ export default function CustomerRfqDetailPage() {
                             <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
                               {it.lineItem ?? "—"}
                             </td>
-                            <td className="px-4 py-2.5 text-xs">{it.description ?? "—"}</td>
+                            <td className="px-4 py-2.5 text-xs">
+                              <div>{it.description ?? "—"}</div>
+                              {it.descriptionTranslation && (
+                                <div
+                                  className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                  dir="auto"
+                                >
+                                  {it.descriptionTranslation}
+                                </div>
+                              )}
+                            </td>
                             <td className="px-4 py-2.5 text-xs">{it.uom ?? "—"}</td>
                             <td className="px-4 py-2.5 text-xs" dir="ltr">
                               {formatQty(it.qty) || "—"}
