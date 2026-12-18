@@ -214,7 +214,7 @@ export interface Proposal {
   status: "pending" | "active";
   proposedUnspscCode: string | null;
   shortlist: ShortlistEntry[];
-  matchedBy: "alias" | "description" | "search" | "model" | "existing";
+  matchedBy: "alias" | "description" | "search" | "model" | "model-review" | "existing";
   code: string | null;
 }
 
