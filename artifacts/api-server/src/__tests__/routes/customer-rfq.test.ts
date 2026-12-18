@@ -822,6 +822,7 @@ vi.mock("drizzle-orm", () => ({
   ilike: vi.fn((col: any, val: any) => ({ col, val })),
   count: vi.fn(() => "count"),
   inArray: vi.fn((col: any, val: any) => ({ col, val })),
+  notInArray: vi.fn((col: any, val: any) => ({ col, val, op: "notInArray" })),
   desc: vi.fn((c: any) => c),
   asc: vi.fn((c: any) => c),
   and: vi.fn((...a: any[]) => a),
@@ -3357,7 +3358,7 @@ describe("GET /api/customer-rfq/classification-review-queue (بنود تحتاج
     // is bound one parameter per element and Postgres rejects it with
     // "op ANY/ALL (array) requires array on right side".
     expect(cond).toContain("isCancelled");
-    expect(cond.toLowerCase()).toContain("not in");
+    expect(cond).toContain("notInArray");
     expect(cond).not.toContain("<> ALL");
     // The portal filters its category picker with this, so it must be the ids
     // the queue itself used — not a second, drifting computation.
