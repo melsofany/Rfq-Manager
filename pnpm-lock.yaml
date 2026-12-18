@@ -208,6 +208,9 @@ importers:
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
+      bidi-js:
+        specifier: 1.0.3
+        version: 1.0.3
       connect-pg-simple:
         specifier: ^10.0.0
         version: 10.0.0
