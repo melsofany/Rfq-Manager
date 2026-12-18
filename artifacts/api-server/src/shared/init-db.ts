@@ -2179,6 +2179,21 @@ export async function initDb(): Promise<void> {
       );
     }
 
+    // The reconciliation below tells a RETIRED category from a live one by
+    // reading `is_active` and `deleted_at`. On an existing database those columns
+    // were added long ago, but a FRESH database creates `supplier_categories`
+    // without them — the ALTERs for both run further down this function. Adding
+    // them here first (idempotent) is load-bearing: without it the guards below
+    // fail with "column ... does not exist", init-db aborts, and every later DDL
+    // in this function is skipped. Measured on a fresh container: the Field Ops
+    // E2E seed then found no `mobile_attachments`.
+    await client.query(
+      `ALTER TABLE supplier_categories ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;`,
+    );
+    await client.query(
+      `ALTER TABLE supplier_categories ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;`,
+    );
+
     // ── Reconcile the item catalogue with the supplier catalogue ────────────
     // The operator's rule: «تبويب تصنيفات البنود يجب ألا تزيد أو تنقص عن تصنيفات
     // الموردين». The two lists drifted because the mirror below was one-way and
@@ -4005,4 +4020,4 @@ export async function initDb(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "init-db: review-placeholder prune failed (non-fatal)");
   }
-}
+      }
