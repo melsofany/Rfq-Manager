@@ -38,8 +38,10 @@ import {
   unspscCodeSeqTable,
   customerRfqItemsTable,
 } from "@workspace/db";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ilike, or, sql } from "drizzle-orm";
 import { normalizeText } from "./classification";
+import { PART_NUMBER_PLACEHOLDERS } from "./item-identity";
+import { matchItemWithModel, type MatchCandidate } from "./item-match-model";
 import { classificationIdentityKey } from "./item-identity";
 import { logger } from "../../shared/logger";
 
@@ -212,7 +214,7 @@ export interface Proposal {
   status: "pending" | "active";
   proposedUnspscCode: string | null;
   shortlist: ShortlistEntry[];
-  matchedBy: "alias" | "description" | "search" | "model" | "existing";
+  matchedBy: "alias" | "description" | "search" | "model" | "model-review" | "existing";
   code: string | null;
 }
 
@@ -276,6 +278,56 @@ export async function resolveItemMaster(input: ItemMasterInput): Promise<Proposa
     };
   }
 
+  // Nothing matched exactly. Before a second row can exist for the same
+  // physical item worded differently, ask the model whether the line IS one of
+  // the items the master already holds. A confident match attaches the line to
+  // that item; an unsure answer — or no answer at all because the model is down
+  // — goes to the review queue (a pending row with a note) and never silently
+  // creates a duplicate.
+  const candidates = await findItemCandidates(input.description ?? input.partNo ?? "", 8);
+  if (candidates.length) {
+    const verdict = await matchItemWithModel({
+      description: input.description,
+      partNo: input.partNo,
+      candidates,
+    });
+    if (verdict && verdict.itemMasterId != null && verdict.confident) {
+      await touchMaster(verdict.itemMasterId, input);
+      const hit = candidates.find((c) => c.id === verdict.itemMasterId);
+      return {
+        itemMasterId: verdict.itemMasterId,
+        status: "active",
+        proposedUnspscCode: null,
+        shortlist: [],
+        matchedBy: "model",
+        code: hit?.code ?? null,
+      };
+    }
+    const reviewNote =
+      verdict == null
+        ? "المطابقة الذكية غير متاحة الآن — أُرسل البند للمراجعة بدل إنشاء صنف جديد"
+        : `مرشح غير مؤكد: ${verdict.reason || "بدون سبب"}`;
+    const created = await createPending(
+      input,
+      normalized,
+      null,
+      shortlistPreview(candidates),
+      "model-review",
+    );
+    await db
+      .update(itemMasterTable)
+      .set({ reviewNote, reviewRecommendation: "review" })
+      .where(eq(itemMasterTable.id, created.itemMasterId));
+    return {
+      itemMasterId: created.itemMasterId,
+      status: "pending",
+      proposedUnspscCode: null,
+      shortlist: [],
+      matchedBy: "model-review",
+      code: null,
+    };
+  }
+
   // A pending proposal for the same item already exists: return it, do not
   // create a second row (the unique normalised key would refuse anyway).
   const shortlist = await searchUnspsc(input.description ?? input.partNo ?? "", {
@@ -336,6 +388,50 @@ async function findByDescription(normalized: string | null) {
   return row ?? null;
 }
 
+/** Existing item master rows that could be the same item, by keyword. */
+async function findItemCandidates(query: string, limit: number): Promise<MatchCandidate[]> {
+  const words = normalizeText(query)
+    .split(" ")
+    .filter((w) => w.length >= 4)
+    .slice(0, 4);
+  if (!words.length) return [];
+  try {
+    const rows = await db
+      .select({
+        id: itemMasterTable.id,
+        code: itemMasterTable.code,
+        partNo: itemMasterTable.partNo,
+        description: itemMasterTable.displayDescription,
+      })
+      .from(itemMasterTable)
+      .where(
+        and(
+          eq(itemMasterTable.status, "active"),
+          or(...words.map((w) => ilike(itemMasterTable.displayDescription, `%${w}%`))),
+        ),
+      )
+      .limit(limit);
+    return rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      partNo: r.partNo,
+      description: (r.description ?? "").slice(0, 200),
+    }));
+  } catch (err) {
+    logger.warn({ err }, "item-master: candidate lookup failed");
+    return [];
+  }
+}
+
+/** The candidates as a shortlist shape, so a reviewer sees what the model saw. */
+function shortlistPreview(candidates: MatchCandidate[]): ShortlistEntry[] {
+  return candidates.slice(0, 8).map((c) => ({
+    code: c.code ?? "",
+    title: c.description.slice(0, 120),
+    score: 0,
+  })) as ShortlistEntry[];
+}
+
 async function createPending(
   input: ItemMasterInput,
   normalized: string | null,
@@ -344,11 +440,17 @@ async function createPending(
   matchedBy: Proposal["matchedBy"],
 ): Promise<{ itemMasterId: number }> {
   const display = (input.description ?? input.partNo ?? "").trim().slice(0, 500);
+  // The part number is the identity when it is a real one. `part_no` carries it
+  // normalised so the partial unique index can enforce one row per part number;
+  // placeholders stay NULL so they never collide.
+  const rawPartNo = normalizePartNumber(input.partNo);
+  const identityPartNo = rawPartNo && !PART_NUMBER_PLACEHOLDERS.has(rawPartNo) ? rawPartNo : null;
   const [row] = await db
     .insert(itemMasterTable)
     .values({
       // No code yet: a code exists only after review.
       code: null,
+      partNo: identityPartNo,
       unspscCode: null,
       proposedUnspscCode: chosen?.code ?? null,
       normalizedDescription: normalized ?? `pn:${normalizePartNumber(input.partNo) ?? display}`,
@@ -361,6 +463,17 @@ async function createPending(
       shortlist: shortlist.length ? JSON.stringify(shortlist) : null,
       sourceLine: (input.description ?? "").slice(0, 1000) || null,
       occurrences: 1,
+    })
+    // Two saves of the same new part number at once must land on ONE row: the
+    // partial unique index on part_no is the conflict target, so the loser of
+    // the race updates the winner instead of failing in the user's face.
+    .onConflictDoUpdate({
+      target: itemMasterTable.partNo,
+      targetWhere: sql`status = 'active' AND part_no IS NOT NULL`,
+      set: {
+        occurrences: sql`${itemMasterTable.occurrences} + 1`,
+        lastSeenAt: new Date(),
+      },
     })
     .returning({ id: itemMasterTable.id });
 
