@@ -86,6 +86,27 @@ export async function initItemMasterSchema(): Promise<void> {
       ALTER TABLE item_master ADD COLUMN IF NOT EXISTS confidence TEXT;
       ALTER TABLE item_master ADD COLUMN IF NOT EXISTS reason TEXT;
       ALTER TABLE item_master ADD COLUMN IF NOT EXISTS english_text TEXT;
+      ALTER TABLE item_master ADD COLUMN IF NOT EXISTS part_no TEXT;
+
+      -- One row per real part number: the identity that stops the same part
+      -- arriving twice under two descriptions. Placeholders are excluded so
+      -- "N/A" and "KILOGRAM" never collide.
+      CREATE UNIQUE INDEX IF NOT EXISTS item_master_part_no_key
+        ON item_master (part_no)
+        WHERE status = 'active'
+          AND part_no IS NOT NULL
+          AND part_no <> ALL (ARRAY['na','n/a','kilogram','kg','-','0','none','nil','unknown','--','nopartno']);
+
+      CREATE TABLE IF NOT EXISTS item_master_merge (
+        id SERIAL PRIMARY KEY,
+        part_no TEXT NOT NULL,
+        kept_id INTEGER NOT NULL,
+        kept_code TEXT,
+        merged_id INTEGER NOT NULL,
+        merged_code TEXT,
+        merged_description TEXT,
+        merged_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
 
       ALTER TABLE customer_rfq_items ADD COLUMN IF NOT EXISTS item_master_id INTEGER;
     `);
