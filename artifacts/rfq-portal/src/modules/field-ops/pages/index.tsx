@@ -63,7 +63,7 @@ interface Task {
     customerPoNo: string;
     customerName: string | null;
   } | null;
-  item: { lineItem: string | null; description: string } | null;
+  item: { lineItem: string | null; description: string; code: string | null } | null;
   supplierName: string | null;
   assignee: TaskAssignee | null;
 }
@@ -491,8 +491,13 @@ function TasksTab() {
                           ""}
                       </div>
                     </td>
-                    <td className="px-3 py-2 max-w-[22rem] truncate">
-                      {task.item?.description ?? "—"}
+                    <td className="px-3 py-2 max-w-[22rem]">
+                      <div className="truncate">{task.item?.description ?? "—"}</div>
+                      {task.item?.code && (
+                        <div className="font-mono text-xs text-muted-foreground" dir="ltr">
+                          {task.item.code}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       {task.assignee ? (
@@ -633,6 +638,11 @@ function AssignDialog({
               <div className="text-xs text-muted-foreground truncate">
                 {task.item?.description ?? ""}
               </div>
+              {task.item?.code && (
+                <div className="font-mono text-xs text-muted-foreground" dir="ltr">
+                  {task.item.code}
+                </div>
+              )}
             </div>
           )}
           <div className="space-y-1">
