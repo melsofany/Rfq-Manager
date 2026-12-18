@@ -2928,7 +2928,7 @@ export async function initDb(): Promise<void> {
         SET category_id = EXCLUDED.category_id, updated_at = now();
     `);
     await client.query(`
-      CREATE OR REPLACE FUNCTION rfq_line_category_from_code() RETURNS trigger AS $
+      CREATE OR REPLACE FUNCTION rfq_line_category_from_code() RETURNS trigger AS $rfqline$
       BEGIN
         IF NEW.category_id IS NULL AND NEW.item_master_id IS NOT NULL THEN
           SELECT map.category_id INTO NEW.category_id
@@ -2941,7 +2941,7 @@ export async function initDb(): Promise<void> {
         END IF;
         RETURN NEW;
       END
-      $ LANGUAGE plpgsql;
+      $rfqline$ LANGUAGE plpgsql;
     `);
     await client.query(`
       DROP TRIGGER IF EXISTS rfq_line_category_from_code_trg ON customer_rfq_items;
