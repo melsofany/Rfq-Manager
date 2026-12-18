@@ -352,12 +352,22 @@ describe("init-db migrations", () => {
       (b) => b.includes("INSERT INTO supplier_categories") && b.includes("unnest(string_to_array"),
     );
     expect(reconcile, "missing categories must be reconciled").toBeDefined();
+    // Both steps must resolve the free-text spelling through the SAME
+    // normalisation the dedupe repair uses. Matching on the exact string let a
+    // normalised row's old spelling re-create a category on the next boot, and
+    // the repair then flipped which duplicate survived (measured live: 21
+    // categories and 505 links came back in one deploy).
+    expect(reconcile!).toContain("categoryKeyExpr");
     const link = sqlLiterals(source).find(
       (b) =>
         b.includes("INSERT INTO supplier_category_links") &&
-        b.includes("JOIN supplier_categories c ON c.name = trim(elem)"),
+        b.includes("JOIN supplier_categories c ON c.id ="),
     );
     expect(link, "links must be backfilled from the text").toBeDefined();
+    // One live row per spelling: a name that exists under two parents must not
+    // double-link a supplier, and a retired twin must never be attached.
+    expect(link!).toContain("categoryKeyExpr");
+    expect(link!).toContain("x.deleted_at IS NULL");
     // Idempotent: a re-run must not duplicate a link.
     expect(link!).toContain("ON CONFLICT (supplier_id, category_id) DO NOTHING");
   });
