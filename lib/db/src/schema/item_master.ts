@@ -59,6 +59,10 @@ export const itemMasterTable = pgTable(
     id: serial("id").primaryKey(),
     // NULL until approved. `<unspsc>.<suffix>`, e.g. 44103103.0001.
     code: text("code"),
+    // The normalised part number — the item's identity when it has a real one.
+    // A partial unique index (status='active', non-placeholder) keeps one row
+    // per part number, so a description difference can never split an item.
+    partNo: text("part_no"),
     // The UNSPSC commodity code: the item's classification. Must exist in
     // unspsc_code. `proposed_unspsc_code` is the machine's suggestion before a
     // reviewer confirms it.
