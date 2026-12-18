@@ -298,8 +298,8 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       // Physical order (left→right): ض.ق.م | الإجمالي | السعر | الوحدة | الكمية | الوصف | رقم القطعة | #
       // ════════════════════════════════════════════════════════════════
       const C_NUM = 26;
-      const C_PART = 74;
-      const C_CODE = 62;
+      const C_PART = 70;
+      const C_CODE = 86;
       const C_QTY = 44;
       const C_UOM = 40;
       const C_PRICE = 64;
