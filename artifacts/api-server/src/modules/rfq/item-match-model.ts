@@ -32,13 +32,19 @@ export interface ModelMatch {
   reason: string;
 }
 
-const SYSTEM = `You match a procurement line to an existing item.
-You are given one NEW line (description and part number) and a list of CANDIDATES from the item master.
-Answer whether the new line is the SAME PHYSICAL ITEM as one of the candidates.
-Arabic, English, abbreviations, transliterations, brand spellings and word order do not matter: "كونتاكتو 32 أمبير شنايدر" and "contactor 32A Schneider" are the same item. Different sizes, ratings, voltages, colours or materials are DIFFERENT items.
+const SYSTEM = `You decide whether a procurement line is an existing catalogue item.
+You are given one NEW line (description and part number) and CANDIDATES from the item master.
+
+The deciding evidence is the manufacturer's reference, not the wording.
+- Two lines are the same item only when their references resolve to the same product: the same part number, or a catalogue number and a manufacturer reference that name the same thing.
+- Brand, model, type and rating help you judge whether two references name the same product. Word overlap in the description does NOT: a cable family, a contactor family or a pipe fitting family all read almost identically while differing in size, coil voltage, thread or rating, and those differences are real.
+- A description that matches but a reference that differs is NOT a match. Answer itemMasterId null with confident false, so a human decides.
+- If one side has no usable reference at all, you cannot establish identity: answer itemMasterId null with confident false.
+Arabic, English, abbreviations, transliterations and brand spellings do not matter when they name the same reference.
+
 Reply with JSON only, no prose:
-{"itemMasterId": <candidate id> | null, "confident": true|false, "reason": "<one short sentence>"}
-Use itemMasterId null when the line is none of the candidates. Set confident false whenever the evidence is thin or two candidates are equally plausible.`;
+{"itemMasterId": <candidate id> | null, "confident": true|false, "reason": "<one short sentence naming the evidence>"}
+Use itemMasterId null when the line is not demonstrably one of the candidates.`;
 
 export async function matchItemWithModel(input: {
   description: string | null | undefined;
