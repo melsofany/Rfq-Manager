@@ -110,6 +110,8 @@ function pickOwner(categoryId: number, ctx: AssignContext): number | null {
  * a part number cannot silently move responsibility. A responsibility changes
  * only through the explicit manual path (with an audit row).
  */
+import { ensureItemMasterForRfqSafe } from "./item-master";
+
 export async function ensureCustomerAssignments(
   customerRfqId: number,
   opts: { newItemIds?: number[] } = {},
@@ -347,6 +349,10 @@ export async function ensureCustomerAssignments(
       reason: "assigned",
     });
   }
+
+  // Same place classification runs, so a line gets its item code when the RFQ
+  // is saved. Best-effort: a failure here must never fail the RFQ.
+  await ensureItemMasterForRfqSafe(customerRfqId, opts);
 
   return outcomes;
 }
