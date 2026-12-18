@@ -129,13 +129,15 @@ describe("attendance shift start from HR settings", () => {
     expect(res.body.shiftStart).toBe("09:00");
   });
 
-  it("lets an explicit query parameter override the configured shift", async () => {
+  it("ignores an explicit query parameter: the shift is a setting", async () => {
+    // The screen used to be able to move the late cutoff through the query
+    // string, which let it disagree with payroll for the same day.
     H.state.settingRows = [
       { key: "work_shift", value: { start: "08:00", end: "16:00", lateGraceMinutes: 0 } },
     ];
     const res = await request(app).get("/api/hr/attendance?date=2026-10-16&shiftStart=10:00");
     expect(res.status).toBe(200);
-    expect(res.body.shiftStart).toBe("10:00");
+    expect(res.body.shiftStart).toBe("08:00");
   });
 
   it("subtracts the configured grace period from late minutes", async () => {
