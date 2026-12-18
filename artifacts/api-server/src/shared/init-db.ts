@@ -2822,75 +2822,146 @@ export async function initDb(): Promise<void> {
         AND NOT EXISTS (SELECT 1 FROM item_category_keywords k WHERE k.category_id = ic.id);
     `);
 
-    // ── Public holidays as DATA (idempotent, never destructive) ──────────────
-    // The leave rule, attendance and payroll all ask one working calendar, and
-    // that calendar must know the real holidays. They live here as rows, not in
-    // code: a lunar date moves when the sighting is announced, and a holiday in
-    // code cannot be corrected without a deploy.
+    // ── Category from the item code (map + trigger + one backfill) ───────────
+    // A line that carries no category is the reason the KPI cannot be measured:
+    // 10,525 live lines had none, and 98% of them pointed at an item that already
+    // carried a UNSPSC code. The code knows the trade; the line did not.
     //
-    // Two rules this block keeps:
-    //   • a boot never DELETES a holiday. A date that a later seed no longer
-    //     lists is flagged `is_stale` and left in place, because a holiday
-    //     silently vanishing from the calendar is worse than a stale one;
-    //   • `provisional` marks the lunar rows, so nobody treats an astronomical
-    //     calculation as the official announcement.
+    // Three pieces, and each has one job:
+    //   • `item_code_category_map` holds the rule as DATA (UNSPSC family → the
+    //     live item category), so the mapping can be corrected without a deploy;
+    //   • a BEFORE INSERT/UPDATE trigger fills a line's category from its item's
+    //     code, so new lines arrive classified and nobody has to remember;
+    //   • one backfill statement classifies what is already there.
     //
-    // عيد تحرير طابا (19 March) is deliberately NOT a row: it is a national
-    // occasion, not one of the days the public-holiday list grants as paid
-    // leave. Add it here if the operator decides to count it.
+    // Idempotency, because this runs on EVERY boot: the map upserts by family,
+    // the trigger only writes when `category_id IS NULL`, and the backfill only
+    // touches rows that are still null — so a second run cannot double-write and
+    // a category a human chose is never overwritten.
+    //
+    // The rule decides at FAMILY level on purpose: every class in 3912 lands on
+    // كهرباء, which is coarse but never wrong about the trade. A class-level
+    // exception list is a later decision, not a default.
     await client.query(`
-      CREATE TABLE IF NOT EXISTS hr_public_holidays (
-        id SERIAL PRIMARY KEY,
-        holiday_date TEXT NOT NULL UNIQUE,
-        name_ar TEXT NOT NULL,
-        name_en TEXT,
-        year INTEGER NOT NULL,
-        kind TEXT NOT NULL,
-        provisional BOOLEAN NOT NULL DEFAULT false,
-        is_stale BOOLEAN NOT NULL DEFAULT false,
-        source TEXT,
-        note TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      CREATE TABLE IF NOT EXISTS item_code_category_map (
+        family TEXT PRIMARY KEY,
+        category_id INTEGER NOT NULL REFERENCES item_categories(id) ON DELETE CASCADE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       );
     `);
     await client.query(`
-      CREATE INDEX IF NOT EXISTS hr_public_holidays_year_idx ON hr_public_holidays (year);
+      INSERT INTO item_code_category_map (family, category_id)
+      SELECT v.family, c.id
+      FROM (VALUES
+          ('1216', 'دهانات'),
+          ('1235', 'لواصق شحوم وسيلكون و CRC'),
+          ('1311', 'مواد الفيبر جلاس والمواد المركبة'),
+          ('1411', 'طباعة وورق'),
+          ('1512', 'رولمان بلي وشحوم'),
+          ('2313', 'عدد وأدوات'),
+          ('2327', 'أسطوانات غاز وأدوات لحام وتنكات'),
+          ('2411', 'أكياس بلاستيك'),
+          ('2412', 'براميل صاج ومعدات تعبئة'),
+          ('2413', 'تبريد وتكييف'),
+          ('2414', 'براميل صاج ومعدات تعبئة'),
+          ('2517', 'كاوتش معدات ثقيلة'),
+          ('2610', 'كهرباء'),
+          ('2611', 'بطاريات UPS ومحطات طاقة محمولة'),
+          ('2612', 'كهرباء'),
+          ('2711', 'عدد وأدوات'),
+          ('2712', 'الميكانيكا'),
+          ('2713', 'الميكانيكا'),
+          ('3010', 'حدايد وبوايات'),
+          ('3014', 'مواد عازلة ودهانات'),
+          ('3018', 'سباكة'),
+          ('3026', 'حدايد وبوايات'),
+          ('3115', 'الميكانيكا'),
+          ('3116', 'مسامير'),
+          ('3117', 'رولمان بلي وشحوم'),
+          ('3119', 'عدد وأدوات'),
+          ('3120', 'لواصق شحوم وسيلكون و CRC'),
+          ('3121', 'دهانات'),
+          ('3140', 'الميكانيكا'),
+          ('3141', 'الميكانيكا'),
+          ('3210', 'الإلكترونيات'),
+          ('3212', 'الإلكترونيات'),
+          ('3213', 'الإلكترونيات'),
+          ('3215', 'اتوميشن'),
+          ('3910', 'إضاءة'),
+          ('3911', 'إضاءة'),
+          ('3912', 'كهرباء'),
+          ('3913', 'كهرباء'),
+          ('4010', 'تبريد وتكييف'),
+          ('4014', 'مواسير ووصلات'),
+          ('4015', 'مضخات مياه ومعالجة مياه وإمداد المياه'),
+          ('4017', 'مواسير ووصلات'),
+          ('4018', 'مواسير ووصلات'),
+          ('4110', 'أجهزة قياس وتحكم'),
+          ('4111', 'أجهزة قياس وتحكم'),
+          ('4319', 'تكنولوجيا المعلومات (IT)'),
+          ('4320', 'تكنولوجيا المعلومات (IT)'),
+          ('4321', 'تكنولوجيا المعلومات (IT)'),
+          ('4322', 'تكنولوجيا المعلومات (IT)'),
+          ('4323', 'تكنولوجيا المعلومات (IT)'),
+          ('4410', 'طباعة وورق'),
+          ('4412', 'طباعة وورق'),
+          ('4616', 'الصحة والسلامة ومقاومة الحريق'),
+          ('4617', 'الأنظمة الأمنية'),
+          ('4618', 'الصحة والسلامة ومقاومة الحريق'),
+          ('4619', 'مقاومة حريق'),
+          ('4710', 'مضخات مياه ومعالجة مياه وإمداد المياه'),
+          ('4712', 'أدوات النظافة'),
+          ('4713', 'أدوات النظافة'),
+          ('4810', 'معدات المطابخ الكبيرة الفندقية'),
+          ('5013', 'مشروبات ومواد غذائية'),
+          ('5019', 'مشروبات ومواد غذائية'),
+          ('5020', 'مشروبات ومواد غذائية'),
+          ('5214', 'أجهزة منزلية'),
+          ('5215', 'أجهزة منزلية'),
+          ('5216', 'الإلكترونيات'),
+          ('5512', 'طباعة وورق'),
+          ('5610', 'أثاث مكتبي')
+      ) AS v(family, cat_name)
+      JOIN item_categories c
+        ON c.name = v.cat_name AND c.is_active AND c.deleted_at IS NULL
+      ON CONFLICT (family) DO UPDATE
+        SET category_id = EXCLUDED.category_id, updated_at = now();
     `);
     await client.query(`
-      INSERT INTO hr_public_holidays (holiday_date, name_ar, name_en, year, kind, provisional, source, note)
-      VALUES
-          ('2027-01-07', 'عيد الميلاد المجيد', 'Coptic Christmas Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
-          ('2027-01-25', 'عيد الثورة وعيد الشرطة', 'Revolution Day January 25', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
-          ('2027-04-25', 'عيد تحرير سيناء', 'Sinai Liberation Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
-          ('2027-05-01', 'عيد العمال', 'Labour Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
-          ('2027-05-03', 'شم النسيم', 'Sham el-Nessim', 2027, 'fixed', false, 'nriag-2027', 'يتبع عيد الفصح القبطي، لا تاريخ ثابت.'),
-          ('2027-06-30', 'عيد ثورة 30 يونيو', 'June 30 Revolution', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
-          ('2027-07-23', 'عيد ثورة 23 يوليو', 'July 23 Revolution', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
-          ('2027-10-06', 'عيد القوات المسلحة', 'Armed Forces Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
-          ('2027-03-09', 'عيد الفطر — اليوم الأول', 'Eid al-Fitr (day 1)', 2027, 'lunar', true, 'nriag-2027', 'حساب فلكي من معهد البحوث الفلكية؛ التاريخ النهائي يتبع إعلان دار الإفتاء وقد يتحرك يومًا.'),
-          ('2027-03-10', 'عيد الفطر — اليوم الثاني', 'Eid al-Fitr (day 2)', 2027, 'lunar', true, 'nriag-2027', 'ثاني أيام العيد الثلاثة؛ يتبع الإعلان الرسمي.'),
-          ('2027-03-11', 'عيد الفطر — اليوم الثالث', 'Eid al-Fitr (day 3)', 2027, 'lunar', true, 'nriag-2027', 'ثالث أيام العيد الثلاثة؛ يتبع الإعلان الرسمي.'),
-          ('2027-05-15', 'وقفة عرفة — أول أيام عيد الأضحى', 'Arafat Day (day 1 of Eid al-Adha)', 2027, 'lunar', true, 'nriag-2027', 'وقفة عرفة هي أول الأيام الأربعة لعيد الأضحى، ولا تُحسب مرتين.'),
-          ('2027-05-16', 'عيد الأضحى — اليوم الثاني', 'Eid al-Adha (day 2)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
-          ('2027-05-17', 'عيد الأضحى — اليوم الثالث', 'Eid al-Adha (day 3)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
-          ('2027-05-18', 'عيد الأضحى — اليوم الرابع', 'Eid al-Adha (day 4)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
-          ('2027-06-06', 'رأس السنة الهجرية (1 محرم 1449)', 'Islamic New Year (1 Muharram 1449)', 2027, 'lunar', true, 'umm-al-qura-1449', 'لم يصدر بعد عن المعهد القومي للبحوث الفلكية؛ التاريخ من تقويم أم القرى ويُصحح عند صدور الإعلان.'),
-          ('2027-08-14', 'المولد النبوي (12 ربيع الأول 1449)', 'Prophet Muhammad''s Birthday (12 Rabi al-Awwal 1449)', 2027, 'lunar', true, 'umm-al-qura-1449', 'لم يصدر بعد عن المعهد القومي للبحوث الفلكية؛ التاريخ من تقويم أم القرى ويُصحح عند صدور الإعلان.')
-      ON CONFLICT (holiday_date) DO UPDATE SET
-        name_ar = EXCLUDED.name_ar,
-        name_en = EXCLUDED.name_en,
-        year = EXCLUDED.year,
-        kind = EXCLUDED.kind,
-        provisional = EXCLUDED.provisional,
-        source = EXCLUDED.source,
-        note = EXCLUDED.note,
-        is_stale = false;
+      CREATE OR REPLACE FUNCTION rfq_line_category_from_code() RETURNS trigger AS $
+      BEGIN
+        IF NEW.category_id IS NULL AND NEW.item_master_id IS NOT NULL THEN
+          SELECT map.category_id INTO NEW.category_id
+          FROM item_master m
+          JOIN item_code_category_map map
+            ON map.family = left(btrim(coalesce(m.unspsc_code, '')), 4)
+          JOIN item_categories c
+            ON c.id = map.category_id AND c.is_active AND c.deleted_at IS NULL
+          WHERE m.id = NEW.item_master_id;
+        END IF;
+        RETURN NEW;
+      END
+      $ LANGUAGE plpgsql;
     `);
     await client.query(`
-      UPDATE hr_public_holidays
-      SET is_stale = true
-      WHERE source IN ('nriag-2027', 'umm-al-qura-1449')
-        AND holiday_date <> ALL (ARRAY['2027-01-07', '2027-01-25', '2027-04-25', '2027-05-01', '2027-05-03', '2027-06-30', '2027-07-23', '2027-10-06', '2027-03-09', '2027-03-10', '2027-03-11', '2027-05-15', '2027-05-16', '2027-05-17', '2027-05-18', '2027-06-06', '2027-08-14']);
+      DROP TRIGGER IF EXISTS rfq_line_category_from_code_trg ON customer_rfq_items;
+    `);
+    await client.query(`
+      CREATE TRIGGER rfq_line_category_from_code_trg
+      BEFORE INSERT OR UPDATE OF item_master_id ON customer_rfq_items
+      FOR EACH ROW EXECUTE FUNCTION rfq_line_category_from_code();
+    `);
+    await client.query(`
+      UPDATE customer_rfq_items r
+      SET category_id = map.category_id
+      FROM item_master m
+      JOIN item_code_category_map map
+        ON map.family = left(btrim(coalesce(m.unspsc_code, '')), 4)
+      JOIN item_categories c
+        ON c.id = map.category_id AND c.is_active AND c.deleted_at IS NULL
+      WHERE r.item_master_id = m.id
+        AND r.category_id IS NULL
+        AND NOT r.is_cancelled;
     `);
 
     // ── Procurement responsibility migration (idempotent, re-runnable) ───────
