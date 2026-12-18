@@ -822,6 +822,7 @@ vi.mock("drizzle-orm", () => ({
   ilike: vi.fn((col: any, val: any) => ({ col, val })),
   count: vi.fn(() => "count"),
   inArray: vi.fn((col: any, val: any) => ({ col, val })),
+  notInArray: vi.fn((col: any, val: any) => ({ col, val, op: "notInArray" })),
   desc: vi.fn((c: any) => c),
   asc: vi.fn((c: any) => c),
   and: vi.fn((...a: any[]) => a),
@@ -3323,6 +3324,21 @@ describe("GET /api/customer-rfq/classification-review-queue (بنود تحتاج
     expect(res.body.byReason.category_not_in_suppliers).toBe(1);
   });
 
+  it("turns a non-array trade-category list into no predicate at all", async () => {
+    // The production failure: a value that was not an array reached
+    // `<> ALL(...)` and Postgres raised
+    // "op ANY/ALL (array) requires array on right side". The guard is the only
+    // thing standing between that value and the database.
+    const { safeTradeCategoryIds } = await import("../../modules/customer-rfq/routes");
+    expect(safeTradeCategoryIds(undefined)).toBeNull();
+    expect(safeTradeCategoryIds(null)).toBeNull();
+    expect(safeTradeCategoryIds("3,14,27")).toBeNull();
+    expect(safeTradeCategoryIds({ 0: 3 })).toBeNull();
+    expect(safeTradeCategoryIds([])).toBeNull();
+    expect(safeTradeCategoryIds([3, Number.NaN, "14", null, 27])).toEqual([3, 27]);
+    expect(safeTradeCategoryIds([3, 14, 27])).toEqual([3, 14, 27]);
+  });
+
   it("filters the actionable set in SQL, not after the LIMIT", async () => {
     // The defect this guards: applying `limit` to the SCAN and filtering in JS
     // afterwards reports an empty queue whenever the newest rows happen to be
@@ -3336,9 +3352,14 @@ describe("GET /api/customer-rfq/classification-review-queue (بنود تحتاج
     expect(res.status).toBe(200);
     const cond = JSON.stringify(reviewWhereCond);
     expect(cond).not.toBe("null");
-    // `isCancelled` equality and the <> ALL(tradeCategoryIds) SQL both present.
+    // `isCancelled` equality and the "not one of the trade categories"
+    // predicate both present. The predicate must be drizzle's typed
+    // `notInArray`, never a hand-written `<> ALL(...)`: an interpolated JS array
+    // is bound one parameter per element and Postgres rejects it with
+    // "op ANY/ALL (array) requires array on right side".
     expect(cond).toContain("isCancelled");
-    expect(cond).toContain("<> ALL");
+    expect(cond).toContain("notInArray");
+    expect(cond).not.toContain("<> ALL");
     // The portal filters its category picker with this, so it must be the ids
     // the queue itself used — not a second, drifting computation.
     expect(res.body.tradeCategoryIds).toEqual([3]);
