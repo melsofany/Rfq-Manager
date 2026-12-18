@@ -23,7 +23,7 @@ import {
 } from "@workspace/db";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { isValidPeriod } from "./discipline-logic";
 import { computeProductionIncentive, type ProductionIncentiveResult } from "./production-incentive";
 import { decidedInPeriod } from "./payroll-logic";
@@ -41,7 +41,7 @@ import {
 } from "./payroll-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 const num = (v: unknown) => Number(v ?? 0);
 
@@ -68,32 +68,49 @@ function cairoToday(): string {
 }
 
 /**
- * Absent days per employee for the month, taken from the attendance rule
+ * Unpaid days per employee for the month, taken from the attendance rule
  * (buildAttendance), so payroll and the attendance screen always agree.
  * Only days the employee could work count: after hire, not in the future,
  * and not a weekly day off.
+ *
+ * Two different things are counted, because they are two different things on a
+ * payslip: ABSENCE (no leave, no punches) and APPROVED UNPAID LEAVE (granted
+ * time off that carries no pay). Both cost a day of pay; only the first is an
+ * attendance problem, so they stay on separate lines.
  */
 async function countAbsenceDays(
   employees: { id: number; hireDate: string | null }[],
   period: string,
   weeklyOffDays: number[],
-): Promise<Record<number, number>> {
+): Promise<{ absence: Record<number, number>; unpaidLeave: Record<number, number> }> {
   const today = cairoToday();
   const expected = new Map(
     employees.map((e) => [e.id, new Set(absenceDates(period, e.hireDate, today, weeklyOffDays))]),
   );
   const allDates = [...new Set([...expected.values()].flatMap((set) => [...set]))].sort();
-  const out: Record<number, number> = {};
-  for (const e of employees) out[e.id] = 0;
+  const absence: Record<number, number> = {};
+  const unpaidLeave: Record<number, number> = {};
+  for (const e of employees) {
+    absence[e.id] = 0;
+    unpaidLeave[e.id] = 0;
+  }
   for (const date of allDates) {
-    const outcome = await buildAttendance(date, undefined);
+    const outcome = await buildAttendance(date);
     if (!outcome.ok) throw new Error(outcome.error);
-    const rows = outcome.body.rows as { employeeId: number; absent: boolean }[];
+    const rows = outcome.body.rows as {
+      employeeId: number;
+      absent: boolean;
+      unpaidLeave: boolean;
+    }[];
     for (const row of rows) {
-      if (row.absent && expected.get(row.employeeId)?.has(date)) out[row.employeeId] += 1;
+      if (!expected.get(row.employeeId)?.has(date)) continue;
+      if (row.absent) absence[row.employeeId] += 1;
+      // An unpaid leave day is only deducted on a day the employee would
+      // otherwise have been paid for, which is exactly the expected set.
+      if (row.unpaidLeave) unpaidLeave[row.employeeId] += 1;
     }
   }
-  return out;
+  return { absence, unpaidLeave };
 }
 
 router.get("/hr/payroll/runs", async (req, res): Promise<void> => {
@@ -172,6 +189,8 @@ router.get("/hr/payroll/runs/:id", async (req, res): Promise<void> => {
       deductions: num(s.deductions),
       absenceDays: s.absenceDays,
       absenceAmount: num(s.absenceAmount),
+      unpaidLeaveDays: s.unpaidLeaveDays,
+      unpaidLeaveAmount: num(s.unpaidLeaveAmount),
       finesApplied: num(s.finesApplied),
       finesDeferred: num(s.finesDeferred),
       socialEmployee: num(s.socialEmployee),
@@ -215,7 +234,21 @@ router.post("/hr/payroll/runs", async (req, res): Promise<void> => {
     return;
   }
   const ids = employees.map((e) => e.id);
-  const absence = await countAbsenceDays(employees, period, settings.absence!.weeklyOffDays);
+  const missingHireDate = employees.filter((e) => !e.hireDate);
+  if (missingHireDate.length) {
+    // Absence is charged from the hire date; without one there is no correct
+    // start, and charging from the 1st would dock days before employment.
+    res.status(400).json({
+      error: "موظفين بدون تاريخ تعيين — سجّل تاريخ التعيين قبل حساب المسير",
+      employees: missingHireDate.map((e) => e.fullName),
+    });
+    return;
+  }
+  const { absence, unpaidLeave } = await countAbsenceDays(
+    employees,
+    period,
+    settings.absence!.weeklyOffDays,
+  );
 
   const contracts = await db
     .select()
@@ -298,6 +331,7 @@ router.post("/hr/payroll/runs", async (req, res): Promise<void> => {
               : 0) + sumKind("incentive"),
         deductions: sumKind("deduction") + round2(daysDeduction * dailyRate),
         absenceDays: absence[employeeId],
+        unpaidLeaveDays: unpaidLeave[employeeId],
         finesTotal,
       },
       settings,
@@ -345,6 +379,8 @@ router.post("/hr/payroll/runs", async (req, res): Promise<void> => {
           deductions: String(calc.deductions),
           absenceDays: calc.absenceDays,
           absenceAmount: String(calc.absenceAmount),
+          unpaidLeaveDays: calc.unpaidLeaveDays,
+          unpaidLeaveAmount: String(calc.unpaidLeaveAmount),
           finesApplied: String(calc.finesApplied),
           finesDeferred: String(calc.finesDeferred),
           socialEmployee: String(calc.socialEmployee),
