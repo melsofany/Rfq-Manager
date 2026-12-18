@@ -3135,7 +3135,7 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
       id: i.id,
       customerRfqId: i.customerRfqId,
       // The Item Code (كود الصنف) — shown beside the description, never instead of it.
-      itemCode: i.itemMasterId != null ? codeById.get(i.itemMasterId) ?? null : null,
+      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId) ?? null) : null,
       partNo: i.partNo,
       lineItem: i.lineItem,
       description: i.description,
@@ -3489,7 +3489,7 @@ router.patch("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> =
     items: itemRows.map((i) => ({
       id: i.id,
       customerRfqId: i.customerRfqId,
-      itemCode: i.itemMasterId != null ? codeById.get(i.itemMasterId) ?? null : null,
+      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId) ?? null) : null,
       partNo: i.partNo,
       lineItem: i.lineItem,
       description: i.description,
@@ -3840,7 +3840,7 @@ async function loadQuotationData(id: number) {
   const codeById = await loadItemCodes(rows.map((r) => r.itemMasterId));
   const items = rows.map((r) => ({
     ...r,
-    itemCode: r.itemMasterId != null ? codeById.get(r.itemMasterId) ?? null : null,
+    itemCode: r.itemMasterId != null ? (codeById.get(r.itemMasterId) ?? null) : null,
   }));
   return { rfq, customer, items };
 }
