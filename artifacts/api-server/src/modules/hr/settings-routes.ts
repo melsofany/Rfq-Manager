@@ -7,11 +7,11 @@
 import { Router, type IRouter } from "express";
 import { db, hrSettingsTable } from "@workspace/db";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { SETTING_KEYS, isSettingKey, validateSetting } from "./settings-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 router.get("/hr/settings", async (_req, res): Promise<void> => {
   const rows = await db.select().from(hrSettingsTable);

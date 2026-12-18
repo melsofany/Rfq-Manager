@@ -33,6 +33,15 @@ export const hrPayslipsTable = pgTable(
     deductions: numeric("deductions", { precision: 12, scale: 2 }).notNull(),
     absenceDays: integer("absence_days").notNull(),
     absenceAmount: numeric("absence_amount", { precision: 12, scale: 2 }).notNull(),
+    /**
+     * Days of APPROVED unpaid leave in the month. They are not absence — the
+     * leave was granted — but they are not paid either, so they are deducted at
+     * the daily rate on their own line.
+     */
+    unpaidLeaveDays: integer("unpaid_leave_days").notNull().default(0),
+    unpaidLeaveAmount: numeric("unpaid_leave_amount", { precision: 12, scale: 2 })
+      .notNull()
+      .default("0"),
     finesApplied: numeric("fines_applied", { precision: 12, scale: 2 }).notNull(),
     finesDeferred: numeric("fines_deferred", { precision: 12, scale: 2 }).notNull(),
     socialEmployee: numeric("social_employee", { precision: 12, scale: 2 }).notNull(),

@@ -14,11 +14,11 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { db, hrEmployeesTable, hrMissionsTable } from "@workspace/db";
 import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { isHhMm, isMissionType, validateMissionWindow, type MissionType } from "./missions-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

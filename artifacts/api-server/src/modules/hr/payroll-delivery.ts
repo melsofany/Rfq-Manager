@@ -114,6 +114,8 @@ export async function deliverPayslips(
         deductions: num(slip.deductions),
         absenceDays: slip.absenceDays,
         absenceAmount: num(slip.absenceAmount),
+        unpaidLeaveDays: slip.unpaidLeaveDays,
+        unpaidLeaveAmount: num(slip.unpaidLeaveAmount),
         finesApplied: num(slip.finesApplied),
         finesDeferred: num(slip.finesDeferred),
         socialEmployee: num(slip.socialEmployee),

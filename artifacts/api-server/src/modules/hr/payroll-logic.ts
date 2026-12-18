@@ -146,6 +146,10 @@ export interface PayslipInput {
   incentives: number;
   deductions: number;
   absenceDays: number;
+  /**
+   * Days of APPROVED unpaid leave in the month. Granted, so not absence — but
+   * unpaid, so deducted at the daily rate like an absent day is. */
+  unpaidLeaveDays?: number;
   /** Total decided fines for the month (before the cap). */
   finesTotal: number;
 }
@@ -158,6 +162,8 @@ export interface PayslipResult {
   deductions: number;
   absenceDays: number;
   absenceAmount: number;
+  unpaidLeaveDays: number;
+  unpaidLeaveAmount: number;
   finesApplied: number;
   finesDeferred: number;
   socialEmployee: number;
@@ -177,6 +183,10 @@ export function computePayslip(input: PayslipInput, s: PayrollSettings): Payslip
   const divisor = s.absence!.dailyDivisor;
   const dailyRate = round2(input.basic / divisor);
   const absenceAmount = round2(dailyRate * input.absenceDays);
+  // Unpaid leave is granted time off, not absence, but it is unpaid: it comes
+  // off the pay at the same daily rate, on its own line.
+  const unpaidLeaveDays = input.unpaidLeaveDays ?? 0;
+  const unpaidLeaveAmount = round2(dailyRate * unpaidLeaveDays);
 
   const socialEmployee = round2(
     (insurable(input.basic, s.social!.capAmount) * (s.social!.employeeRatePct ?? 0)) / 100,
@@ -188,7 +198,7 @@ export function computePayslip(input: PayslipInput, s: PayrollSettings): Payslip
   const gross = round2(input.basic + input.allowances + input.bonuses + input.incentives);
   const taxableIncome = Math.max(
     0,
-    round2(gross - absenceAmount - socialEmployee - healthEmployee),
+    round2(gross - absenceAmount - unpaidLeaveAmount - socialEmployee - healthEmployee),
   );
   const incomeTax = monthlyIncomeTax(taxableIncome, s.tax!.brackets);
 
@@ -200,6 +210,7 @@ export function computePayslip(input: PayslipInput, s: PayrollSettings): Payslip
   const net = round2(
     gross -
       absenceAmount -
+      unpaidLeaveAmount -
       socialEmployee -
       healthEmployee -
       incomeTax -
@@ -215,6 +226,8 @@ export function computePayslip(input: PayslipInput, s: PayrollSettings): Payslip
     deductions: round2(input.deductions),
     absenceDays: input.absenceDays,
     absenceAmount,
+    unpaidLeaveDays,
+    unpaidLeaveAmount,
     finesApplied,
     finesDeferred,
     socialEmployee,

@@ -20,7 +20,7 @@ import {
 } from "@workspace/db";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import {
   canTransition,
   isValidPeriod,
@@ -32,7 +32,7 @@ import {
 } from "./discipline-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 function sessionEmployeeId(req: Request): number | null {
   const s = (req as Request & { session?: { employeeId?: number } }).session;
