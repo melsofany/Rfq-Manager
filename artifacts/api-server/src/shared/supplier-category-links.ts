@@ -205,4 +205,3 @@ export async function nonLeafCategoryNames(names: string[]): Promise<string[]> {
   }
   return out;
 }
-
