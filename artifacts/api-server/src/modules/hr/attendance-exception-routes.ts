@@ -12,11 +12,11 @@ import { Router, type IRouter } from "express";
 import { db, hrEmployeesTable, hrAttendanceExceptionsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { isHhMm } from "./attendance-exception-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 function str(v: unknown, max = 300): string | null {
   if (typeof v !== "string") return null;
