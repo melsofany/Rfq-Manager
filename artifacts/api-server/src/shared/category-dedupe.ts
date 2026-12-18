@@ -89,11 +89,10 @@ export interface DuplicateGroup {
  *   1. an ACTIVE row before a retired one — consolidating onto a retired row
  *      would make the whole trade vanish from `/suppliers`, which is the
  *      opposite of the repair;
- *   2. the row everything already points at (most references) — this is what
- *      makes the repair non-destructive, because the spaced variant created by
- *      the bug is always the EMPTY one (measured live: every `item_categories`
- *      spaced copy had zero references);
- *   3. the lowest id, so the choice is deterministic.
+ *   2. the lowest id, so the choice is deterministic AND stable across boots.
+ *      Reference counts are NOT a ranking input: they change as links move, so
+ *      ranking by them let a boot flip which row of a group survived. The repair
+ *      moves every reference onto the survivor, so the choice costs nothing.
  */
 export function planCategoryDedupe(rows: CategoryRow[]): DuplicateGroup[] {
   const groups = new Map<string, CategoryRow[]>();
@@ -110,8 +109,11 @@ export function planCategoryDedupe(rows: CategoryRow[]): DuplicateGroup[] {
     const ranked = [...list].sort((a, b) => {
       const active = Number(b.isActive ?? true) - Number(a.isActive ?? true);
       if (active !== 0) return active;
-      const refs = (b.refCount ?? 0) - (a.refCount ?? 0);
-      if (refs !== 0) return refs;
+      // Reference count is deliberately NOT part of the ranking. Ranking by it
+      // made the survivor depend on how many links happened to exist at that
+      // moment, so a boot that moved a single link could flip the winner between
+      // two deploys — the merge moves every reference onto the survivor anyway,
+      // so nothing is lost by choosing on id alone.
       return a.id - b.id;
     });
     out.push({
