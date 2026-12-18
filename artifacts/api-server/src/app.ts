@@ -192,7 +192,12 @@ app.post("/api/ai/delegated/item-review/notes", async (req, res) => {
   const { recordWorkerReview } = await import("./modules/rfq/item-master");
   let stored = 0;
   for (const raw of list.slice(0, 100)) {
-    const r = raw as { item_master_id?: unknown; action?: unknown; unspsc_code?: unknown; note?: unknown };
+    const r = raw as {
+      item_master_id?: unknown;
+      action?: unknown;
+      unspsc_code?: unknown;
+      note?: unknown;
+    };
     const id = Number(r.item_master_id);
     if (!Number.isFinite(id)) continue;
     const ok = await recordWorkerReview(id, {
