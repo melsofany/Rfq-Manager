@@ -318,6 +318,8 @@ export interface CustomerRfqSheetRow {
      * @nullable
      */
   rfqItemId?: number | null;
+  /** The Item Code (كود الصنف) of the linked item master row. @nullable */
+  itemCode?: string | null;
   /** @nullable */
   lineItem?: string | null;
   /** @nullable */

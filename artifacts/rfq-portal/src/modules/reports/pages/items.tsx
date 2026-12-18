@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Layout } from "@/components/Layout";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { useSearchItems, getSearchItemsQueryKey } from "@workspace/api-client-react";
 import type {
   ItemHistory,
@@ -640,6 +641,7 @@ function FilterHeader({
 }
 
 function SheetViewTab() {
+  const { t } = useLanguage();
   const { employee } = useAuth();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -747,6 +749,7 @@ function SheetViewTab() {
                 {(
                   [
                     ["lineItem", "Line Item"],
+                    ["itemCode", "table.itemCode"],
                     ["partNo", "Part No"],
                     ["description", "التوصيف"],
                     ["categoryName", "التصنيف"],
@@ -774,7 +777,7 @@ function SheetViewTab() {
                   >
                     <FilterHeader
                       col={col}
-                      label={label}
+                      label={label.startsWith("table.") ? t(label) : label}
                       applied={filters[col] ?? emptyFilter()}
                       facetParams={includeParams}
                       onApply={(filter) => applyColumnFilter(col, filter)}
@@ -823,6 +826,9 @@ function SheetViewTab() {
                   >
                     <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
                       {cell(r.lineItem)}
+                    </td>
+                    <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
+                      {cell(r.itemCode)}
                     </td>
                     <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
                       {cell(r.partNo)}

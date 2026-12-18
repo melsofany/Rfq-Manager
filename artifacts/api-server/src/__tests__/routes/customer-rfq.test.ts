@@ -58,6 +58,8 @@ const tables = {
   customerRfqsTable: customerRfqsTbl,
   rfqTable, // supplier rfqs (used by the legacy fallback scope join)
   customerRfqItemsTable: itemsTable,
+  // The sheet view joins this for the Item Code column.
+  itemMasterTable: { _: "itemMaster", id: "id", code: "code" },
   customersTable,
   employeesTable: employeesTbl,
   auditLogTable: auditTable,
@@ -454,7 +456,12 @@ const dbMock: any = {
               rfqCreatedAt: new Date(0),
             }));
           return chainable(rfqViews, {
-            innerJoin: vi.fn(() => chainable(rfqViews)),
+            // The sheet view LEFT JOINs the item master for the Item Code, so
+            // the joined chain must still answer leftJoin.
+            innerJoin: vi.fn(() =>
+              chainable(rfqViews, { leftJoin: vi.fn(() => chainable(rfqViews)) }),
+            ),
+            leftJoin: vi.fn(() => chainable(rfqViews)),
           });
         }
         return chainable(detailItems, {

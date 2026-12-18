@@ -1173,6 +1173,8 @@ const SHEET_FILTER_COLUMNS: { param: string; field: keyof EnrichedSheetRow }[] =
 // RFQ columns null, so an issued PO is never missing from the sheet.
 interface SheetRow {
   rfqItemId: number | null;
+  /** Item Code (كود الصنف) of the linked item master row, when there is one. */
+  itemCode: string | null;
   lineItem: string | null;
   partNo: string | null;
   description: string | null;
@@ -1331,6 +1333,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
   const rfqItems = await db
     .select({
       rfqItemId: customerRfqItemsTable.id,
+      itemCode: itemMasterTable.code,
       lineItem: customerRfqItemsTable.lineItem,
       partNo: customerRfqItemsTable.partNo,
       description: customerRfqItemsTable.description,
@@ -1347,7 +1350,8 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       rfqCreatedAt: customerRfqsTable.createdAt,
     })
     .from(customerRfqItemsTable)
-    .innerJoin(customerRfqsTable, eq(customerRfqItemsTable.customerRfqId, customerRfqsTable.id));
+    .innerJoin(customerRfqsTable, eq(customerRfqItemsTable.customerRfqId, customerRfqsTable.id))
+    .leftJoin(itemMasterTable, eq(customerRfqItemsTable.itemMasterId, itemMasterTable.id));
 
   // Every customer PO line, with its PO header columns. The PO header must be
   // a LEFT join: removing an item from a PO (PATCH /customer-po/:id) detaches
@@ -1532,6 +1536,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
     const cost = po ? costByPoItemId.get(po.poItemId) : undefined;
     return {
       rfqItemId: i.rfqItemId,
+      itemCode: i.itemCode ?? null,
       lineItem: i.lineItem,
       partNo: i.partNo,
       description: i.description,
@@ -1609,6 +1614,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
   for (const h of emptyHeaders) {
     rows.push({
       rfqItemId: null,
+      itemCode: null,
       lineItem: null,
       partNo: null,
       description: null,
@@ -1642,6 +1648,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
     const cost = costByPoItemId.get(p.poItemId);
     rows.push({
       rfqItemId: null,
+      itemCode: null,
       lineItem: p.lineItem,
       partNo: p.partNo,
       description: p.description,
@@ -1805,6 +1812,9 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
         [r.flagReason, r.highlightNote].filter((s) => s != null).join(" — ") || null;
       return {
         rfqItemId: r.rfqItemId,
+        // The Item Code (كود الصنف) — a label beside the description, never a
+        // replacement for it.
+        itemCode: r.itemCode,
         lineItem: r.lineItem,
         partNo: r.partNo,
         description: r.description,

@@ -47,6 +47,33 @@ import { loadFieldOpsSettings } from "../field-ops/service";
 import { isCancelledLine } from "./line-status";
 
 const router = Router();
+/**
+ * Item Code (كود الصنف) for a set of PO items, resolved the same way the line
+ * itself is linked: PO item → customer PO item → customer RFQ line → item master.
+ * One query, so a PO PDF never costs a round trip per row.
+ */
+async function loadPoItemCodes(poItemIds: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const ids = poItemIds.filter((v) => Number.isInteger(v));
+  if (!ids.length) return out;
+  try {
+    const res = await db.execute(sql`
+      select poi.id as po_item_id, im.code as code
+      from purchase_order_items poi
+      join customer_po_items cpi on cpi.id = poi.customer_po_item_id
+      join customer_rfq_items cri on cri.id = cpi.customer_rfq_item_id
+      join item_master im on im.id = cri.item_master_id
+      where poi.id = any(${ids}) and im.code is not null`);
+    const rows =
+      (res as unknown as { rows?: Array<{ po_item_id: number; code: string }> }).rows ?? [];
+    for (const r of rows) out.set(Number(r.po_item_id), String(r.code));
+  } catch {
+    // The code is a label, not the order: a failed lookup must never stop a PO
+    // from being sent or printed. The column simply shows a dash.
+  }
+  return out;
+}
+
 router.use("/po", guardFor("/po"));
 
 export function normalizePhone(phone: string): string {
@@ -875,8 +902,10 @@ router.post("/po/:id/dispatch", requireAuth, async (req, res): Promise<void> => 
       continue;
     }
 
+    const codeByPoItem = await loadPoItemCodes(activeItems.map((r) => r.item.id));
     const pdfItems = activeItems.map((r) => ({
       lineItem: r.item.lineItem,
+      itemCode: codeByPoItem.get(r.item.id) ?? null,
       partNo: r.item.partNo,
       description: r.item.description,
       qty: r.item.qty,
@@ -1491,6 +1520,7 @@ router.get("/po/:id/pdf/:supplierId", requireAuth, async (req, res): Promise<voi
     return;
   }
 
+  const codeByPoItem = await loadPoItemCodes(items.map((r) => r.item.id));
   let pdfBuffer: Buffer;
   try {
     pdfBuffer = await generatePoPdf({
@@ -1505,6 +1535,7 @@ router.get("/po/:id/pdf/:supplierId", requireAuth, async (req, res): Promise<voi
       notes: poRow.po.notes,
       items: items.map((r) => ({
         lineItem: r.item.lineItem,
+        itemCode: codeByPoItem.get(r.item.id) ?? null,
         partNo: r.item.partNo,
         description: r.item.description,
         qty: r.item.qty,
