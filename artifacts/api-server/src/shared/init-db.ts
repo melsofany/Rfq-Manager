@@ -2893,148 +2893,6 @@ export async function initDb(): Promise<void> {
         AND holiday_date <> ALL (ARRAY['2027-01-07', '2027-01-25', '2027-04-25', '2027-05-01', '2027-05-03', '2027-06-30', '2027-07-23', '2027-10-06', '2027-03-09', '2027-03-10', '2027-03-11', '2027-05-15', '2027-05-16', '2027-05-17', '2027-05-18', '2027-06-06', '2027-08-14']);
     `);
 
-    // ── Category from the item code (map + trigger + one backfill) ───────────
-    // A line that carries no category is the reason the KPI cannot be measured:
-    // 10,525 live lines had none, and 98% of them pointed at an item that already
-    // carried a UNSPSC code. The code knows the trade; the line did not.
-    //
-    // Three pieces, and each has one job:
-    //   • `item_code_category_map` holds the rule as DATA (UNSPSC family → the
-    //     live item category), so the mapping can be corrected without a deploy;
-    //   • a BEFORE INSERT/UPDATE trigger fills a line's category from its item's
-    //     code, so new lines arrive classified and nobody has to remember;
-    //   • one backfill statement classifies what is already there.
-    //
-    // Idempotency, because this runs on EVERY boot: the map upserts by family,
-    // the trigger only writes when `category_id IS NULL`, and the backfill only
-    // touches rows that are still null — so a second run cannot double-write and
-    // a category a human chose is never overwritten.
-    //
-    // The rule decides at FAMILY level on purpose: every class in 3912 lands on
-    // كهرباء, which is coarse but never wrong about the trade. A class-level
-    // exception list is a later decision, not a default.
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS item_code_category_map (
-        family TEXT PRIMARY KEY,
-        category_id INTEGER NOT NULL REFERENCES item_categories(id) ON DELETE CASCADE,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `);
-    await client.query(`
-      INSERT INTO item_code_category_map (family, category_id)
-      SELECT v.family, c.id
-      FROM (VALUES
-          ('1216', 'دهانات'),
-          ('1235', 'لواصق شحوم وسيلكون و CRC'),
-          ('1311', 'مواد الفيبر جلاس والمواد المركبة'),
-          ('1411', 'طباعة وورق'),
-          ('1512', 'رولمان بلي وشحوم'),
-          ('2313', 'عدد وأدوات'),
-          ('2327', 'أسطوانات غاز وأدوات لحام وتنكات'),
-          ('2411', 'أكياس بلاستيك'),
-          ('2412', 'براميل صاج ومعدات تعبئة'),
-          ('2413', 'تبريد وتكييف'),
-          ('2414', 'براميل صاج ومعدات تعبئة'),
-          ('2517', 'كاوتش معدات ثقيلة'),
-          ('2610', 'كهرباء'),
-          ('2611', 'بطاريات UPS ومحطات طاقة محمولة'),
-          ('2612', 'كهرباء'),
-          ('2711', 'عدد وأدوات'),
-          ('2712', 'الميكانيكا'),
-          ('2713', 'الميكانيكا'),
-          ('3010', 'حدايد وبوايات'),
-          ('3014', 'مواد عازلة ودهانات'),
-          ('3018', 'سباكة'),
-          ('3026', 'حدايد وبوايات'),
-          ('3115', 'الميكانيكا'),
-          ('3116', 'مسامير'),
-          ('3117', 'رولمان بلي وشحوم'),
-          ('3119', 'عدد وأدوات'),
-          ('3120', 'لواصق شحوم وسيلكون و CRC'),
-          ('3121', 'دهانات'),
-          ('3140', 'الميكانيكا'),
-          ('3141', 'الميكانيكا'),
-          ('3210', 'الإلكترونيات'),
-          ('3212', 'الإلكترونيات'),
-          ('3213', 'الإلكترونيات'),
-          ('3215', 'اتوميشن'),
-          ('3910', 'إضاءة'),
-          ('3911', 'إضاءة'),
-          ('3912', 'كهرباء'),
-          ('3913', 'كهرباء'),
-          ('4010', 'تبريد وتكييف'),
-          ('4014', 'مواسير ووصلات'),
-          ('4015', 'مضخات مياه ومعالجة مياه وإمداد المياه'),
-          ('4017', 'مواسير ووصلات'),
-          ('4018', 'مواسير ووصلات'),
-          ('4110', 'أجهزة قياس وتحكم'),
-          ('4111', 'أجهزة قياس وتحكم'),
-          ('4319', 'تكنولوجيا المعلومات (IT)'),
-          ('4320', 'تكنولوجيا المعلومات (IT)'),
-          ('4321', 'تكنولوجيا المعلومات (IT)'),
-          ('4322', 'تكنولوجيا المعلومات (IT)'),
-          ('4323', 'تكنولوجيا المعلومات (IT)'),
-          ('4410', 'طباعة وورق'),
-          ('4412', 'طباعة وورق'),
-          ('4616', 'الصحة والسلامة ومقاومة الحريق'),
-          ('4617', 'الأنظمة الأمنية'),
-          ('4618', 'الصحة والسلامة ومقاومة الحريق'),
-          ('4619', 'مقاومة حريق'),
-          ('4710', 'مضخات مياه ومعالجة مياه وإمداد المياه'),
-          ('4712', 'أدوات النظافة'),
-          ('4713', 'أدوات النظافة'),
-          ('4810', 'معدات المطابخ الكبيرة الفندقية'),
-          ('5013', 'مشروبات ومواد غذائية'),
-          ('5019', 'مشروبات ومواد غذائية'),
-          ('5020', 'مشروبات ومواد غذائية'),
-          ('5214', 'أجهزة منزلية'),
-          ('5215', 'أجهزة منزلية'),
-          ('5216', 'الإلكترونيات'),
-          ('5512', 'طباعة وورق'),
-          ('5610', 'أثاث مكتبي')
-      ) AS v(family, cat_name)
-      JOIN item_categories c
-        ON c.name = v.cat_name AND c.is_active AND c.deleted_at IS NULL
-      ON CONFLICT (family) DO UPDATE
-        SET category_id = EXCLUDED.category_id, updated_at = now();
-    `);
-    await client.query(`
-      CREATE OR REPLACE FUNCTION rfq_line_category_from_code() RETURNS trigger AS $rfqline$
-      BEGIN
-        IF NEW.category_id IS NULL AND NEW.item_master_id IS NOT NULL THEN
-          SELECT map.category_id INTO NEW.category_id
-          FROM item_master m
-          JOIN item_code_category_map map
-            ON map.family = left(btrim(coalesce(m.unspsc_code, '')), 4)
-          JOIN item_categories c
-            ON c.id = map.category_id AND c.is_active AND c.deleted_at IS NULL
-          WHERE m.id = NEW.item_master_id;
-        END IF;
-        RETURN NEW;
-      END
-      $rfqline$ LANGUAGE plpgsql;
-    `);
-    await client.query(`
-      DROP TRIGGER IF EXISTS rfq_line_category_from_code_trg ON customer_rfq_items;
-    `);
-    await client.query(`
-      CREATE TRIGGER rfq_line_category_from_code_trg
-      BEFORE INSERT OR UPDATE OF item_master_id ON customer_rfq_items
-      FOR EACH ROW EXECUTE FUNCTION rfq_line_category_from_code();
-    `);
-    await client.query(`
-      UPDATE customer_rfq_items r
-      SET category_id = map.category_id
-      FROM item_master m
-      JOIN item_code_category_map map
-        ON map.family = left(btrim(coalesce(m.unspsc_code, '')), 4)
-      JOIN item_categories c
-        ON c.id = map.category_id AND c.is_active AND c.deleted_at IS NULL
-      WHERE r.item_master_id = m.id
-        AND r.category_id IS NULL
-        AND NOT r.is_cancelled;
-    `);
-
     // ── Procurement responsibility migration (idempotent, re-runnable) ───────
     // Periods + attribution + RESTRICT FKs + delivery idempotency. Every step
     // is guarded by a catalog check and compares the ACTUAL definition (not
@@ -4238,6 +4096,152 @@ export async function initDb(): Promise<void> {
     `);
   } catch (err) {
     logger.error({ err }, "init-db: item master migration block FAILED");
+  }
+
+  try {
+    // ── Category from the item code (map + trigger + one backfill) ───────────
+    // A line that carries no category is the reason the KPI cannot be measured:
+    // 10,525 live lines had none, and 98% of them pointed at an item that already
+    // carried a UNSPSC code. The code knows the trade; the line did not.
+    //
+    // Three pieces, and each has one job:
+    //   • `item_code_category_map` holds the rule as DATA (UNSPSC family → the
+    //     live item category), so the mapping can be corrected without a deploy;
+    //   • a BEFORE INSERT/UPDATE trigger fills a line's category from its item's
+    //     code, so new lines arrive classified and nobody has to remember;
+    //   • one backfill statement classifies what is already there.
+    //
+    // Idempotency, because this runs on EVERY boot: the map upserts by family,
+    // the trigger only writes when `category_id IS NULL`, and the backfill only
+    // touches rows that are still null — so a second run cannot double-write and
+    // a category a human chose is never overwritten.
+    //
+    // The rule decides at FAMILY level on purpose: every class in 3912 lands on
+    // كهرباء, which is coarse but never wrong about the trade. A class-level
+    // exception list is a later decision, not a default.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS item_code_category_map (
+        family TEXT PRIMARY KEY,
+        category_id INTEGER NOT NULL REFERENCES item_categories(id) ON DELETE CASCADE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `);
+    await client.query(`
+      INSERT INTO item_code_category_map (family, category_id)
+      SELECT v.family, c.id
+      FROM (VALUES
+          ('1216', 'دهانات'),
+          ('1235', 'لواصق شحوم وسيلكون و CRC'),
+          ('1311', 'مواد الفيبر جلاس والمواد المركبة'),
+          ('1411', 'طباعة وورق'),
+          ('1512', 'رولمان بلي وشحوم'),
+          ('2313', 'عدد وأدوات'),
+          ('2327', 'أسطوانات غاز وأدوات لحام وتنكات'),
+          ('2411', 'أكياس بلاستيك'),
+          ('2412', 'براميل صاج ومعدات تعبئة'),
+          ('2413', 'تبريد وتكييف'),
+          ('2414', 'براميل صاج ومعدات تعبئة'),
+          ('2517', 'كاوتش معدات ثقيلة'),
+          ('2610', 'كهرباء'),
+          ('2611', 'بطاريات UPS ومحطات طاقة محمولة'),
+          ('2612', 'كهرباء'),
+          ('2711', 'عدد وأدوات'),
+          ('2712', 'الميكانيكا'),
+          ('2713', 'الميكانيكا'),
+          ('3010', 'حدايد وبوايات'),
+          ('3014', 'مواد عازلة ودهانات'),
+          ('3018', 'سباكة'),
+          ('3026', 'حدايد وبوايات'),
+          ('3115', 'الميكانيكا'),
+          ('3116', 'مسامير'),
+          ('3117', 'رولمان بلي وشحوم'),
+          ('3119', 'عدد وأدوات'),
+          ('3120', 'لواصق شحوم وسيلكون و CRC'),
+          ('3121', 'دهانات'),
+          ('3140', 'الميكانيكا'),
+          ('3141', 'الميكانيكا'),
+          ('3210', 'الإلكترونيات'),
+          ('3212', 'الإلكترونيات'),
+          ('3213', 'الإلكترونيات'),
+          ('3215', 'اتوميشن'),
+          ('3910', 'إضاءة'),
+          ('3911', 'إضاءة'),
+          ('3912', 'كهرباء'),
+          ('3913', 'كهرباء'),
+          ('4010', 'تبريد وتكييف'),
+          ('4014', 'مواسير ووصلات'),
+          ('4015', 'مضخات مياه ومعالجة مياه وإمداد المياه'),
+          ('4017', 'مواسير ووصلات'),
+          ('4018', 'مواسير ووصلات'),
+          ('4110', 'أجهزة قياس وتحكم'),
+          ('4111', 'أجهزة قياس وتحكم'),
+          ('4319', 'تكنولوجيا المعلومات (IT)'),
+          ('4320', 'تكنولوجيا المعلومات (IT)'),
+          ('4321', 'تكنولوجيا المعلومات (IT)'),
+          ('4322', 'تكنولوجيا المعلومات (IT)'),
+          ('4323', 'تكنولوجيا المعلومات (IT)'),
+          ('4410', 'طباعة وورق'),
+          ('4412', 'طباعة وورق'),
+          ('4616', 'الصحة والسلامة ومقاومة الحريق'),
+          ('4617', 'الأنظمة الأمنية'),
+          ('4618', 'الصحة والسلامة ومقاومة الحريق'),
+          ('4619', 'مقاومة حريق'),
+          ('4710', 'مضخات مياه ومعالجة مياه وإمداد المياه'),
+          ('4712', 'أدوات النظافة'),
+          ('4713', 'أدوات النظافة'),
+          ('4810', 'معدات المطابخ الكبيرة الفندقية'),
+          ('5013', 'مشروبات ومواد غذائية'),
+          ('5019', 'مشروبات ومواد غذائية'),
+          ('5020', 'مشروبات ومواد غذائية'),
+          ('5214', 'أجهزة منزلية'),
+          ('5215', 'أجهزة منزلية'),
+          ('5216', 'الإلكترونيات'),
+          ('5512', 'طباعة وورق'),
+          ('5610', 'أثاث مكتبي')
+      ) AS v(family, cat_name)
+      JOIN item_categories c
+        ON c.name = v.cat_name AND c.is_active AND c.deleted_at IS NULL
+      ON CONFLICT (family) DO UPDATE
+        SET category_id = EXCLUDED.category_id, updated_at = now();
+    `);
+    await client.query(`
+      CREATE OR REPLACE FUNCTION rfq_line_category_from_code() RETURNS trigger AS $rfqline$
+      BEGIN
+        IF NEW.category_id IS NULL AND NEW.item_master_id IS NOT NULL THEN
+          SELECT map.category_id INTO NEW.category_id
+          FROM item_master m
+          JOIN item_code_category_map map
+            ON map.family = left(btrim(coalesce(m.unspsc_code, '')), 4)
+          JOIN item_categories c
+            ON c.id = map.category_id AND c.is_active AND c.deleted_at IS NULL
+          WHERE m.id = NEW.item_master_id;
+        END IF;
+        RETURN NEW;
+      END
+      $rfqline$ LANGUAGE plpgsql;
+    `);
+    await client.query(`
+      DROP TRIGGER IF EXISTS rfq_line_category_from_code_trg ON customer_rfq_items;
+    `);
+    await client.query(`
+      CREATE TRIGGER rfq_line_category_from_code_trg
+      BEFORE INSERT OR UPDATE OF item_master_id ON customer_rfq_items
+      FOR EACH ROW EXECUTE FUNCTION rfq_line_category_from_code();
+    `);
+    await client.query(`
+      UPDATE customer_rfq_items r
+      SET category_id = map.category_id
+      FROM item_master m
+      JOIN item_code_category_map map
+        ON map.family = left(btrim(coalesce(m.unspsc_code, '')), 4)
+      JOIN item_categories c
+        ON c.id = map.category_id AND c.is_active AND c.deleted_at IS NULL
+      WHERE r.item_master_id = m.id
+        AND r.category_id IS NULL
+        AND NOT r.is_cancelled;
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: category-from-code block FAILED");
   }
 
   // A «يحتاج للمراجعة» placeholder is a working state, so one that holds nobody
