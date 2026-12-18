@@ -2117,6 +2117,27 @@ export async function initDb(): Promise<void> {
       { name: "قطع غيار", code: "spare_parts", sort: 20, kind: "functional", parent: null },
       { name: "كهرباء", code: "electrical", sort: 30, kind: "functional", parent: null },
       { name: "مقاومة حريق", code: "fire_resistance", sort: 50, kind: "functional", parent: null },
+      // Added 18 Dec on the operator's word, after the offer evidence showed 369
+      // RFQ lines whose UNSPSC family had no home in the tree. Roots on purpose:
+      // each is a trade the company buys, not a specialisation of another.
+      { name: "فلاتر", code: "filters", sort: 60, kind: "functional", parent: null },
+      {
+        name: "قطع غيار معدات الحفر",
+        code: "drilling_spares",
+        sort: 61,
+        kind: "functional",
+        parent: null,
+      },
+      { name: "مكافحة حشرات", code: "pest_control", sort: 62, kind: "functional", parent: null },
+      {
+        name: "سجاد وأرضيات وأسقف",
+        code: "flooring_ceiling",
+        sort: 63,
+        kind: "functional",
+        parent: null,
+      },
+      { name: "أدوات لحام", code: "welding", sort: 64, kind: "functional", parent: null },
+      { name: "خشب و MDF", code: "wood_mdf", sort: 65, kind: "functional", parent: null },
     ];
     for (const c of itemCategories) {
       await client.query(
@@ -4195,6 +4216,12 @@ export async function initDb(): Promise<void> {
           ('5020', 'مشروبات ومواد غذائية'),
           ('5214', 'أجهزة منزلية'),
           ('5215', 'أجهزة منزلية'),
+          ('4016', 'فلاتر'),
+          ('3127', 'قطع غيار معدات الحفر'),
+          ('1019', 'مكافحة حشرات'),
+          ('3016', 'سجاد وأرضيات وأسقف'),
+          ('2315', 'أدوات لحام'),
+          ('1112', 'خشب و MDF'),
           ('5216', 'الإلكترونيات'),
           ('5512', 'طباعة وورق'),
           ('5610', 'أثاث مكتبي')
