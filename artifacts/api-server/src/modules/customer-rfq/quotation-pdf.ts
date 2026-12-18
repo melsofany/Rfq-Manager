@@ -210,9 +210,9 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
 
       // ── Items table ──
       const cols = opts.showPrices
-        ? { n: 28, part: 76, code: 66, desc: 132, uom: 38, qty: 46, price: 68, total: 0 }
-        : { n: 28, part: 86, code: 76, desc: 208, uom: 56, qty: 56, price: 0, total: 0 };
-      const used = cols.n + cols.part + cols.code + cols.desc + cols.uom + cols.qty + cols.price;
+        ? { n: 28, code: 66, part: 76, desc: 132, uom: 38, qty: 46, price: 68, total: 0 }
+        : { n: 28, code: 76, part: 86, desc: 208, uom: 56, qty: 56, price: 0, total: 0 };
+      const used = cols.n + cols.code + cols.part + cols.desc + cols.uom + cols.qty + cols.price;
       const colTotal = CW - used;
       if (opts.showPrices) cols.total = colTotal;
       else cols.desc += colTotal;
@@ -222,8 +222,8 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
         let x = M;
         const head: Array<[string, number]> = [
           ["م", cols.n],
-          ["رقم القطعة", cols.part],
           ["كود الصنف", cols.code],
+          ["رقم القطعة", cols.part],
           ["البند / الوصف", cols.desc],
           ["الوحدة", cols.uom],
           ["الكمية", cols.qty],
@@ -263,8 +263,8 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
         let x = M;
         const cells: Array<[string, number, string]> = [
           [String(i + 1), cols.n, "center"],
-          [it.partNo || "—", cols.part, "left"],
           [it.itemCode || "—", cols.code, "center"],
+          [it.partNo || "—", cols.part, "left"],
           [rtl(desc || "—"), cols.desc, "right"],
           [rtl(it.uom || "—"), cols.uom, "center"],
           [qty ? String(qty) : "—", cols.qty, "center"],
