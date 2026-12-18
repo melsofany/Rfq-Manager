@@ -2121,9 +2121,21 @@ export async function initDb(): Promise<void> {
       // RFQ lines whose UNSPSC family had no home in the tree. Roots on purpose:
       // each is a trade the company buys, not a specialisation of another.
       { name: "فلاتر", code: "filters", sort: 60, kind: "functional", parent: null },
-      { name: "قطع غيار معدات الحفر", code: "drilling_spares", sort: 61, kind: "functional", parent: null },
+      {
+        name: "قطع غيار معدات الحفر",
+        code: "drilling_spares",
+        sort: 61,
+        kind: "functional",
+        parent: null,
+      },
       { name: "مكافحة حشرات", code: "pest_control", sort: 62, kind: "functional", parent: null },
-      { name: "سجاد وأرضيات وأسقف", code: "flooring_ceiling", sort: 63, kind: "functional", parent: null },
+      {
+        name: "سجاد وأرضيات وأسقف",
+        code: "flooring_ceiling",
+        sort: 63,
+        kind: "functional",
+        parent: null,
+      },
       { name: "أدوات لحام", code: "welding", sort: 64, kind: "functional", parent: null },
       { name: "خشب و MDF", code: "wood_mdf", sort: 65, kind: "functional", parent: null },
     ];
