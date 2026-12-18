@@ -38,6 +38,13 @@ type Session = { employeeId?: number; role?: string };
 /** Role defaults for `hr` (mirrors portal permissions.ts: manager has all pages). */
 const HR_ROLE_DEFAULT = new Set(["manager"]);
 
+/**
+ * Role defaults for WRITING in HR. The portal models the page (`hr`) and its
+ * write action (`hr:edit`) separately, so an admin can grant HR read-only; the
+ * manager role default grants both.
+ */
+const HR_EDIT_ROLE_DEFAULT = new Set(["manager"]);
+
 /** Mirrors portal resolvePermissions for the single `hr` key. */
 function hasHrPermission(role: string, permissions: Record<string, boolean> | null): boolean {
   if (role === "admin") return true;
@@ -46,9 +53,29 @@ function hasHrPermission(role: string, permissions: Record<string, boolean> | nu
   return HR_ROLE_DEFAULT.has(role);
 }
 
+/** Mirrors portal resolvePermissions for the `hr:edit` key. */
+function hasHrEditPermission(role: string, permissions: Record<string, boolean> | null): boolean {
+  if (role === "admin") return true;
+  const explicit = permissions && typeof permissions === "object" ? permissions : null;
+  if (explicit && Object.keys(explicit).length) return explicit["hr:edit"] === true;
+  return HR_EDIT_ROLE_DEFAULT.has(role);
+}
+
+/** Resolved once per request and shared by every HR router mounted below. */
+interface HrAccess {
+  canWrite: boolean;
+}
+
 /** Mirrors the portal's resolvePermissions: explicit map wins, else role default. */
 export async function requireHr(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    // Every HR router mounts this guard, so a request crosses it several times;
+    // the answer is the same within one request, so resolve it once.
+    const cached = (req as Request & { hrAccess?: HrAccess }).hrAccess;
+    if (cached) {
+      next();
+      return;
+    }
     const session = (req as Request & { session?: Session }).session;
     if (!session?.employeeId) {
       res.status(401).json({ error: "Unauthorized" });
@@ -68,6 +95,38 @@ export async function requireHr(req: Request, res: Response, next: NextFunction)
       return;
     }
     if (!hasHrPermission(emp.role, emp.permissions)) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+    (req as Request & { hrAccess?: HrAccess }).hrAccess = {
+      canWrite: hasHrEditPermission(emp.role, emp.permissions),
+    };
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Refuse every write without `hr:edit`. Reading the HR page is not permission
+ * to change a salary or approve a payroll: those are separate grants in the
+ * permissions editor, and until this gate existed the server ignored the
+ * difference — a read-only HR user could still change pay.
+ */
+const HR_WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export async function requireHrWrite(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!HR_WRITE_METHODS.has(req.method.toUpperCase())) {
+      next();
+      return;
+    }
+    const access = (req as Request & { hrAccess?: HrAccess }).hrAccess;
+    if (!access?.canWrite) {
       res.status(403).json({ error: "Forbidden" });
       return;
     }
@@ -93,7 +152,7 @@ function minutesOf(hhmmss: string): number {
   return h * 60 + m;
 }
 
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 // ── Employees ───────────────────────────────────────────────────────────────
 router.get("/hr/employees", async (_req, res): Promise<void> => {
@@ -105,12 +164,21 @@ router.post("/hr/employees", async (req, res): Promise<void> => {
   const employeeNo = str(req.body?.employeeNo, 32);
   const names = validateEmployeeNames(req.body?.fullName, req.body?.fullNameEn);
   const biometricPin = str(req.body?.biometricPin, 32);
+  // Payroll charges absence from the hire date; without one the employee would
+  // be charged from the 1st of the month, including days before they started.
+  const hireDate = DATE_RE.test(String(req.body?.hireDate ?? ""))
+    ? String(req.body.hireDate)
+    : null;
   if (!employeeNo || !EMPNO_RE.test(employeeNo)) {
     res.status(400).json({ error: "رقم الموظف مطلوب ويجب أن يكون بالصيغة الصحيحة" });
     return;
   }
   if ("error" in names) {
     res.status(400).json({ error: names.error });
+    return;
+  }
+  if (!hireDate) {
+    res.status(400).json({ error: "تاريخ التعيين مطلوب" });
     return;
   }
   if (biometricPin && !PIN_RE.test(biometricPin)) {
@@ -126,7 +194,7 @@ router.post("/hr/employees", async (req, res): Promise<void> => {
         fullNameEn: names.fullNameEn,
         jobTitle: str(req.body?.jobTitle),
         department: str(req.body?.department),
-        hireDate: DATE_RE.test(req.body?.hireDate ?? "") ? req.body.hireDate : null,
+        hireDate,
         biometricPin,
         phone: str(req.body?.phone, 40),
         notes: str(req.body?.notes, 2000),
@@ -323,9 +391,10 @@ export async function loadWorkShift(): Promise<WorkShift | null> {
 
 /**
  * Non-working days: the weekly day(s) off from Settings → Absence, and official
- * holidays from Settings → Holidays. A non-working day is never absence.
+ * holidays from Settings → Holidays. A non-working day is never absence, and it
+ * is never a day of leave either (see `workingDays` in leave-logic).
  */
-async function loadCalendar(): Promise<{
+export async function loadCalendar(): Promise<{
   weeklyOffDays: number[];
   holidays: Map<string, string>;
 }> {
@@ -349,12 +418,12 @@ export type AttendanceOutcome =
  * Attendance for one calendar date. The single source of the absence rule:
  * the attendance screen and the monthly payroll both call this.
  */
-export async function buildAttendance(
-  date: string,
-  requestedShiftStart: string | undefined,
-): Promise<AttendanceOutcome> {
+export async function buildAttendance(date: string): Promise<AttendanceOutcome> {
   const configured = await loadWorkShift();
-  const shiftStart = String(requestedShiftStart ?? configured?.start ?? "09:00");
+  // The shift comes from Settings, never from the caller: the attendance screen
+  // and payroll must read lateness against the same cutoff, or the same day has
+  // two different answers.
+  const shiftStart = configured?.start ?? "09:00";
   if (!DATE_RE.test(date) || !TIME_RE.test(shiftStart)) {
     return { ok: false, error: "تاريخ أو وقت الوردية غير صالح" };
   }
@@ -391,6 +460,7 @@ export async function buildAttendance(
     .select({
       employeeId: hrLeaveRequestsTable.employeeId,
       nameAr: hrLeaveTypesTable.nameAr,
+      paid: hrLeaveTypesTable.paid,
     })
     .from(hrLeaveRequestsTable)
     .innerJoin(hrLeaveTypesTable, eq(hrLeaveTypesTable.id, hrLeaveRequestsTable.leaveTypeId))
@@ -401,7 +471,11 @@ export async function buildAttendance(
         gte(hrLeaveRequestsTable.endDate, date),
       ),
     );
-  const leaveByEmp = new Map(onLeaveRows.map((r) => [r.employeeId, r.nameAr]));
+  // A leave type marked unpaid grants the day off but does not pay it, so the
+  // row carries the flag as well as the name — payroll deducts it.
+  const leaveByEmp = new Map(
+    onLeaveRows.map((r) => [r.employeeId, { nameAr: r.nameAr, paid: r.paid }]),
+  );
 
   // Approved missions for this date → the employee is out on company business.
   // A full-day mission excuses the whole day; a timed one excuses only its
@@ -440,7 +514,7 @@ export async function buildAttendance(
       graceMin,
       exception: exceptionByEmp.get(e.id) ?? null,
       missions: missionsByEmp.get(e.id) ?? [],
-      leaveName: leaveByEmp.get(e.id) ?? null,
+      leave: leaveByEmp.get(e.id) ?? null,
       dayOff,
     }),
   );
@@ -484,6 +558,8 @@ export interface AttendanceDayRow {
   lateMinutes: number;
   onLeave: boolean;
   leaveName: string | null;
+  /** Approved leave of an UNPAID type: granted, and not paid. */
+  unpaidLeave: boolean;
   onMission: boolean;
   missionFullDay: boolean;
   missionWindows: string[];
@@ -531,7 +607,7 @@ function buildDayRow(input: {
     startTime: string | null;
     endTime: string | null;
   }[];
-  leaveName: string | null;
+  leave: { nameAr: string; paid: boolean } | null;
   dayOff: DayOff | null;
 }): AttendanceDayRow {
   const { employee: e, punches, dayOff } = input;
@@ -577,7 +653,7 @@ function buildDayRow(input: {
         punchCount: day.punchCount,
         exemptFromPunch: resolved.exemptFromPunch,
         fullDayMission: excusal.fullDay,
-        onLeave: input.leaveName !== null,
+        onLeave: input.leave !== null,
       });
 
   // A timed mission with no punch at all is worth flagging: the window was
@@ -597,8 +673,9 @@ function buildDayRow(input: {
     incomplete: !dayOff && !absent && day.incomplete && !resolved.exemptFromPunch,
     missingPunch: day.missing,
     lateMinutes: late,
-    onLeave: input.leaveName !== null,
-    leaveName: input.leaveName,
+    onLeave: input.leave !== null,
+    leaveName: input.leave?.nameAr ?? null,
+    unpaidLeave: input.leave !== null && !input.leave.paid,
     onMission,
     missionFullDay: excusal.fullDay,
     missionWindows: excusal.windows.map((w) => `${w.startTime}-${w.endTime}`),
@@ -681,6 +758,7 @@ export async function buildAttendanceRange(
     .select({
       employeeId: hrLeaveRequestsTable.employeeId,
       nameAr: hrLeaveTypesTable.nameAr,
+      paid: hrLeaveTypesTable.paid,
       startDate: hrLeaveRequestsTable.startDate,
       endDate: hrLeaveRequestsTable.endDate,
     })
@@ -738,7 +816,7 @@ export async function buildAttendanceRange(
           graceMin,
           exception: exceptionByEmp.get(e.id) ?? null,
           missions: missionsByEmpDay.get(`${e.id}|${date}`) ?? [],
-          leaveName: leave?.nameAr ?? null,
+          leave: leave ? { nameAr: leave.nameAr, paid: leave.paid } : null,
           dayOff,
         }),
       );
@@ -837,10 +915,7 @@ export function daysBetween(from: string, to: string): string[] {
 }
 
 router.get("/hr/attendance", async (req, res): Promise<void> => {
-  const outcome = await buildAttendance(
-    String(req.query.date ?? ""),
-    req.query.shiftStart ? String(req.query.shiftStart) : undefined,
-  );
+  const outcome = await buildAttendance(String(req.query.date ?? ""));
   if (!outcome.ok) {
     res.status(400).json({ error: outcome.error });
     return;
