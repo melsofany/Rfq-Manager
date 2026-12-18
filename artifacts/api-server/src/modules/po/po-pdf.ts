@@ -307,11 +307,11 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       const C_TAX = 46; // "شامل ض.ق.م" badge column
       const C_DESC = CW - C_NUM - C_PART - C_CODE - C_QTY - C_UOM - C_PRICE - C_TOTAL - C_TAX;
 
-      const colWArr = [C_NUM, C_PART, C_CODE, C_DESC, C_QTY, C_UOM, C_PRICE, C_TOTAL, C_TAX];
+      const colWArr = [C_NUM, C_CODE, C_PART, C_DESC, C_QTY, C_UOM, C_PRICE, C_TOTAL, C_TAX];
       const colLbls = [
         "#",
-        rtl("رقم القطعة"),
         rtl("كود الصنف"),
+        rtl("رقم القطعة"),
         rtl("الوصف"),
         rtl("الكمية"),
         rtl("الوحدة"),
@@ -395,8 +395,8 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
 
         const vals: string[] = [
           String(idx + 1),
-          fmt(item.partNo),
           fmt(item.itemCode),
+          fmt(item.partNo),
           descText,
           fmt(item.qty),
           fmt(item.uom),
