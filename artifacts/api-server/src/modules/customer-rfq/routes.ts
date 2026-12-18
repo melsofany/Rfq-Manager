@@ -32,6 +32,7 @@ import {
   isNull,
   or,
   isNotNull,
+  notInArray,
   sql,
   ne,
   lte,
@@ -57,6 +58,25 @@ import { generateQuotationPdf } from "./quotation-pdf";
 import { computeValidityDate } from "./quotation-validity";
 import { sendQuotationEmail } from "../../shared/email";
 import { sendQuotationWhatsApp, isWhatsAppConfigured } from "../communications/service";
+
+/**
+ * The trade-category ids in the only shape a SQL predicate can take: a real
+ * array of finite numbers, or null when there is nothing to exclude.
+ *
+ * Why this exists: the review queue used to interpolate the raw array into a
+ * hand-written `<> ALL(...)`. A JS array interpolated into `sql` is bound as one
+ * parameter per element, so Postgres received `ALL(7, 9, 12)` and raised
+ * "op ANY/ALL (array) requires array on right side" — an unhandled 500 on a
+ * request path, twice in production. A non-array (undefined, a string, a list
+ * with nulls) can no longer reach the database: it becomes null here and the
+ * predicate is skipped, which is also the correct answer — with no trade
+ * categories, every item is actionable.
+ */
+export function safeTradeCategoryIds(raw: unknown): number[] | null {
+  if (!Array.isArray(raw)) return null;
+  const ids = raw.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  return ids.length ? ids : null;
+}
 
 const router = Router();
 router.use("/customer-rfq", guardFor("/customer-rfq"));
@@ -2614,6 +2634,7 @@ router.get(
       .filter((c) => tradeNames.has(normalizeText(c.name)))
       .map((c) => c.id);
     const catName = new Map(allCats.map((c) => [c.id, c.name]));
+    const tradeIdsForSql = safeTradeCategoryIds(tradeCategoryIds);
 
     // Actionable = unclassified OR classified under a category that is not a
     // trade category. A cancelled item is never actionable, so it is excluded.
@@ -2638,10 +2659,13 @@ router.get(
           eq(customerRfqItemsTable.isCancelled, false),
           // With no trade categories at all every item is actionable, so no
           // extra predicate is applied.
-          tradeCategoryIds.length
+          tradeIdsForSql
             ? or(
                 isNull(customerRfqItemsTable.categoryId),
-                sql`${customerRfqItemsTable.categoryId} <> ALL(${tradeCategoryIds})`,
+                // `notInArray` binds the array AS an array; a hand-written
+                // `<> ALL(${ids})` binds one parameter per element and Postgres
+                // rejects it. `safeTradeCategoryIds` also drops a non-array.
+                notInArray(customerRfqItemsTable.categoryId, tradeIdsForSql),
               )
             : undefined,
         ),
