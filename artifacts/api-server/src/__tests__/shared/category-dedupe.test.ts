@@ -28,26 +28,28 @@ describe("categoryUniqueKey — the uniqueness rule that prevents duplicates", (
   });
 });
 
-describe("planCategoryDedupe — keep the row the data points at", () => {
-  it("keeps the referenced row and retires the empty spaced copy", () => {
-    // The measured shape: the spaced copy has ZERO references, the canonical
-    // row holds every item. Retiring the referenced one would destroy data.
+describe("planCategoryDedupe — active first, then the lowest id", () => {
+  it("keeps the lowest id and retires the later copy, whatever the reference counts say", () => {
+    // Reference count is deliberately NOT a ranking input any more. It made the
+    // survivor depend on how many links happened to exist at that moment, so a
+    // boot that moved one link could flip the winner between two deploys. The
+    // merge moves every reference onto the survivor, so the choice costs nothing.
     const plan = planCategoryDedupe([
-      { id: 27, name: "معدات فندقيه", isActive: true, refCount: 20 },
-      { id: 5218, name: "معدات  فندقيه", isActive: true, refCount: 0 },
+      { id: 27, name: "معدات فندقيه", isActive: true, refCount: 0 },
+      { id: 5218, name: "معدات  فندقيه", isActive: true, refCount: 20 },
     ]);
     expect(plan).toHaveLength(1);
     expect(plan[0].survivorId).toBe(27);
     expect(plan[0].loserIds).toEqual([5218]);
   });
 
-  it("prefers an ACTIVE row over a RETIRED one, even when the retired row is referenced", () => {
+  it("prefers an ACTIVE row over a RETIRED one, even when the retired row has the lower id", () => {
     // Measured production shape (id 17 retired, 2338 active). Consolidating onto
     // a RETIRED row would make the whole trade vanish from `/suppliers` — the
     // opposite of the repair. This ordering was a real bug: the SQL used to
     // re-derive the survivor as `min(id)` and picked the retired row.
     const plan = planCategoryDedupe([
-      { id: 17, name: "3m schotch", isActive: true, refCount: 3 },
+      { id: 17, name: "3m schotch", isActive: false, refCount: 3 },
       { id: 2338, name: "3m   schotch", isActive: true, refCount: 4 },
     ]);
     expect(plan[0].survivorId).toBe(2338);
@@ -60,20 +62,13 @@ describe("planCategoryDedupe — keep the row the data points at", () => {
     expect(retiredFirst[0].survivorId).toBe(2332);
   });
 
-  it("prefers the referenced row, then the lowest id as a deterministic tie-break", () => {
-    // The referenced row survives: the spaced copy created by the bug is always
-    // the empty one, so keeping the referenced row loses nothing.
-    const referenced = planCategoryDedupe([
-      { id: 9, name: "3m schotch", isActive: true, refCount: 3 },
-      { id: 4, name: "3m   schotch", isActive: true, refCount: 0 },
-    ]);
-    expect(referenced[0].survivorId).toBe(9);
-
-    const tie = planCategoryDedupe([
+  it("is deterministic and ignores reference counts entirely", () => {
+    const plan = planCategoryDedupe([
       { id: 9, name: "3m schotch", isActive: true, refCount: 0 },
-      { id: 4, name: "3m   schotch", isActive: true, refCount: 0 },
+      { id: 4, name: "3m   schotch", isActive: true, refCount: 7 },
     ]);
-    expect(tie[0].survivorId).toBe(4);
+    expect(plan[0].survivorId).toBe(4);
+    expect(plan[0].loserIds).toEqual([9]);
   });
 
   it("reports nothing for a catalogue with no duplicates", () => {
@@ -85,15 +80,15 @@ describe("planCategoryDedupe — keep the row the data points at", () => {
     expect(plan).toEqual([]);
   });
 
-  it("handles a group of three and keeps only one", () => {
+  it("handles a group of three and keeps only the lowest id", () => {
     const plan = planCategoryDedupe([
       { id: 1, name: "كابلات" },
       { id: 2, name: " كابلات " },
       { id: 3, name: "كابلات  ", refCount: 5 },
     ]);
     expect(plan).toHaveLength(1);
-    expect(plan[0].survivorId).toBe(3);
-    expect(plan[0].loserIds.sort()).toEqual([1, 2]);
+    expect(plan[0].survivorId).toBe(1);
+    expect(plan[0].loserIds.sort()).toEqual([2, 3]);
   });
 });
 
