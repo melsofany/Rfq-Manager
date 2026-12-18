@@ -63,6 +63,10 @@ export const itemMasterTable = pgTable(
     // A partial unique index (status='active', non-placeholder) keeps one row
     // per part number, so a description difference can never split an item.
     partNo: text("part_no"),
+    // The description translated once and reused by every surface. The original
+    // `displayDescription` is never altered; this sits beside it as a second line.
+    descriptionTranslation: text("description_translation"),
+    descriptionTranslationLang: text("description_translation_lang"),
     // The UNSPSC commodity code: the item's classification. Must exist in
     // unspsc_code. `proposed_unspsc_code` is the machine's suggestion before a
     // reviewer confirms it.
