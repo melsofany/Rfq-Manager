@@ -22,6 +22,7 @@ import {
   hrSettingsTable,
   hrMissionsTable,
   hrAttendanceExceptionsTable,
+  hrPublicHolidaysTable,
 } from "@workspace/db";
 import { and, eq, gte, inArray, lt, lte, desc, asc, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
@@ -390,9 +391,15 @@ export async function loadWorkShift(): Promise<WorkShift | null> {
 }
 
 /**
- * Non-working days: the weekly day(s) off from Settings → Absence, and official
- * holidays from Settings → Holidays. A non-working day is never absence, and it
- * is never a day of leave either (see `workingDays` in leave-logic).
+ * Non-working days: the weekly day(s) off from Settings → Absence, the declared
+ * holidays in `hr_public_holidays`, and anything added by hand in Settings →
+ * Holidays. A non-working day is never absence, and it is never a day of leave
+ * either (see `workingDays` in leave-logic).
+ *
+ * The table is the seeded calendar (national dates plus the lunar occasions with
+ * their provisional flag); the Settings list stays as the manual override so an
+ * operator can add a day without a deploy. Both feed ONE set, so the attendance
+ * screen, the leave balance, the reports and the settlement all agree.
  */
 export async function loadCalendar(): Promise<{
   weeklyOffDays: number[];
@@ -405,9 +412,19 @@ export async function loadCalendar(): Promise<{
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
   const absence = byKey.get("absence") as { weeklyOffDays?: number[] } | null | undefined;
   const holidayList = (byKey.get("holidays") as { date: string; name: string }[] | null) ?? [];
+  const declared = await db.select().from(hrPublicHolidaysTable);
+  const holidays = new Map<string, string>();
+  // A stale row is kept in the table but never silently removed; it is excluded
+  // here so a withdrawn holiday stops counting without losing its record.
+  for (const h of declared) {
+    if (!h.isStale) holidays.set(h.holidayDate, h.nameAr);
+  }
+  for (const h of holidayList) {
+    if (!holidays.has(h.date)) holidays.set(h.date, h.name);
+  }
   return {
     weeklyOffDays: Array.isArray(absence?.weeklyOffDays) ? absence.weeklyOffDays : [],
-    holidays: new Map(holidayList.map((h) => [h.date, h.name])),
+    holidays,
   };
 }
 

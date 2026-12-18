@@ -62,6 +62,7 @@ vi.mock("@workspace/db", () => {
     hrLeaveTypesTable: table("leaveTypes"),
     hrMissionsTable: table("missions"),
     hrAttendanceExceptionsTable: table("attendanceExceptions"),
+    hrPublicHolidaysTable: table("hrPublicHolidays"),
   };
 });
 

@@ -35,6 +35,9 @@ vi.mock("@workspace/db", () => {
     hrLeaveTypesTable: table("leaveTypes"),
     hrMissionsTable: table("missions"),
     hrAttendanceExceptionsTable: table("attendanceExceptions"),
+    // The working calendar now also reads the seeded public holidays; without
+    // this the mock hands `from()` an undefined table and every case throws.
+    hrPublicHolidaysTable: table("hrPublicHolidays"),
     db: {
       select: () => ({
         from: (t: { __table: string }) => {
