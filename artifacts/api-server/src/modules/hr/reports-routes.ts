@@ -17,13 +17,13 @@ import {
 } from "@workspace/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { loadCalendar, requireHr, requireHrWrite } from "./routes";
 import { isValidPeriod } from "./discipline-logic";
 import { annualLeaveUsedDays, remainingBalance } from "./leave-logic";
 import { round2 } from "./payroll-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 const num = (v: unknown) => Number(v ?? 0);
 
@@ -103,6 +103,7 @@ router.get("/hr/reports/payroll", async (req, res): Promise<void> => {
       gross: sum((s) => s.gross),
       net: sum((s) => s.net),
       absence: sum((s) => s.absenceAmount),
+      unpaidLeave: sum((s) => s.unpaidLeaveAmount),
       fines: sum((s) => s.finesApplied),
       finesDeferred: sum((s) => s.finesDeferred),
       insurance: round2(sum((s) => s.socialEmployee) + sum((s) => s.healthEmployee)),
@@ -139,6 +140,8 @@ router.get("/hr/reports/payroll.csv", async (req, res): Promise<void> => {
     "deductions",
     "absence_days",
     "absence_amount",
+    "unpaid_leave_days",
+    "unpaid_leave_amount",
     "fines_applied",
     "fines_deferred",
     "social_employee",
@@ -162,6 +165,8 @@ router.get("/hr/reports/payroll.csv", async (req, res): Promise<void> => {
         s.deductions,
         s.absenceDays,
         s.absenceAmount,
+        s.unpaidLeaveDays,
+        s.unpaidLeaveAmount,
         s.finesApplied,
         s.finesDeferred,
         s.socialEmployee,
@@ -211,6 +216,7 @@ router.get("/hr/reports/leave", async (req, res): Promise<void> => {
         )
     : [];
   const allocated = annual?.annualDays ?? 0;
+  const calendar = await loadCalendar();
   res.json({
     year,
     annualDays: allocated,
@@ -221,6 +227,7 @@ router.get("/hr/reports/leave", async (req, res): Promise<void> => {
         approved.filter((r) => r.employeeId === e.id),
         annual?.id ?? null,
         year,
+        calendar,
       );
       return { employeeId: e.id, name: e.name, used, remaining: remainingBalance(allocated, used) };
     }),
