@@ -2236,8 +2236,7 @@ export async function initDb(): Promise<void> {
                             'Electrical Instruments')
         AND NOT EXISTS (
           SELECT 1 FROM supplier_categories sc
-          WHERE COALESCE(sc.parent_id, 0) = 0
-            AND ${categoryKeyExpr("sc.name")} = ${categoryKeyExpr("ic.name")}
+          WHERE ${categoryKeyExpr("sc.name")} = ${categoryKeyExpr("ic.name")}
         )
       ON CONFLICT DO NOTHING;
     `);
@@ -2279,7 +2278,10 @@ export async function initDb(): Promise<void> {
       INSERT INTO supplier_categories (name)
       SELECT 'إضاءة'
       WHERE EXISTS (SELECT 1 FROM item_categories WHERE name = 'إضاءة')
-        AND NOT EXISTS (SELECT 1 FROM supplier_categories WHERE name = 'إضاءة')
+        AND NOT EXISTS (
+          SELECT 1 FROM supplier_categories sc
+          WHERE ${categoryKeyExpr("sc.name")} = ${categoryKeyExpr("'إضاءة'")}
+        )
       ON CONFLICT DO NOTHING;
     `);
     // 4) Mirror every supplier category INTO the item catalogue as a functional
@@ -2292,8 +2294,7 @@ export async function initDb(): Promise<void> {
         AND sc.is_active
         AND NOT EXISTS (
           SELECT 1 FROM item_categories ic
-          WHERE COALESCE(ic.parent_id, 0) = 0
-            AND ${categoryKeyExpr("ic.name")} = ${categoryKeyExpr("sc.name")}
+          WHERE ${categoryKeyExpr("ic.name")} = ${categoryKeyExpr("sc.name")}
         )
       ON CONFLICT DO NOTHING;
     `);
@@ -2551,7 +2552,8 @@ export async function initDb(): Promise<void> {
     await client.query(`
       DELETE FROM supplier_categories sc
       WHERE lower(trim(sc.name)) IN ('اضاءة','اضاءه','lighting','light')
-        AND EXISTS (SELECT 1 FROM supplier_categories WHERE name = 'إضاءة');
+        AND EXISTS (SELECT 1 FROM supplier_categories WHERE name = 'إضاءة')
+        AND NOT EXISTS (SELECT 1 FROM supplier_category_links l WHERE l.category_id = sc.id);
     `);
     await client.query(`
       UPDATE supplier_categories
@@ -2570,11 +2572,13 @@ export async function initDb(): Promise<void> {
     await client.query(`
       DELETE FROM supplier_categories sc
       WHERE lower(trim(sc.name)) IN ('elec','electrical','electric')
-        AND EXISTS (SELECT 1 FROM supplier_categories WHERE name = 'كهرباء');
+        AND EXISTS (SELECT 1 FROM supplier_categories WHERE name = 'كهرباء')
+        AND NOT EXISTS (SELECT 1 FROM supplier_category_links l WHERE l.category_id = sc.id);
     `);
     await client.query(`
       DELETE FROM supplier_categories sc
       WHERE lower(trim(sc.name)) IN ('elec','electrical','electric')
+        AND NOT EXISTS (SELECT 1 FROM supplier_category_links l WHERE l.category_id = sc.id)
         AND sc.id <> (
           SELECT min(id) FROM supplier_categories
           WHERE lower(trim(name)) IN ('elec','electrical','electric')
@@ -2629,8 +2633,7 @@ export async function initDb(): Promise<void> {
         AND trim(elem) <> ''
         AND NOT EXISTS (
           SELECT 1 FROM supplier_categories sc
-          WHERE COALESCE(sc.parent_id, 0) = 0
-            AND ${categoryKeyExpr("sc.name")} = ${categoryKeyExpr("trim(elem)")}
+          WHERE ${categoryKeyExpr("sc.name")} = ${categoryKeyExpr("trim(elem)")}
         )
       ON CONFLICT DO NOTHING;
     `);
