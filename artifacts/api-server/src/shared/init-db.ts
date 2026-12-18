@@ -2875,7 +2875,7 @@ export async function initDb(): Promise<void> {
           ('2027-05-17', 'عيد الأضحى — اليوم الثالث', 'Eid al-Adha (day 3)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
           ('2027-05-18', 'عيد الأضحى — اليوم الرابع', 'Eid al-Adha (day 4)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
           ('2027-06-06', 'رأس السنة الهجرية (1 محرم 1449)', 'Islamic New Year (1 Muharram 1449)', 2027, 'lunar', true, 'umm-al-qura-1449', 'لم يصدر بعد عن المعهد القومي للبحوث الفلكية؛ التاريخ من تقويم أم القرى ويُصحح عند صدور الإعلان.'),
-          ('2027-08-14', 'المولد النبوي (12 ربيع الأول 1449)', 'Prophet Mohamed's Birthday (12 Rabi al-Awwal 1449)', 2027, 'lunar', true, 'umm-al-qura-1449', 'لم يصدر بعد عن المعهد القومي للبحوث الفلكية؛ التاريخ من تقويم أم القرى ويُصحح عند صدور الإعلان.')
+          ('2027-08-14', 'المولد النبوي (12 ربيع الأول 1449)', 'Prophet Muhammad''s Birthday (12 Rabi al-Awwal 1449)', 2027, 'lunar', true, 'umm-al-qura-1449', 'لم يصدر بعد عن المعهد القومي للبحوث الفلكية؛ التاريخ من تقويم أم القرى ويُصحح عند صدور الإعلان.')
       ON CONFLICT (holiday_date) DO UPDATE SET
         name_ar = EXCLUDED.name_ar,
         name_en = EXCLUDED.name_en,
