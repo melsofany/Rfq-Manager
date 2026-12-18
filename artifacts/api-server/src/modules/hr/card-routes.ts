@@ -15,7 +15,7 @@ import {
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { decryptField, isHrKeyConfigured } from "../../shared/hr-crypto";
 import {
   DEFAULT_CARD_BACK,
@@ -30,7 +30,7 @@ import {
 } from "./card-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 async function designFor(side: "front" | "back"): Promise<{ html: string; uploaded: boolean }> {
   const key = side === "front" ? "card_front" : "card_back";
