@@ -15,13 +15,13 @@ import {
 } from "@workspace/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { decryptField, isHrKeyConfigured } from "../../shared/hr-crypto";
 import { logger } from "../../shared/logger";
 import { buildTransferCsv, needsTransfer, type TransferRow } from "./bank-transfer-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 router.get("/hr/payroll/runs/:id/bank-file", async (req, res): Promise<void> => {
   const id = Number(req.params.id);
