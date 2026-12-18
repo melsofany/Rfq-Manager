@@ -46,8 +46,23 @@ export function categoryUniqueKeyWithParent(name: string, parentId: number | nul
   return `${parentId ?? "root"}::${categoryUniqueKey(name)}`;
 }
 
+/**
+ * The ONE normalisation of a category name, as a SQL expression over `column`.
+ *
+ * Every statement that decides whether a name already exists — the dedupe repair,
+ * the reconcile that creates a supplier category from the legacy text, and the
+ * link backfill that attaches suppliers to it — must compare THIS expression, not
+ * the raw name. Two paths that normalise differently re-create each other's rows
+ * on every boot (measured live: 21 categories and 505 links came back in one
+ * deploy because the reconcile matched on the exact string while the repair had
+ * already renamed the row).
+ */
+export function categoryKeyExpr(column: string): string {
+  return `lower(btrim(regexp_replace(${column}, '\\s+', ' ', 'g')))`;
+}
+
 /** The SQL expression that must match `categoryUniqueKey` exactly. */
-export const CATEGORY_UNIQUE_EXPR = `lower(btrim(regexp_replace(name, '\\s+', ' ', 'g')))`;
+export const CATEGORY_UNIQUE_EXPR = categoryKeyExpr("name");
 
 /** The SQL expression that must match `categoryUniqueKeyWithParent` exactly. */
 export const CATEGORY_UNIQUE_EXPR_WITH_PARENT = `COALESCE(parent_id, 0), ${CATEGORY_UNIQUE_EXPR}`;

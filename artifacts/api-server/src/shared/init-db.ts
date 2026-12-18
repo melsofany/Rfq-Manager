@@ -5,6 +5,7 @@ import { seedKeywords } from "../modules/rfq/classification";
 import {
   CATEGORY_REFERENCES,
   CATEGORY_UNIQUE_EXPR,
+  categoryKeyExpr,
   CATEGORY_UNIQUE_EXPR_WITH_PARENT,
   categoryDedupeSql,
   planCategoryDedupe,
@@ -2233,7 +2234,11 @@ export async function initDb(): Promise<void> {
         AND ic.name NOT IN ('قواطع', 'كونتاكتورات', 'كابلات', 'لوحات كهربائية',
                             'Automation', 'PLC', 'Encoders', 'Control Systems',
                             'Electrical Instruments')
-        AND NOT EXISTS (SELECT 1 FROM supplier_categories sc WHERE sc.name = ic.name)
+        AND NOT EXISTS (
+          SELECT 1 FROM supplier_categories sc
+          WHERE COALESCE(sc.parent_id, 0) = 0
+            AND ${categoryKeyExpr("sc.name")} = ${categoryKeyExpr("ic.name")}
+        )
       ON CONFLICT DO NOTHING;
     `);
     // 2) A specialisation is NOT a trade category. First drop a declared
@@ -2285,7 +2290,11 @@ export async function initDb(): Promise<void> {
       SELECT sc.name, 100, 'functional' FROM supplier_categories sc
       WHERE sc.deleted_at IS NULL
         AND sc.is_active
-        AND NOT EXISTS (SELECT 1 FROM item_categories ic WHERE ic.name = sc.name)
+        AND NOT EXISTS (
+          SELECT 1 FROM item_categories ic
+          WHERE COALESCE(ic.parent_id, 0) = 0
+            AND ${categoryKeyExpr("ic.name")} = ${categoryKeyExpr("sc.name")}
+        )
       ON CONFLICT DO NOTHING;
     `);
 
@@ -2618,7 +2627,11 @@ export async function initDb(): Promise<void> {
       FROM suppliers, unnest(string_to_array(category, ',')) AS elem
       WHERE category IS NOT NULL
         AND trim(elem) <> ''
-        AND trim(elem) NOT IN (SELECT name FROM supplier_categories)
+        AND NOT EXISTS (
+          SELECT 1 FROM supplier_categories sc
+          WHERE COALESCE(sc.parent_id, 0) = 0
+            AND ${categoryKeyExpr("sc.name")} = ${categoryKeyExpr("trim(elem)")}
+        )
       ON CONFLICT DO NOTHING;
     `);
     await client.query(`
@@ -2626,9 +2639,12 @@ export async function initDb(): Promise<void> {
       SELECT DISTINCT s.id, c.id
       FROM suppliers s
       CROSS JOIN LATERAL unnest(string_to_array(s.category, ',')) AS elem
-      JOIN supplier_categories c ON c.name = trim(elem)
-        AND c.deleted_at IS NULL
-        AND c.is_active
+      JOIN supplier_categories c ON c.id = (
+        SELECT min(x.id) FROM supplier_categories x
+        WHERE x.deleted_at IS NULL
+          AND x.is_active
+          AND ${categoryKeyExpr("x.name")} = ${categoryKeyExpr("trim(elem)")}
+      )
       WHERE s.category IS NOT NULL
         AND trim(elem) <> ''
       ON CONFLICT (supplier_id, category_id) DO NOTHING;
