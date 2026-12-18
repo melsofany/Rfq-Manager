@@ -16,6 +16,7 @@ vi.mock("drizzle-orm", () => ({
   or: (...args: any[]) => ({ __op: "or", args }),
   and: (...args: any[]) => ({ __op: "and", args }),
   inArray: (col: any, vals: any) => ({ __op: "inArray", col, vals }),
+  isNull: (col: any) => ({ __op: "isNull", col }),
   ilike: (left: any, right: any) => ({ __op: "ilike", left, right }),
   sql: Object.assign((strings: any, ...values: any[]) => ({ __op: "sql", strings, values }), {
     raw: (s: string) => ({ __op: "sql.raw", s }),

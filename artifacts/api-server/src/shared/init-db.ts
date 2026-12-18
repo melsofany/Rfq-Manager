@@ -1432,7 +1432,9 @@ export async function initDb(): Promise<void> {
     const categories = ["الميكانيكا", "معدات البترول"];
     for (const cat of categories) {
       await client.query(
-        `INSERT INTO supplier_categories (name) VALUES ($1) ON CONFLICT DO NOTHING`,
+        `INSERT INTO supplier_categories (name)
+         SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM supplier_categories WHERE name = $1)
+         ON CONFLICT DO NOTHING`,
         [cat],
       );
     }
@@ -2117,7 +2119,9 @@ export async function initDb(): Promise<void> {
     ];
     for (const c of itemCategories) {
       await client.query(
-        `INSERT INTO item_categories (name, code, sort_order, kind) VALUES ($1, $2, $3, $4)
+        `INSERT INTO item_categories (name, code, sort_order, kind)
+         SELECT $1, $2, $3, $4
+         WHERE NOT EXISTS (SELECT 1 FROM item_categories WHERE name = $1)
          ON CONFLICT DO NOTHING`,
         [c.name, c.code, c.sort, c.kind],
       );
@@ -2174,6 +2178,21 @@ export async function initDb(): Promise<void> {
         [s.name, s.parent],
       );
     }
+
+    // The reconciliation below tells a RETIRED category from a live one by
+    // reading `is_active` and `deleted_at`. On an existing database those columns
+    // were added long ago, but a FRESH database creates `supplier_categories`
+    // without them — the ALTERs for both run further down this function. Adding
+    // them here first (idempotent) is load-bearing: without it the guards below
+    // fail with "column ... does not exist", init-db aborts, and every later DDL
+    // in this function is skipped. Measured on a fresh container: the Field Ops
+    // E2E seed then found no `mobile_attachments`.
+    await client.query(
+      `ALTER TABLE supplier_categories ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;`,
+    );
+    await client.query(
+      `ALTER TABLE supplier_categories ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;`,
+    );
 
     // ── Reconcile the item catalogue with the supplier catalogue ────────────
     // The operator's rule: «تبويب تصنيفات البنود يجب ألا تزيد أو تنقص عن تصنيفات
@@ -2253,7 +2272,9 @@ export async function initDb(): Promise<void> {
     `);
     await client.query(`
       INSERT INTO supplier_categories (name)
-      SELECT 'إضاءة' WHERE EXISTS (SELECT 1 FROM item_categories WHERE name = 'إضاءة')
+      SELECT 'إضاءة'
+      WHERE EXISTS (SELECT 1 FROM item_categories WHERE name = 'إضاءة')
+        AND NOT EXISTS (SELECT 1 FROM supplier_categories WHERE name = 'إضاءة')
       ON CONFLICT DO NOTHING;
     `);
     // 4) Mirror every supplier category INTO the item catalogue as a functional
@@ -2262,7 +2283,9 @@ export async function initDb(): Promise<void> {
     await client.query(`
       INSERT INTO item_categories (name, sort_order, kind)
       SELECT sc.name, 100, 'functional' FROM supplier_categories sc
-      WHERE NOT EXISTS (SELECT 1 FROM item_categories ic WHERE ic.name = sc.name)
+      WHERE sc.deleted_at IS NULL
+        AND sc.is_active
+        AND NOT EXISTS (SELECT 1 FROM item_categories ic WHERE ic.name = sc.name)
       ON CONFLICT DO NOTHING;
     `);
 
@@ -2604,6 +2627,8 @@ export async function initDb(): Promise<void> {
       FROM suppliers s
       CROSS JOIN LATERAL unnest(string_to_array(s.category, ',')) AS elem
       JOIN supplier_categories c ON c.name = trim(elem)
+        AND c.deleted_at IS NULL
+        AND c.is_active
       WHERE s.category IS NOT NULL
         AND trim(elem) <> ''
       ON CONFLICT (supplier_id, category_id) DO NOTHING;
