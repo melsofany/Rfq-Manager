@@ -3908,7 +3908,7 @@ export async function initDb(): Promise<void> {
   // match lands as a pending proposal first. Uniqueness is enforced here:
   // one full code per item, one row per normalised item.
   try {
-    await db.execute(sql.raw(`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS unspsc_code (
         code TEXT PRIMARY KEY,
         segment_code TEXT,
@@ -3978,7 +3978,7 @@ export async function initDb(): Promise<void> {
       ALTER TABLE item_master ADD COLUMN IF NOT EXISTS reviewed_by_worker_at TIMESTAMPTZ;
 
       ALTER TABLE customer_rfq_items ADD COLUMN IF NOT EXISTS item_master_id INTEGER;
-    `));
+    `);
   } catch (err) {
     logger.error({ err }, "init-db: item master migration block FAILED");
   }
@@ -3995,4 +3995,4 @@ export async function initDb(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "init-db: review-placeholder prune failed (non-fatal)");
   }
-       }
+}
