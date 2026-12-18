@@ -15,6 +15,9 @@ export const COMPANY_EMAIL = "INFO@CORTOBA-SUPPLIES.COM";
 export interface QuotationPdfItem {
   // The Item Code (كود الصنف) sits BESIDE the description; it never replaces it.
   itemCode?: string | null;
+  /** The description translated once and stored; drawn as a second line under
+   *  the original inside the same cell. The original is never replaced. */
+  descriptionTranslation?: string | null;
   partNo?: string | null;
   lineItem?: string | null;
   description?: string | null;
@@ -247,13 +250,18 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
         const total = Math.round(qty * price * 10000) / 10000;
         grand += total;
         const desc = [it.lineItem, it.description].filter((s) => s && String(s).trim()).join(" - ");
-        const rowH = Math.max(
-          22,
-          doc
-            .font("Amiri")
-            .fontSize(9)
-            .heightOfString(rtl(desc || "—"), { width: cols.desc - 6 }) + 8,
-        );
+        const tr = (it.descriptionTranslation ?? "").trim();
+        const descH = doc
+          .font("Amiri")
+          .fontSize(9)
+          .heightOfString(rtl(desc || "—"), { width: cols.desc - 6 });
+        const trH = tr
+          ? doc
+              .font("Amiri")
+              .fontSize(8)
+              .heightOfString(rtl(tr), { width: cols.desc - 6 })
+          : 0;
+        const rowH = Math.max(22, descH + trH + 8);
         if (y + rowH > doc.page.height - 120) {
           doc.addPage();
           y = drawHeader(M);
@@ -280,6 +288,17 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
           });
           x += w;
         });
+        // The translation sits directly under the original, same cell, smaller
+        // and lighter, so the eye reads the source line first.
+        if (tr) {
+          const descX = M + cols.n + cols.code + cols.part;
+          doc
+            .font("Amiri")
+            .fontSize(8)
+            .fillColor("#5b6b80")
+            .text(rtl(tr), descX + 3, y + 5 + descH, { width: cols.desc - 6, align: "right" });
+          doc.fillColor("#111111").fontSize(9);
+        }
         doc
           .moveTo(M, y + rowH)
           .lineTo(M + CW, y + rowH)
