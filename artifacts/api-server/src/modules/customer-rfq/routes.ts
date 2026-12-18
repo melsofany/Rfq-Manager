@@ -3138,6 +3138,7 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
       .where(inArray(itemMasterTable.id, masterIds));
     for (const c of codes) if (c.code) codeById.set(c.id, c.code);
   }
+  const translationById = await loadItemTranslations(masterIds);
   res.json({
     ...serialize(row.rfq, items.length),
     requestStatus,
@@ -3146,6 +3147,9 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
       customerRfqId: i.customerRfqId,
       // The Item Code (كود الصنف) — shown beside the description, never instead of it.
       itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId) ?? null) : null,
+      // The stored translation — a second line under the description, never instead of it.
+      descriptionTranslation:
+        i.itemMasterId != null ? (translationById.get(i.itemMasterId) ?? null) : null,
       partNo: i.partNo,
       lineItem: i.lineItem,
       description: i.description,
