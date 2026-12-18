@@ -236,7 +236,9 @@ export async function searchUnspsc(
   const rows = await db
     .select({ code: unspscCodeTable.code, title: unspscCodeTable.title })
     .from(unspscCodeTable)
-    .where(sql`${unspscCodeTable.title} ILIKE ANY (${sql.raw(`ARRAY[${patterns.map((p) => `'${p.replace(/'/g, "''")}'`).join(",")}]::text[]`)})`)
+    .where(
+      sql`${unspscCodeTable.title} ILIKE ANY (${sql.raw(`ARRAY[${patterns.map((p) => `'${p.replace(/'/g, "''")}'`).join(",")}]::text[]`)})`,
+    )
     .limit(400);
 
   const scored: ShortlistEntry[] = [];
@@ -260,7 +262,8 @@ export async function resolveItemMaster(input: ItemMasterInput): Promise<Proposa
   if (!normalized && !partNo) return null;
 
   // A known item: part number first (the strongest identity), then description.
-  const known = (partNo ? await findByAlias(partNo) : null) ?? (await findByDescription(normalized));
+  const known =
+    (partNo ? await findByAlias(partNo) : null) ?? (await findByDescription(normalized));
   if (known) {
     await touchMaster(known.itemMasterId, input);
     return {
@@ -398,19 +401,20 @@ async function touchMaster(itemMasterId: number, input: ItemMasterInput): Promis
 }
 
 /** The model, constrained to the shortlist it was given. */
-async function pickFromShortlist(raw: string, shortlist: ShortlistEntry[]): Promise<ShortlistEntry | null> {
+async function pickFromShortlist(
+  raw: string,
+  shortlist: ShortlistEntry[],
+): Promise<ShortlistEntry | null> {
   try {
     const { chatCompletion } = await import("../ai-assistant/llm");
-    const listing = shortlist
-      .map((c, i) => `${i + 1}. ${c.code} — ${c.title}`)
-      .join("\n");
+    const listing = shortlist.map((c, i) => `${i + 1}. ${c.code} — ${c.title}`).join("\n");
     const res = await chatCompletion({
       model: process.env.ITEM_MASTER_MATCH_MODEL || "",
       messages: [
         {
           role: "system",
           content:
-            "أنت مطابق بنود UNSPSC. اختر رقمًا واحدًا فقط من القائمة، أو 0 إذا لم يناسب أي منها. أعد JSON فقط: {\"pick\":0}",
+            'أنت مطابق بنود UNSPSC. اختر رقمًا واحدًا فقط من القائمة، أو 0 إذا لم يناسب أي منها. أعد JSON فقط: {"pick":0}',
         },
         { role: "user", content: `البند: ${raw}\n\nالقائمة:\n${listing}` },
       ],
@@ -528,7 +532,11 @@ export async function listPendingForWorker(limit = 25) {
  */
 export async function recordWorkerReview(
   itemMasterId: number,
-  review: { action: "approve" | "pick" | "duplicate"; unspscCode?: string | null; note?: string | null },
+  review: {
+    action: "approve" | "pick" | "duplicate";
+    unspscCode?: string | null;
+    note?: string | null;
+  },
 ): Promise<boolean> {
   const action = review.action;
   if (action !== "approve" && action !== "pick" && action !== "duplicate") return false;
