@@ -20,6 +20,7 @@ import {
   employeeCategoriesTable,
   customerRfqItemCategoriesTable,
   supplierCategoriesTable,
+  itemMasterTable,
 } from "@workspace/db";
 import {
   eq,
@@ -3791,7 +3792,7 @@ async function loadQuotationData(id: number) {
   const [customer] = rfq.customerId
     ? await db.select().from(customersTable).where(eq(customersTable.id, rfq.customerId))
     : [undefined];
-  const items = await db
+  const rows = await db
     .select()
     .from(customerRfqItemsTable)
     .where(
@@ -3801,6 +3802,22 @@ async function loadQuotationData(id: number) {
       ),
     )
     .orderBy(customerRfqItemsTable.id);
+  // The Item Code sits beside the description and never replaces it. One extra
+  // read keyed by item_master id keeps this cheap and leaves the row shape the
+  // rest of the route already relies on untouched.
+  const masterIds = [...new Set(rows.map((r) => r.itemMasterId).filter((v): v is number => v != null))];
+  const codeById = new Map<number, string>();
+  if (masterIds.length) {
+    const codes = await db
+      .select({ id: itemMasterTable.id, code: itemMasterTable.code })
+      .from(itemMasterTable)
+      .where(inArray(itemMasterTable.id, masterIds));
+    for (const c of codes) if (c.code) codeById.set(c.id, c.code);
+  }
+  const items = rows.map((r) => ({
+    ...r,
+    itemCode: r.itemMasterId != null ? codeById.get(r.itemMasterId) ?? null : null,
+  }));
   return { rfq, customer, items };
 }
 
