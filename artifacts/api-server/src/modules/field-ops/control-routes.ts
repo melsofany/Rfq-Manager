@@ -26,6 +26,7 @@ import {
   hrSettingsTable,
   purchaseOrdersTable,
   purchaseOrderItemsTable,
+  itemMasterTable,
   suppliersTable,
   customerPosTable,
   workOrderAssignmentsTable,
@@ -199,6 +200,10 @@ router.get("/hr/field-ops/tasks", async (req, res): Promise<void> => {
       },
       itemDescription: purchaseOrderItemsTable.description,
       itemLine: purchaseOrderItemsTable.lineItem,
+      // The item code follows the part number: item_master.part_no is stored
+      // normalised (lower-case alphanumerics) and one active row per part number
+      // is enforced by a unique index, so this join cannot multiply rows.
+      itemCode: itemMasterTable.code,
       supplierName: suppliersTable.name,
     })
     .from(workOrderAssignmentsTable)
@@ -210,6 +215,13 @@ router.get("/hr/field-ops/tasks", async (req, res): Promise<void> => {
       eq(workOrderAssignmentsTable.poItemId, purchaseOrderItemsTable.id),
     )
     .leftJoin(suppliersTable, eq(purchaseOrderItemsTable.supplierId, suppliersTable.id))
+    .leftJoin(
+      itemMasterTable,
+      and(
+        eq(itemMasterTable.status, "active"),
+        sql`${itemMasterTable.partNo} = lower(regexp_replace(coalesce(${purchaseOrderItemsTable.partNo}, ''), '[^a-zA-Z0-9]', '', 'g'))`,
+      ),
+    )
     .where(filters.length ? and(...filters) : undefined)
     .orderBy(desc(workOrderAssignmentsTable.createdAt))
     .limit(500);
@@ -234,7 +246,9 @@ router.get("/hr/field-ops/tasks", async (req, res): Promise<void> => {
             customerName: r.customerPo.customerName,
           }
         : null,
-      item: r.itemDescription ? { lineItem: r.itemLine, description: r.itemDescription } : null,
+      item: r.itemDescription
+        ? { lineItem: r.itemLine, description: r.itemDescription, code: r.itemCode ?? null }
+        : null,
       supplierName: r.supplierName ?? null,
       assignee: r.assignee?.id
         ? {
