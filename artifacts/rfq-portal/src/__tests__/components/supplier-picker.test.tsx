@@ -71,7 +71,9 @@ function renderPicker(selected: number[], onChange = vi.fn()) {
 }
 
 describe("SupplierPicker", () => {
-  it("selecting a main category selects every supplier in its subtree", () => {
+  // The assertion is synchronous; the 15s allowance is for a loaded CI runner,
+  // where this test exceeded the 5s default while passing in 1.4s locally.
+  it("selecting a main category selects every supplier in its subtree", { timeout: 15000 }, () => {
     const onChange = renderPicker([]);
     fireEvent.click(screen.getByRole("button", { name: "تحديد كهرباء" }));
     const next = onChange.mock.calls[0][0] as Set<number>;
