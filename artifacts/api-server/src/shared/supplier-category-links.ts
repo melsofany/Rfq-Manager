@@ -11,7 +11,7 @@
  * cascades — so neither operation needs a textual edit.
  */
 import { db, supplierCategoryLinksTable, supplierCategoriesTable } from "@workspace/db";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { canonicalCategoryName, categoryKey, categoryPath, isLeaf } from "./category-tree";
 
 export interface SupplierCategoryRef {
@@ -138,9 +138,17 @@ export async function loadSupplierCategoryMap(
       name: supplierCategoriesTable.name,
     })
     .from(supplierCategoryLinksTable)
+    // A retired (soft-deleted or deactivated) category must not reappear in a
+    // supplier's list just because a stale link row still points at it: the
+    // category was merged away or switched off, so the trade it named is served
+    // by its survivor. The link row itself is left alone — history stays exact.
     .innerJoin(
       supplierCategoriesTable,
-      eq(supplierCategoryLinksTable.categoryId, supplierCategoriesTable.id),
+      and(
+        eq(supplierCategoryLinksTable.categoryId, supplierCategoriesTable.id),
+        isNull(supplierCategoriesTable.deletedAt),
+        eq(supplierCategoriesTable.isActive, true),
+      ),
     )
     .where(inArray(supplierCategoryLinksTable.supplierId, ids));
 
@@ -197,3 +205,4 @@ export async function nonLeafCategoryNames(names: string[]): Promise<string[]> {
   }
   return out;
 }
+
