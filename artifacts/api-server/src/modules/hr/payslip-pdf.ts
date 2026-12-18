@@ -28,6 +28,9 @@ export interface PayslipPdfOptions {
   deductions: number;
   absenceDays: number;
   absenceAmount: number;
+  /** Approved unpaid leave: granted time off that carries no pay. */
+  unpaidLeaveDays?: number;
+  unpaidLeaveAmount?: number;
   finesApplied: number;
   finesDeferred: number;
   socialEmployee: number;
@@ -228,6 +231,14 @@ export function generatePayslipPdf(opts: PayslipPdfOptions): Promise<Buffer> {
       const deductions: [string, number][] = [
         [rtl("خصومات"), opts.deductions],
         [rtl(`غياب (${opts.absenceDays} يوم)`), opts.absenceAmount],
+        ...(opts.unpaidLeaveDays
+          ? [
+              [
+                rtl(`إجازة بدون أجر (${opts.unpaidLeaveDays} يوم)`),
+                opts.unpaidLeaveAmount ?? 0,
+              ] as [string, number],
+            ]
+          : []),
         [rtl("جزاءات"), opts.finesApplied],
         [rtl("تأمينات اجتماعية (حصة الموظف)"), opts.socialEmployee],
         [rtl("تأمين صحي (حصة الموظف)"), opts.healthEmployee],
