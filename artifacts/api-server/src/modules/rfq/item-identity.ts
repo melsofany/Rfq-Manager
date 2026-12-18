@@ -27,6 +27,26 @@
  */
 import { normalizeText } from "./classification";
 
+/**
+ * Part numbers that identify nothing. "N/A" and "KILOGRAM" appear on many
+ * unrelated lines; treating them as an identity would collapse different items
+ * into one, so they are ignored and the description decides instead.
+ */
+export const PART_NUMBER_PLACEHOLDERS = new Set([
+  "na",
+  "n/a",
+  "n.a",
+  "kilogram",
+  "kg",
+  "-",
+  "0",
+  "none",
+  "nil",
+  "unknown",
+  "--",
+  "nopartno",
+]);
+
 /** Below this many content tokens a description is not a usable identity. */
 export const MIN_SIGNATURE_TOKENS = 3;
 
@@ -152,8 +172,11 @@ export function classificationIdentityKey(item: {
   description?: string | null;
   lineItem?: string | null;
 }): string | null {
+  // A part number is the identity whenever it is a real one: the same part
+  // number must resolve to one item whatever the description says. Placeholders
+  // ("N/A", "KILOGRAM", …) identify nothing and fall through to the description.
   const pn = normalizeText(item.partNo).replace(/ /g, "");
-  if (pn.length >= 4) return `pn:${pn}`;
+  if (pn.length >= 2 && !PART_NUMBER_PLACEHOLDERS.has(pn)) return `pn:${pn}`;
 
   const li = normalizeText(item.lineItem).replace(/ /g, "");
   if (li.length >= 6 && looksLikeCatalogCode(item.lineItem)) return `li:${li}`;
