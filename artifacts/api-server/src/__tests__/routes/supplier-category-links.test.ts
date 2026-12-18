@@ -16,12 +16,16 @@ function resetStore() {
 vi.mock("drizzle-orm", () => ({
   eq: (col: any, val: any) => ({ __eq: [col, val] }),
   inArray: (col: any, val: any) => ({ __in: [col, val] }),
+  isNull: (col: any) => ({ __isNull: col }),
+  and: (...conds: any[]) => ({ __and: conds }),
 }));
 
 function applyCond(row: any, cond: any): boolean {
   if (!cond) return true;
   if (cond.__eq) return row[cond.__eq[0]] === cond.__eq[1];
   if (cond.__in) return cond.__in[1].includes(row[cond.__in[0]]);
+  if (cond.__isNull) return row[cond.__isNull] == null;
+  if (cond.__and) return cond.__and.every((c: any) => applyCond(row, c));
   return true;
 }
 
