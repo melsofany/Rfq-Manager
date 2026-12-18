@@ -4020,4 +4020,4 @@ export async function initDb(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "init-db: review-placeholder prune failed (non-fatal)");
   }
-      }
+}
