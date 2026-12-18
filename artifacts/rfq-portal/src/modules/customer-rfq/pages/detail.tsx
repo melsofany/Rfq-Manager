@@ -719,7 +719,10 @@ export default function CustomerRfqDetailPage() {
                             <td className="px-4 py-2.5 text-muted-foreground text-xs text-center">
                               {i + 1}
                             </td>
-                            <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
+                            <td
+                              className="px-4 py-2.5 font-mono text-xs whitespace-nowrap"
+                              dir="ltr"
+                            >
                               {it.itemCode ?? "—"}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">

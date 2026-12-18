@@ -210,8 +210,8 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
 
       // ── Items table ──
       const cols = opts.showPrices
-        ? { n: 28, code: 66, part: 76, desc: 132, uom: 38, qty: 46, price: 68, total: 0 }
-        : { n: 28, code: 76, part: 86, desc: 208, uom: 56, qty: 56, price: 0, total: 0 };
+        ? { n: 28, code: 86, part: 72, desc: 116, uom: 38, qty: 46, price: 68, total: 0 }
+        : { n: 28, code: 92, part: 82, desc: 196, uom: 56, qty: 56, price: 0, total: 0 };
       const used = cols.n + cols.code + cols.part + cols.desc + cols.uom + cols.qty + cols.price;
       const colTotal = CW - used;
       if (opts.showPrices) cols.total = colTotal;
