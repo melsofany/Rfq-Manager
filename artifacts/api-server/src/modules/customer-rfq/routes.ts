@@ -1648,6 +1648,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
     const cost = costByPoItemId.get(p.poItemId);
     rows.push({
       rfqItemId: null,
+      itemCode: null,
       lineItem: p.lineItem,
       partNo: p.partNo,
       description: p.description,
