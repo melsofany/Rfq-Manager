@@ -1812,6 +1812,9 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
         [r.flagReason, r.highlightNote].filter((s) => s != null).join(" — ") || null;
       return {
         rfqItemId: r.rfqItemId,
+        // The Item Code (كود الصنف) — a label beside the description, never a
+        // replacement for it.
+        itemCode: r.itemCode,
         lineItem: r.lineItem,
         partNo: r.partNo,
         description: r.description,
