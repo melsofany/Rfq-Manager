@@ -18,6 +18,8 @@ export interface PoPdfOptions {
   notes?: string | null;
   items: Array<{
     lineItem?: string | null;
+    /** The Item Code (كود الصنف) — beside the description, never instead of it. */
+    itemCode?: string | null;
     partNo?: string | null;
     description: string;
     qty?: string | number | null;
@@ -296,18 +298,20 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       // Physical order (left→right): ض.ق.م | الإجمالي | السعر | الوحدة | الكمية | الوصف | رقم القطعة | #
       // ════════════════════════════════════════════════════════════════
       const C_NUM = 26;
-      const C_PART = 80;
+      const C_PART = 74;
+      const C_CODE = 62;
       const C_QTY = 44;
       const C_UOM = 40;
       const C_PRICE = 64;
       const C_TOTAL = 70;
       const C_TAX = 46; // "شامل ض.ق.م" badge column
-      const C_DESC = CW - C_NUM - C_PART - C_QTY - C_UOM - C_PRICE - C_TOTAL - C_TAX;
+      const C_DESC = CW - C_NUM - C_PART - C_CODE - C_QTY - C_UOM - C_PRICE - C_TOTAL - C_TAX;
 
-      const colWArr = [C_NUM, C_PART, C_DESC, C_QTY, C_UOM, C_PRICE, C_TOTAL, C_TAX];
+      const colWArr = [C_NUM, C_PART, C_CODE, C_DESC, C_QTY, C_UOM, C_PRICE, C_TOTAL, C_TAX];
       const colLbls = [
         "#",
         rtl("رقم القطعة"),
+        rtl("كود الصنف"),
         rtl("الوصف"),
         rtl("الكمية"),
         rtl("الوحدة"),
@@ -373,7 +377,7 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       // Data rows
       items.forEach((item, idx) => {
         const descText = rtl(item.description);
-        const descWidth = colWArr[2] - 6;
+        const descWidth = colWArr[3] - 6;
 
         doc.font("Amiri").fontSize(FONT_SIZE);
         const descTextH = doc.heightOfString(descText, { width: descWidth });
@@ -392,6 +396,7 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
         const vals: string[] = [
           String(idx + 1),
           fmt(item.partNo),
+          fmt(item.itemCode),
           descText,
           fmt(item.qty),
           fmt(item.uom),
@@ -417,8 +422,8 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
 
         // Tax badge in last column
         if (hasTax) {
-          const badgeX = colX(7) + 4;
-          const badgeW = colWArr[7] - 8;
+          const badgeX = colX(8) + 4;
+          const badgeW = colWArr[8] - 8;
           const badgeH = 13;
           const badgeY = y + (rowH - badgeH) / 2;
           doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 3).fill("#e8f5e9");
