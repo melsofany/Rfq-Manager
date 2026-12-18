@@ -2822,6 +2822,77 @@ export async function initDb(): Promise<void> {
         AND NOT EXISTS (SELECT 1 FROM item_category_keywords k WHERE k.category_id = ic.id);
     `);
 
+    // ── Public holidays as DATA (idempotent, never destructive) ──────────────
+    // The leave rule, attendance and payroll all ask one working calendar, and
+    // that calendar must know the real holidays. They live here as rows, not in
+    // code: a lunar date moves when the sighting is announced, and a holiday in
+    // code cannot be corrected without a deploy.
+    //
+    // Two rules this block keeps:
+    //   • a boot never DELETES a holiday. A date that a later seed no longer
+    //     lists is flagged `is_stale` and left in place, because a holiday
+    //     silently vanishing from the calendar is worse than a stale one;
+    //   • `provisional` marks the lunar rows, so nobody treats an astronomical
+    //     calculation as the official announcement.
+    //
+    // عيد تحرير طابا (19 March) is deliberately NOT a row: it is a national
+    // occasion, not one of the days the public-holiday list grants as paid
+    // leave. Add it here if the operator decides to count it.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS hr_public_holidays (
+        id SERIAL PRIMARY KEY,
+        holiday_date TEXT NOT NULL UNIQUE,
+        name_ar TEXT NOT NULL,
+        name_en TEXT,
+        year INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        provisional BOOLEAN NOT NULL DEFAULT false,
+        is_stale BOOLEAN NOT NULL DEFAULT false,
+        source TEXT,
+        note TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS hr_public_holidays_year_idx ON hr_public_holidays (year);
+    `);
+    await client.query(`
+      INSERT INTO hr_public_holidays (holiday_date, name_ar, name_en, year, kind, provisional, source, note)
+      VALUES
+          ('2027-01-07', 'عيد الميلاد المجيد', 'Coptic Christmas Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
+          ('2027-01-25', 'عيد الثورة وعيد الشرطة', 'Revolution Day January 25', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
+          ('2027-04-25', 'عيد تحرير سيناء', 'Sinai Liberation Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
+          ('2027-05-01', 'عيد العمال', 'Labour Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
+          ('2027-05-03', 'شم النسيم', 'Sham el-Nessim', 2027, 'fixed', false, 'nriag-2027', 'يتبع عيد الفصح القبطي، لا تاريخ ثابت.'),
+          ('2027-06-30', 'عيد ثورة 30 يونيو', 'June 30 Revolution', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
+          ('2027-07-23', 'عيد ثورة 23 يوليو', 'July 23 Revolution', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
+          ('2027-10-06', 'عيد القوات المسلحة', 'Armed Forces Day', 2027, 'fixed', false, 'nriag-2027', 'عيد ثابت في قائمة العطلات الرسمية.'),
+          ('2027-03-09', 'عيد الفطر — اليوم الأول', 'Eid al-Fitr (day 1)', 2027, 'lunar', true, 'nriag-2027', 'حساب فلكي من معهد البحوث الفلكية؛ التاريخ النهائي يتبع إعلان دار الإفتاء وقد يتحرك يومًا.'),
+          ('2027-03-10', 'عيد الفطر — اليوم الثاني', 'Eid al-Fitr (day 2)', 2027, 'lunar', true, 'nriag-2027', 'ثاني أيام العيد الثلاثة؛ يتبع الإعلان الرسمي.'),
+          ('2027-03-11', 'عيد الفطر — اليوم الثالث', 'Eid al-Fitr (day 3)', 2027, 'lunar', true, 'nriag-2027', 'ثالث أيام العيد الثلاثة؛ يتبع الإعلان الرسمي.'),
+          ('2027-05-15', 'وقفة عرفة — أول أيام عيد الأضحى', 'Arafat Day (day 1 of Eid al-Adha)', 2027, 'lunar', true, 'nriag-2027', 'وقفة عرفة هي أول الأيام الأربعة لعيد الأضحى، ولا تُحسب مرتين.'),
+          ('2027-05-16', 'عيد الأضحى — اليوم الثاني', 'Eid al-Adha (day 2)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
+          ('2027-05-17', 'عيد الأضحى — اليوم الثالث', 'Eid al-Adha (day 3)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
+          ('2027-05-18', 'عيد الأضحى — اليوم الرابع', 'Eid al-Adha (day 4)', 2027, 'lunar', true, 'nriag-2027', 'يتبع الإعلان الرسمي وقد يتحرك يومًا.'),
+          ('2027-06-06', 'رأس السنة الهجرية (1 محرم 1449)', 'Islamic New Year (1 Muharram 1449)', 2027, 'lunar', true, 'umm-al-qura-1449', 'لم يصدر بعد عن المعهد القومي للبحوث الفلكية؛ التاريخ من تقويم أم القرى ويُصحح عند صدور الإعلان.'),
+          ('2027-08-14', 'المولد النبوي (12 ربيع الأول 1449)', 'Prophet Muhammad''s Birthday (12 Rabi al-Awwal 1449)', 2027, 'lunar', true, 'umm-al-qura-1449', 'لم يصدر بعد عن المعهد القومي للبحوث الفلكية؛ التاريخ من تقويم أم القرى ويُصحح عند صدور الإعلان.')
+      ON CONFLICT (holiday_date) DO UPDATE SET
+        name_ar = EXCLUDED.name_ar,
+        name_en = EXCLUDED.name_en,
+        year = EXCLUDED.year,
+        kind = EXCLUDED.kind,
+        provisional = EXCLUDED.provisional,
+        source = EXCLUDED.source,
+        note = EXCLUDED.note,
+        is_stale = false;
+    `);
+    await client.query(`
+      UPDATE hr_public_holidays
+      SET is_stale = true
+      WHERE source IN ('nriag-2027', 'umm-al-qura-1449')
+        AND holiday_date <> ALL (ARRAY['2027-01-07', '2027-01-25', '2027-04-25', '2027-05-01', '2027-05-03', '2027-06-30', '2027-07-23', '2027-10-06', '2027-03-09', '2027-03-10', '2027-03-11', '2027-05-15', '2027-05-16', '2027-05-17', '2027-05-18', '2027-06-06', '2027-08-14']);
+    `);
+
     // ── Category from the item code (map + trigger + one backfill) ───────────
     // A line that carries no category is the reason the KPI cannot be measured:
     // 10,525 live lines had none, and 98% of them pointed at an item that already
