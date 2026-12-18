@@ -1,4 +1,13 @@
-import { pgTable, text, serial, timestamp, integer, numeric, uniqueIndex, index } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  serial,
+  timestamp,
+  integer,
+  numeric,
+  uniqueIndex,
+  index,
+} from "drizzle-orm/pg-core";
 
 // ── UNSPSC reference data — بيانات مرجعية للقراءة فقط ───────────────────────
 // Loaded from the official UNGM export (https://www.ungm.org/Public/UNSPSC/Excel).
