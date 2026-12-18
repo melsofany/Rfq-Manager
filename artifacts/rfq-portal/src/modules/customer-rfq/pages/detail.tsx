@@ -1,4 +1,5 @@
 import { DocumentChain } from "@/components/DocumentChain";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { useEffect, useState, useCallback } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
@@ -66,6 +67,7 @@ export default function CustomerRfqDetailPage() {
   const id = parseInt(params.id, 10);
   const [location, navigate] = useLocation();
   const queryClient = useQueryClient();
+  const { t } = useLanguage();
 
   const { data: rfq, isLoading } = useGetCustomerRfq(id);
   const { employee } = useAuth();
@@ -661,17 +663,14 @@ export default function CustomerRfqDetailPage() {
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium w-8">
                         #
                       </th>
+                      <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium whitespace-nowrap">
+                        {t("table.itemCode")}
+                      </th>
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
                         Part No
                       </th>
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
                         Line Item
-                      </th>
-                      <th
-                        className="px-4 py-2.5 text-muted-foreground text-xs font-medium whitespace-nowrap"
-                        title="Item Code"
-                      >
-                        كود الصنف
                       </th>
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
                         التوصيف
@@ -721,13 +720,13 @@ export default function CustomerRfqDetailPage() {
                               {i + 1}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
+                              {it.itemCode ?? "—"}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
                               {it.partNo ?? "—"}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
                               {it.lineItem ?? "—"}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
-                              {it.itemCode ?? "—"}
                             </td>
                             <td className="px-4 py-2.5 text-xs">{it.description ?? "—"}</td>
                             <td className="px-4 py-2.5 text-xs">{it.uom ?? "—"}</td>
