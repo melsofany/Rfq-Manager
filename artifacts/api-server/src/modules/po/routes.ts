@@ -56,16 +56,21 @@ async function loadPoItemCodes(poItemIds: number[]): Promise<Map<number, string>
   const out = new Map<number, string>();
   const ids = poItemIds.filter((v) => Number.isInteger(v));
   if (!ids.length) return out;
-  const res = await db.execute(sql`
-    select poi.id as po_item_id, im.code as code
-    from purchase_order_items poi
-    join customer_po_items cpi on cpi.id = poi.customer_po_item_id
-    join customer_rfq_items cri on cri.id = cpi.customer_rfq_item_id
-    join item_master im on im.id = cri.item_master_id
-    where poi.id = any(${ids}) and im.code is not null`);
-  const rows =
-    (res as unknown as { rows?: Array<{ po_item_id: number; code: string }> }).rows ?? [];
-  for (const r of rows) out.set(Number(r.po_item_id), String(r.code));
+  try {
+    const res = await db.execute(sql`
+      select poi.id as po_item_id, im.code as code
+      from purchase_order_items poi
+      join customer_po_items cpi on cpi.id = poi.customer_po_item_id
+      join customer_rfq_items cri on cri.id = cpi.customer_rfq_item_id
+      join item_master im on im.id = cri.item_master_id
+      where poi.id = any(${ids}) and im.code is not null`);
+    const rows =
+      (res as unknown as { rows?: Array<{ po_item_id: number; code: string }> }).rows ?? [];
+    for (const r of rows) out.set(Number(r.po_item_id), String(r.code));
+  } catch {
+    // The code is a label, not the order: a failed lookup must never stop a PO
+    // from being sent or printed. The column simply shows a dash.
+  }
   return out;
 }
 
