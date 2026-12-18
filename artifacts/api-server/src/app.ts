@@ -8,7 +8,7 @@ import path from "path";
 import { existsSync } from "fs";
 import { getPool } from "@workspace/db";
 import router from "./routes";
-import { getRequestForWorker, submitAnswer } from "./modules/ai-assistant/delegated";
+import { getRequestForWorker, submitAnswer, tokenMatches } from "./modules/ai-assistant/delegated";
 import admsRouter from "./modules/hr/adms";
 import { logger } from "./shared/logger";
 
@@ -160,6 +160,54 @@ app.get("/api/ai/delegated/request/:requestId", async (req, res) => {
     return;
   }
   res.status(result.status).json({ error: result.reason ?? "rejected" });
+});
+
+// The worker reviews pending item codes. It can READ the batch and post a
+// recommendation per item; it can never approve, allocate a code or change a
+// status — approval stays a human click in the portal. Same bearer token as the
+// other delegated endpoints.
+app.get("/api/ai/delegated/item-review", async (req, res) => {
+  const header = req.get("authorization") ?? "";
+  const bearer = header.replace(/^Bearer\s+/i, "").trim();
+  const token = bearer || (req.get("x-delegate-token") ?? "").trim();
+  if (!tokenMatches(token || null)) {
+    res.status(401).json({ error: "unauthorized" });
+    return;
+  }
+  const limit = Number(req.query.limit) || 25;
+  const { listPendingForWorker } = await import("./modules/rfq/item-master");
+  res.json({ items: await listPendingForWorker(limit) });
+});
+
+app.post("/api/ai/delegated/item-review/notes", async (req, res) => {
+  const header = req.get("authorization") ?? "";
+  const bearer = header.replace(/^Bearer\s+/i, "").trim();
+  const token = bearer || (req.get("x-delegate-token") ?? "").trim();
+  if (!tokenMatches(token || null)) {
+    res.status(401).json({ error: "unauthorized" });
+    return;
+  }
+  const body = (req.body ?? {}) as { reviews?: unknown };
+  const list = Array.isArray(body.reviews) ? body.reviews : [];
+  const { recordWorkerReview } = await import("./modules/rfq/item-master");
+  let stored = 0;
+  for (const raw of list.slice(0, 100)) {
+    const r = raw as {
+      item_master_id?: unknown;
+      action?: unknown;
+      unspsc_code?: unknown;
+      note?: unknown;
+    };
+    const id = Number(r.item_master_id);
+    if (!Number.isFinite(id)) continue;
+    const ok = await recordWorkerReview(id, {
+      action: (r.action as "approve" | "pick" | "duplicate") ?? "approve",
+      unspscCode: typeof r.unspsc_code === "string" ? r.unspsc_code : null,
+      note: typeof r.note === "string" ? r.note : null,
+    });
+    if (ok) stored += 1;
+  }
+  res.json({ ok: true, stored });
 });
 
 app.use("/api", router);

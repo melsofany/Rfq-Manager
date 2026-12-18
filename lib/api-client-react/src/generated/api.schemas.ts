@@ -528,6 +528,8 @@ export interface CustomerRfqLineItem {
      * @nullable
      */
   total?: number | null;
+  /** The Item Code (كود الصنف) — shown beside the description, never instead of it. */
+  itemCode?: string | null;
   /** True when this line item already appears on an issued customer PO (detail page highlights such rows green). */
   hasPo?: boolean;
   createdAt: string;

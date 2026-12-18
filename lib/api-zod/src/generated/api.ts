@@ -954,6 +954,7 @@ export const GetCustomerRfqResponse = zod.object({
   "qty": zod.number().nullish(),
   "unitPrice": zod.number().nullish(),
   "total": zod.number().nullish().describe('qty \* unitPrice, computed by the server'),
+  "itemCode": zod.string().nullish().describe('The Item Code (كود الصنف) — shown beside the description, never instead of it.'),
   "hasPo": zod.boolean().optional().describe('True when this line item already appears on an issued customer PO (detail page highlights such rows green).'),
   "createdAt": zod.string()
 })).optional()
@@ -1023,6 +1024,7 @@ export const UpdateCustomerRfqResponse = zod.object({
   "qty": zod.number().nullish(),
   "unitPrice": zod.number().nullish(),
   "total": zod.number().nullish().describe('qty \* unitPrice, computed by the server'),
+  "itemCode": zod.string().nullish().describe('The Item Code (كود الصنف) — shown beside the description, never instead of it.'),
   "hasPo": zod.boolean().optional().describe('True when this line item already appears on an issued customer PO (detail page highlights such rows green).'),
   "createdAt": zod.string()
 })).optional()

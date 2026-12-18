@@ -20,6 +20,7 @@ import {
   employeeCategoriesTable,
   customerRfqItemCategoriesTable,
   supplierCategoriesTable,
+  itemMasterTable,
 } from "@workspace/db";
 import {
   eq,
@@ -3115,12 +3116,26 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
     row.rfq.expiryDate,
   );
   const poItemIdSet = new Set(requestStatus.poItemIds);
+  // The Item Code for each line, in one extra read keyed by item_master id.
+  const masterIds = [
+    ...new Set(items.map((i) => i.itemMasterId).filter((v): v is number => v != null)),
+  ];
+  const codeById = new Map<number, string>();
+  if (masterIds.length) {
+    const codes = await db
+      .select({ id: itemMasterTable.id, code: itemMasterTable.code })
+      .from(itemMasterTable)
+      .where(inArray(itemMasterTable.id, masterIds));
+    for (const c of codes) if (c.code) codeById.set(c.id, c.code);
+  }
   res.json({
     ...serialize(row.rfq, items.length),
     requestStatus,
     items: items.map((i) => ({
       id: i.id,
       customerRfqId: i.customerRfqId,
+      // The Item Code (كود الصنف) — shown beside the description, never instead of it.
+      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId) ?? null) : null,
       partNo: i.partNo,
       lineItem: i.lineItem,
       description: i.description,
@@ -3467,12 +3482,14 @@ router.patch("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> =
     updated.expiryDate,
   );
   const poItemIdSet = new Set(requestStatus.poItemIds);
+  const codeById = await loadItemCodes(itemRows.map((i) => i.itemMasterId));
   res.json({
     ...serialize(updated, itemRows.length),
     requestStatus,
     items: itemRows.map((i) => ({
       id: i.id,
       customerRfqId: i.customerRfqId,
+      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId) ?? null) : null,
       partNo: i.partNo,
       lineItem: i.lineItem,
       description: i.description,
@@ -3785,13 +3802,29 @@ router.get("/customer-rfq/:id/chain", async (req, res): Promise<void> => {
 // Builds the quotation PDF for one customer RFQ, and sends it by WhatsApp,
 // email, or both. The quotation number is the internal RFQ number.
 
+/**
+ * Item Codes for a set of item_master ids, in one read. Used wherever a line
+ * list is rendered so the code always sits beside the untouched description.
+ */
+async function loadItemCodes(ids: Array<number | null | undefined>): Promise<Map<number, string>> {
+  const wanted = [...new Set(ids.filter((v): v is number => v != null))];
+  const out = new Map<number, string>();
+  if (!wanted.length) return out;
+  const rows = await db
+    .select({ id: itemMasterTable.id, code: itemMasterTable.code })
+    .from(itemMasterTable)
+    .where(inArray(itemMasterTable.id, wanted));
+  for (const r of rows) if (r.code) out.set(r.id, r.code);
+  return out;
+}
+
 async function loadQuotationData(id: number) {
   const [rfq] = await db.select().from(customerRfqsTable).where(eq(customerRfqsTable.id, id));
   if (!rfq) return null;
   const [customer] = rfq.customerId
     ? await db.select().from(customersTable).where(eq(customersTable.id, rfq.customerId))
     : [undefined];
-  const items = await db
+  const rows = await db
     .select()
     .from(customerRfqItemsTable)
     .where(
@@ -3801,6 +3834,14 @@ async function loadQuotationData(id: number) {
       ),
     )
     .orderBy(customerRfqItemsTable.id);
+  // The Item Code sits beside the description and never replaces it. One extra
+  // read keyed by item_master id keeps this cheap and leaves the row shape the
+  // rest of the route already relies on untouched.
+  const codeById = await loadItemCodes(rows.map((r) => r.itemMasterId));
+  const items = rows.map((r) => ({
+    ...r,
+    itemCode: r.itemMasterId != null ? (codeById.get(r.itemMasterId) ?? null) : null,
+  }));
   return { rfq, customer, items };
 }
 

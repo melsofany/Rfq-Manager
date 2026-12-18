@@ -7,6 +7,7 @@ import { logger } from "./shared/logger";
 import { runFullSync } from "./shared/sheet-sync";
 import { verifyMirrorSheetAccess } from "./shared/google-sheets";
 import { initDb } from "./shared/init-db";
+import { initItemMasterSchema } from "./shared/init-item-master";
 import {
   ensureWorkOrderTemplate,
   ensurePoCancelTemplate,
@@ -50,6 +51,9 @@ process.on("unhandledRejection", (reason) => {
 initDb()
   .then(async () => {
     logger.info("DB initialized successfully");
+    // Item master + UNSPSC tables: every statement is IF NOT EXISTS, so this is
+    // a no-op on a database that already has them.
+    await initItemMasterSchema();
     // Fail loudly HERE rather than in a supplier's spam folder: a sender that
     // does not match the authenticated account silently breaks DKIM alignment.
     verifySenderIdentity();

@@ -667,6 +667,12 @@ export default function CustomerRfqDetailPage() {
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
                         Line Item
                       </th>
+                      <th
+                        className="px-4 py-2.5 text-muted-foreground text-xs font-medium whitespace-nowrap"
+                        title="Item Code"
+                      >
+                        كود الصنف
+                      </th>
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
                         التوصيف
                       </th>
@@ -695,7 +701,7 @@ export default function CustomerRfqDetailPage() {
                     {(rfq.items ?? []).length === 0 ? (
                       <tr>
                         <td
-                          colSpan={11}
+                          colSpan={12}
                           className="px-4 py-6 text-center text-muted-foreground text-sm"
                         >
                           لا توجد بنود
@@ -719,6 +725,9 @@ export default function CustomerRfqDetailPage() {
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
                               {it.lineItem ?? "—"}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
+                              {it.itemCode ?? "—"}
                             </td>
                             <td className="px-4 py-2.5 text-xs">{it.description ?? "—"}</td>
                             <td className="px-4 py-2.5 text-xs">{it.uom ?? "—"}</td>

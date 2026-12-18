@@ -40,6 +40,9 @@ export const customerRfqItemsTable = pgTable("customer_rfq_items", {
   unitPrice: numeric("unit_price", { precision: 15, scale: 4 }),
   // Item category (تصنيف البند). Plain integer; DB FK added in init-db.ts.
   categoryId: integer("category_id"),
+  // Unified item master row (السجل الموحّد للبنود): the line carries its code.
+  // Plain integer; DDL lives in init-db.mjs. Nullable until a code is assigned.
+  itemMasterId: integer("item_master_id"),
   // ── AI classification analysis (تحليل التصنيف) ────────────────────────────
   // The classifier's multi-dimensional read of the item, stored so the manager
   // can review the SUGGESTION beside the decision (the operator's requirement:
