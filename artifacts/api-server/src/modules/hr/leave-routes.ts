@@ -14,17 +14,17 @@ import { Router, type IRouter, type Request, type Response, type NextFunction } 
 import { db, hrEmployeesTable, hrLeaveTypesTable, hrLeaveRequestsTable } from "@workspace/db";
 import { and, asc, eq, inArray, desc } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { loadCalendar, requireHr, requireHrWrite } from "./routes";
 import {
-  inclusiveDays,
   rangesOverlap,
   remainingBalance,
   isValidYmd,
-  daysInYear,
+  annualLeaveUsedDays,
+  workingDays,
 } from "./leave-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 const CODE_RE = /^[a-z][a-z0-9_]{1,31}$/;
 
@@ -184,7 +184,14 @@ router.post("/hr/leave-requests", async (req, res): Promise<void> => {
     return;
   }
 
-  const days = inclusiveDays(startDate, endDate);
+  // A day of leave is a WORKING day: the weekly day off and a public holiday
+  // are not leave, so they neither use the balance nor count in the request.
+  const calendar = await loadCalendar();
+  const days = workingDays(startDate, endDate, calendar);
+  if (days === 0) {
+    res.status(400).json({ error: "الفترة المختارة مفيش فيها أيام عمل" });
+    return;
+  }
   const existing = await db
     .select()
     .from(hrLeaveRequestsTable)
@@ -201,9 +208,7 @@ router.post("/hr/leave-requests", async (req, res): Promise<void> => {
 
   if (type.annualDays > 0 && type.paid) {
     const year = Number(startDate.slice(0, 4));
-    const used = existing
-      .filter((r) => r.leaveTypeId === leaveTypeId)
-      .reduce((sum, r) => sum + daysInYear(r.startDate, r.endDate, year), 0);
+    const used = annualLeaveUsedDays(existing, leaveTypeId, year, calendar);
     const remaining = remainingBalance(type.annualDays, used);
     if (days > remaining) {
       res.status(400).json({ error: `الرصيد غير كافٍ (المتاح ${remaining} يوم)` });
@@ -300,18 +305,25 @@ router.get("/hr/leave-balances", async (req, res): Promise<void> => {
     .from(hrLeaveRequestsTable)
     .where(inArray(hrLeaveRequestsTable.status, ["approved", "pending"]));
 
+  const calendar = await loadCalendar();
   const rows = emps.map((e) => ({
     employeeId: e.id,
     employeeNo: e.employeeNo,
     fullName: e.fullName,
     balances: types.map((t) => {
       const mine = reqs.filter((r) => r.employeeId === e.id && r.leaveTypeId === t.id);
-      const used = mine
-        .filter((r) => r.status === "approved")
-        .reduce((s, r) => s + daysInYear(r.startDate, r.endDate, year), 0);
-      const pending = mine
-        .filter((r) => r.status === "pending")
-        .reduce((s, r) => s + daysInYear(r.startDate, r.endDate, year), 0);
+      const used = annualLeaveUsedDays(
+        mine.filter((r) => r.status === "approved"),
+        t.id,
+        year,
+        calendar,
+      );
+      const pending = annualLeaveUsedDays(
+        mine.filter((r) => r.status === "pending"),
+        t.id,
+        year,
+        calendar,
+      );
       return {
         leaveTypeId: t.id,
         code: t.code,
