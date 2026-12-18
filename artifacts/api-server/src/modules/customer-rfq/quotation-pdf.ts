@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import bidiFactory from "bidi-js";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { existsSync } from "fs";
@@ -43,6 +44,52 @@ export interface QuotationPdfOptions {
 const ARABIC_RE = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
 
 // PDFKit does not shape Arabic: reverse word order for right-to-left display.
+/**
+ * True RTL layout for a paragraph.
+ *
+ * `rtl()` above reverses the words of a single line, which is enough for a
+ * short label but wrong for a paragraph: the wrapper then breaks the reversed
+ * string into lines in reverse reading order, and neutral characters —
+ * parentheses, slashes, the Latin token inside an Arabic sentence — end up on
+ * the wrong side. This wraps in LOGICAL order first, then reorders each line
+ * with the Unicode bidi algorithm, so lines stack top to bottom in reading
+ * order and brackets close on the right words.
+ */
+function bidiVisualLine(text: string): string {
+  try {
+    const api = bidi as unknown as {
+      getEmbeddingLevels: (t: string, d: string) => unknown;
+      getReorderedString: (t: string, e: unknown) => string;
+    };
+    return api.getReorderedString(text, api.getEmbeddingLevels(text, "rtl"));
+  } catch {
+    return rtl(text);
+  }
+}
+
+/** Wrap logical text to `width`, then return each line in visual RTL order. */
+function rtlLines(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  width: number,
+  fontSize: number,
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = "";
+  doc.font("Amiri").fontSize(fontSize);
+  for (const w of words) {
+    const test = cur ? `${cur} ${w}` : w;
+    if (!cur || doc.widthOfString(test) <= width) cur = test;
+    else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.map((l) => bidiVisualLine(l));
+}
+
 function rtl(text: string): string {
   if (!text) return text;
   const trimmed = text.trim();
@@ -255,12 +302,8 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
           .font("Amiri")
           .fontSize(9)
           .heightOfString(rtl(desc || "—"), { width: cols.desc - 6 });
-        const trH = tr
-          ? doc
-              .font("Amiri")
-              .fontSize(8)
-              .heightOfString(rtl(tr), { width: cols.desc - 6 })
-          : 0;
+        const trLines = tr ? rtlLines(doc, tr, cols.desc - 6, 8) : [];
+        const trH = trLines.length * 10;
         const rowH = Math.max(22, descH + trH + 8);
         if (y + rowH > doc.page.height - 120) {
           doc.addPage();
@@ -292,11 +335,19 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
         // and lighter, so the eye reads the source line first.
         if (tr) {
           const descX = M + cols.n + cols.code + cols.part;
-          doc
-            .font("Amiri")
-            .fontSize(8)
-            .fillColor("#5b6b80")
-            .text(rtl(tr), descX + 3, y + 5 + descH, { width: cols.desc - 6, align: "right" });
+          let ty = y + 5 + descH;
+          for (const ln of trLines) {
+            doc
+              .font("Amiri")
+              .fontSize(8)
+              .fillColor("#5b6b80")
+              .text(ln, descX + 3, ty, {
+                width: cols.desc - 6,
+                align: "right",
+                lineBreak: false,
+              });
+            ty += 10;
+          }
           doc.fillColor("#111111").fontSize(9);
         }
         doc
