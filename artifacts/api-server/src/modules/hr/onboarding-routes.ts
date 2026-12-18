@@ -17,7 +17,7 @@ import {
 } from "@workspace/db";
 import { and, eq, like, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { requireHr } from "./routes";
+import { requireHr, requireHrWrite } from "./routes";
 import { encryptField, last4, isHrKeyConfigured } from "../../shared/hr-crypto";
 import {
   CONTRACT_TYPES,
@@ -38,7 +38,7 @@ import { logger } from "../../shared/logger";
 import { parseMoney } from "./discipline-logic";
 
 const router: IRouter = Router();
-router.use("/hr", requireAuth, requireHr);
+router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PIN_RE = /^[A-Za-z0-9_-]{1,32}$/;
