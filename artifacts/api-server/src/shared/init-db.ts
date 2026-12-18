@@ -4006,4 +4006,3 @@ export async function initDb(): Promise<void> {
     logger.warn({ err }, "init-db: review-placeholder prune failed (non-fatal)");
   }
 }
-
