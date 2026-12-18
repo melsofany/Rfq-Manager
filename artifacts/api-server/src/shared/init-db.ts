@@ -3902,6 +3902,87 @@ export async function initDb(): Promise<void> {
     logger.error({ err }, "init-db: supplier review migration block FAILED");
   }
 
+  // ── Item master + UNSPSC (السجل الموحّد للبنود) ───────────────────────────
+  // Reference data (unspsc_code) is loaded from the official UNGM export; the
+  // item code is `<unspsc>.<4-digit>` and is written ONLY on approval, so a new
+  // match lands as a pending proposal first. Uniqueness is enforced here:
+  // one full code per item, one row per normalised item.
+  try {
+    await db.execute(sql.raw(`
+      CREATE TABLE IF NOT EXISTS unspsc_code (
+        code TEXT PRIMARY KEY,
+        segment_code TEXT,
+        segment_title TEXT,
+        family_code TEXT,
+        family_title TEXT,
+        class_code TEXT,
+        class_title TEXT,
+        title TEXT NOT NULL,
+        definition TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS unspsc_code_title_idx ON unspsc_code (title);
+      CREATE INDEX IF NOT EXISTS unspsc_code_segment_idx ON unspsc_code (segment_code);
+
+      CREATE TABLE IF NOT EXISTS unspsc_code_seq (
+        unspsc_code TEXT PRIMARY KEY,
+        last_seq INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS item_master (
+        id SERIAL PRIMARY KEY,
+        code TEXT,
+        unspsc_code TEXT,
+        proposed_unspsc_code TEXT,
+        normalized_description TEXT NOT NULL,
+        display_description TEXT NOT NULL,
+        category_id INTEGER,
+        uom TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        match_source TEXT,
+        match_score NUMERIC(6,3),
+        shortlist TEXT,
+        source_line TEXT,
+        review_recommendation TEXT,
+        review_unspsc_code TEXT,
+        review_note TEXT,
+        reviewed_by_worker_at TIMESTAMPTZ,
+        approved_by INTEGER,
+        approved_at TIMESTAMPTZ,
+        first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        occurrences INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS item_master_code_key ON item_master (code);
+      CREATE UNIQUE INDEX IF NOT EXISTS item_master_normalized_key ON item_master (normalized_description);
+      CREATE INDEX IF NOT EXISTS item_master_unspsc_idx ON item_master (unspsc_code);
+      CREATE INDEX IF NOT EXISTS item_master_status_idx ON item_master (status);
+
+      CREATE TABLE IF NOT EXISTS item_master_alias (
+        id SERIAL PRIMARY KEY,
+        item_master_id INTEGER NOT NULL REFERENCES item_master(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        raw_value TEXT,
+        hits INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS item_master_alias_kind_value_key ON item_master_alias (kind, value);
+      CREATE INDEX IF NOT EXISTS item_master_alias_master_idx ON item_master_alias (item_master_id);
+
+      ALTER TABLE item_master ADD COLUMN IF NOT EXISTS review_recommendation TEXT;
+      ALTER TABLE item_master ADD COLUMN IF NOT EXISTS review_unspsc_code TEXT;
+      ALTER TABLE item_master ADD COLUMN IF NOT EXISTS review_note TEXT;
+      ALTER TABLE item_master ADD COLUMN IF NOT EXISTS reviewed_by_worker_at TIMESTAMPTZ;
+
+      ALTER TABLE customer_rfq_items ADD COLUMN IF NOT EXISTS item_master_id INTEGER;
+    `));
+  } catch (err) {
+    logger.error({ err }, "init-db: item master migration block FAILED");
+  }
+
   // A «يحتاج للمراجعة» placeholder is a working state, so one that holds nobody
   // is removed at boot — the case a crash between creating it and re-filing its
   // suppliers would otherwise leave behind. Best-effort: a boot must not fail
@@ -3914,4 +3995,4 @@ export async function initDb(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "init-db: review-placeholder prune failed (non-fatal)");
   }
-}
+       }
