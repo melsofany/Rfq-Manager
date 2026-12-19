@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { BankCombobox } from "@/components/BankCombobox";
 import { ArrowLeft, AlertCircle, Landmark, FileText } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { validateEgyptianPhone } from "@/lib/phone";
+import { cleanPhoneInput, validateEgyptianPhone } from "@/lib/phone";
 import { TradeCategoryPicker } from "./TradeCategoryPicker";
 
 export default function NewSupplierPage() {
@@ -50,9 +50,14 @@ export default function NewSupplierPage() {
   // defect (length, prefix, stray characters) so the operator can fix it there.
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [phone2Error, setPhone2Error] = useState<string | null>(null);
-  // The number the welcome will be sent to, in E.164, waiting for the operator
-  // to say it is right. Nothing is sent and nothing is saved before that.
-  const [pending, setPending] = useState<{ phone: string; phone2: string } | null>(null);
+  // The number is verified as soon as it is complete — before the save, not on
+  // it. The save stays locked until the provider answers.
+  const [waState, setWaState] = useState<
+    "idle" | "checking" | "verified" | "unconfirmed" | "not_on_whatsapp" | "error"
+  >("idle");
+  // One send per distinct number in this form session: a number already checked
+  // answers from here instead of sending a second welcome.
+  const checkedNumbers = useRef(new Map<string, "verified" | "unconfirmed" | "not_on_whatsapp">());
 
   const createMutation = useCreateSupplier({
     mutation: {
@@ -66,9 +71,12 @@ export default function NewSupplierPage() {
         const msg = data?.error;
         // A number the provider says is not on WhatsApp belongs beside the field.
         if (data?.field === "phone" || data?.field === "phone2") {
-          if (data.field === "phone") setPhoneError(msg ?? t("supNew.saveError"));
-          else setPhone2Error(msg ?? t("supNew.saveError"));
-          setPending(null);
+          if (data.field === "phone") {
+            setPhoneError(msg ?? t("supNew.saveError"));
+            setWaState("not_on_whatsapp");
+          } else {
+            setPhone2Error(msg ?? t("supNew.saveError"));
+          }
           return;
         }
         setServerError(msg ?? t("supNew.saveError"));
@@ -77,6 +85,52 @@ export default function NewSupplierPage() {
   });
 
   const update = (field: string, value: string) => setForm((prev) => ({ ...prev, [field]: value }));
+
+  useEffect(() => {
+    const raw = form.phone;
+    if (!raw.trim()) {
+      setWaState("idle");
+      return;
+    }
+    const check = validateEgyptianPhone(raw, "رقم واتساب");
+    if (!check.ok) {
+      // Incomplete or malformed: no send, no verdict.
+      setWaState("idle");
+      return;
+    }
+    const number = check.value;
+    const known = checkedNumbers.current.get(number);
+    if (known) {
+      setWaState(known);
+      return;
+    }
+    setWaState("checking");
+    // Debounced: typing must not fire mid-number, and a re-render must not fire
+    // a second send for the same number.
+    const timer = setTimeout(async () => {
+      if (checkedNumbers.current.has(number)) return;
+      try {
+        const res = await fetch("/api/suppliers/whatsapp-check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: number, name: form.name }),
+        });
+        const data = (await res.json()) as {
+          status?: "verified" | "unconfirmed" | "not_on_whatsapp";
+        };
+        if (!res.ok || !data.status) {
+          setWaState("error");
+          return;
+        }
+        checkedNumbers.current.set(number, data.status);
+        setWaState(data.status);
+      } catch {
+        setWaState("error");
+      }
+    }, 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.phone]);
 
   const toggleCat = (name: string) => {
     setSelectedCats((prev) => {
@@ -107,21 +161,22 @@ export default function NewSupplierPage() {
       setPhone2Error(phone2Check.error);
       return;
     }
+    if (waState !== "verified" && waState !== "unconfirmed") {
+      setPhoneError(
+        waState === "not_on_whatsapp"
+          ? "الرقم مش مسجل على واتساب — صحّحه الأول."
+          : "لسه بنتحقق من الرقم على واتساب…",
+      );
+      return;
+    }
     setPhoneError(null);
     setPhone2Error(null);
-    // Show the number the welcome will go to, in international format, and wait
-    // for a yes. A mistyped number must never send a welcome to a stranger.
-    setPending({ phone: phoneCheck.value, phone2: phone2Check.value });
-  };
-
-  const confirmAndSave = () => {
-    if (!pending) return;
     const category = Array.from(selectedCats).join(",");
     createMutation.mutate({
       data: {
         ...form,
-        phone: pending.phone,
-        phone2: pending.phone2,
+        phone: phoneCheck.value,
+        phone2: phone2Check.value,
         category,
         invoiceHasVat,
       } as Parameters<typeof createMutation.mutate>[0]["data"],
@@ -213,7 +268,9 @@ export default function NewSupplierPage() {
               <Input
                 value={form.phone}
                 onChange={(e) => {
-                  update("phone", e.target.value);
+                  // The space disappears as he types, not later: the field holds
+                  // what will actually be sent.
+                  update("phone", cleanPhoneInput(e.target.value));
                   setPhoneError(null);
                 }}
                 placeholder={t("supF.phonePlaceholder")}
@@ -222,6 +279,22 @@ export default function NewSupplierPage() {
                 aria-invalid={phoneError ? true : undefined}
                 className={phoneError ? "border-destructive" : undefined}
               />
+              {waState === "checking" && (
+                <p className="text-xs text-muted-foreground">جاري التحقق من الرقم على واتساب…</p>
+              )}
+              {waState === "verified" && (
+                <p className="text-xs text-emerald-700">الرقم مسجل على واتساب ✓</p>
+              )}
+              {waState === "not_on_whatsapp" && (
+                <p className="text-xs text-destructive">
+                  الرقم مش مسجل على واتساب — اتأكد من الرقم أو اكتب رقم تاني.
+                </p>
+              )}
+              {(waState === "unconfirmed" || waState === "error") && (
+                <p className="text-xs text-amber-700">
+                  تعذر التحقق من الرقم — هنسجّله بحالة «لسه ما اتأكدش» ونعيد المحاولة بعدين.
+                </p>
+              )}
               {phoneError && <p className="text-xs text-destructive">{phoneError}</p>}
             </div>
             <div className="space-y-1.5">
@@ -365,34 +438,20 @@ export default function NewSupplierPage() {
             </div>
           )}
 
-          {pending && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-2" dir="rtl">
-              <p className="text-sm font-semibold">رقم الواتساب اللي هيتبعت عليه رسالة الترحيب</p>
-              <p className="text-lg font-bold" dir="ltr">
-                {pending.phone}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                الرقم ده صح على واتساب؟ الترحيب بيتبعت مرة واحدة بس عند التسجيل، ومش بيتبعت لرقم مش
-                متأكدين منه — لو فيه غلط ارجع صحّحه الأول.
-              </p>
-              <div className="flex gap-2 pt-1">
-                <Button type="button" onClick={confirmAndSave} disabled={createMutation.isPending}>
-                  أيوه، الرقم صح — ابعت الترحيب وسجّل
-                </Button>
-                <Button type="button" variant="outline" onClick={() => setPending(null)}>
-                  رجوع للتصحيح
-                </Button>
-              </div>
-            </div>
-          )}
-
           <div className="flex gap-3 justify-end pt-2">
             <Link href="/suppliers">
               <a className="inline-flex items-center px-4 py-2 text-sm rounded border border-border text-muted-foreground hover:text-foreground">
                 {t("supF.cancel")}
               </a>
             </Link>
-            <Button type="submit" disabled={createMutation.isPending || !form.name}>
+            <Button
+              type="submit"
+              disabled={
+                createMutation.isPending ||
+                !form.name ||
+                (waState !== "verified" && waState !== "unconfirmed")
+              }
+            >
               {createMutation.isPending ? t("supNew.saving") : t("supNew.title")}
             </Button>
           </div>
