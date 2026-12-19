@@ -513,6 +513,38 @@ router.post("/po", requireAuth, async (req, res): Promise<void> => {
   }
 });
 
+/**
+ * The stored Arabic translation of each customer-PO line's description, batched
+ * for the PO lookup that fills the new purchase order. Same chain the PO PDF
+ * uses: customer PO line -> customer RFQ line -> item master. Best-effort, like
+ * the PDF lookups: a missing translation must never block the lookup.
+ */
+async function loadCustomerPoItemTranslations(
+  customerPoItemIds: number[],
+): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const ids = customerPoItemIds.filter((v) => Number.isInteger(v));
+  if (!ids.length) return out;
+  try {
+    const rows = await db
+      .select({ id: customerPoItemsTable.id, t: itemMasterTable.descriptionTranslation })
+      .from(customerPoItemsTable)
+      .innerJoin(
+        customerRfqItemsTable,
+        eq(customerRfqItemsTable.id, customerPoItemsTable.customerRfqItemId),
+      )
+      .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
+      .where(inArray(customerPoItemsTable.id, ids));
+    for (const row of rows) {
+      const t = (row.t ?? "").trim();
+      if (t) out.set(Number(row.id), t);
+    }
+  } catch (err) {
+    console.error("loadCustomerPoItemTranslations failed", err);
+  }
+  return out;
+}
+
 router.get("/po/lookup/:poNo", requireAuth, async (req, res): Promise<void> => {
   const raw = Array.isArray(req.params.poNo) ? req.params.poNo[0] : req.params.poNo;
   const poNo = decodeURIComponent(raw);
@@ -533,6 +565,7 @@ router.get("/po/lookup/:poNo", requireAuth, async (req, res): Promise<void> => {
         .from(customerPoItemsTable)
         .where(eq(customerPoItemsTable.customerPoId, po.id));
       if (items.length > 0) {
+        const trByCpoItem = await loadCustomerPoItemTranslations(items.map((i) => i.id));
         res.json(
           items.map((i) => ({
             itemId: i.id != null ? String(i.id) : null,
@@ -540,6 +573,7 @@ router.get("/po/lookup/:poNo", requireAuth, async (req, res): Promise<void> => {
             lineItem: i.lineItem,
             partNo: i.partNo,
             description: i.description ?? "",
+            descriptionTranslation: trByCpoItem.get(i.id) ?? null,
             uom: i.uom,
             qty: i.qty != null ? Number(i.qty) : null,
             referencePrice: i.unitPrice != null ? Number(i.unitPrice) : null,
