@@ -35,6 +35,9 @@ export const rfqItemsTable = pgTable("rfq_items", {
   lineItem: text("line_item"),
   partNo: text("part_no"),
   description: text("description").notNull(),
+  // A note the buyer writes against this single line (ملاحظة على البند).
+  // Printed with the line, never shared between lines.
+  notes: text("notes"),
   uom: text("uom"),
   qty: numeric("qty", { precision: 15, scale: 4 }),
   referencePrice: numeric("reference_price", { precision: 15, scale: 4 }),

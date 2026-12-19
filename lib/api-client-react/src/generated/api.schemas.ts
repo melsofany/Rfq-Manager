@@ -1070,6 +1070,8 @@ export interface RfqItem {
   /** @nullable */
   partNo?: string | null;
   description: string;
+  /** A note written against this single line; printed with it. @nullable */
+  notes?: string | null;
   /**
    * Stored Arabic translation of `description`, drawn as a second line in the
    * same cell. The original is never changed.
@@ -1083,7 +1085,6 @@ export interface RfqItem {
   /** @nullable */
   referencePrice?: number | null;
 }
-
 export interface CustomerRfqItem {
   itemId?: string;
   /** FK to customer_rfq_items.id (present when sourced from a DB customer RFQ). */
