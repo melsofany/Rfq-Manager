@@ -828,13 +828,18 @@ export default function CustomerRfqDetailPage() {
                             <td className="px-4 py-2.5 text-xs">
                               {(() => {
                                 const a = it.id != null ? assignments[it.id] : undefined;
-                                if (!a || !a.categoryName)
+                                // The line's own classification first when no
+                                // assignment exists: a classified line without a
+                                // responsible employee is «بلا مسؤول», never
+                                // «غير مصنّف».
+                                const name = a?.categoryName ?? it.categoryName ?? null;
+                                if (!name)
                                   return (
                                     <span className="text-amber-600 dark:text-amber-400">
                                       غير مصنّف
                                     </span>
                                   );
-                                return <span className="text-foreground">{a.categoryName}</span>;
+                                return <span className="text-foreground">{name}</span>;
                               })()}
                             </td>
                             <td className="px-4 py-2.5 text-xs">

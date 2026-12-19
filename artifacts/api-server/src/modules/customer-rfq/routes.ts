@@ -3163,6 +3163,19 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
     for (const c of codes) if (c.code) codeById.set(c.id, c.code);
   }
   const translationById = await loadItemTranslations(masterIds);
+  // The category name of each line, so the detail page can show what the line
+  // itself is classified as even when no assignment row exists for it.
+  const categoryIds = [
+    ...new Set(items.map((i) => i.categoryId).filter((v): v is number => v != null)),
+  ];
+  const categoryNameById = new Map<number, string>();
+  if (categoryIds.length) {
+    const rows = await db
+      .select({ id: itemCategoriesTable.id, name: itemCategoriesTable.name })
+      .from(itemCategoriesTable)
+      .where(inArray(itemCategoriesTable.id, categoryIds));
+    for (const r of rows) categoryNameById.set(r.id, r.name);
+  }
   res.json({
     ...serialize(row.rfq, items.length),
     requestStatus,
@@ -3180,6 +3193,8 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
       uom: i.uom,
       // The note the buyer wrote against this line (ملاحظة البند).
       notes: i.notes,
+      // The line's own classification, independent of any assignment.
+      categoryName: i.categoryId != null ? (categoryNameById.get(i.categoryId) ?? null) : null,
       qty: formatQty(i.qty),
       unitPrice: formatQty(i.unitPrice),
       total: computeTotal(i.qty, i.unitPrice),
