@@ -305,21 +305,32 @@ describe("item categories CRUD", () => {
     expect(res.status).not.toBe(403);
   });
 
-  it("allows a MANAGER to set category owners (self-assignment)", async () => {
+  // Responsibility is assigned per EMPLOYEE on /employees now. The per-category
+  // writer is LOCKED for every role and points at that one screen, so no second
+  // surface can put an employee on a category.
+  it("refuses the per-category owners write for a manager and points at /employees", async () => {
     sessionState.role = "manager";
     const res = await request(testApp)
       .put("/api/item-categories/1/owners")
       .send({ owners: [{ employeeId: 10, isPrimary: true }] });
-    expect(res.status).toBe(200);
-    expect(res.body.count).toBe(1);
+    expect(res.status).toBe(403);
+    expect(res.body.error).toContain("/employees");
   });
 
-  it("lets purchasing (items edit permission) set category owners", async () => {
+  it("refuses the per-category owners write for purchasing as well", async () => {
     sessionState.role = "purchasing";
     const res = await request(testApp)
       .put("/api/item-categories/1/owners")
       .send({ owners: [{ employeeId: 10, isPrimary: true }] });
-    expect(res.status).not.toBe(403);
+    expect(res.status).toBe(403);
+  });
+
+  it("writes no owner row and no audit when the per-category write is refused", async () => {
+    const res = await request(testApp)
+      .put("/api/item-categories/1/owners")
+      .send({ owners: [{ employeeId: 10, isPrimary: true }, { employeeId: 11 }] });
+    expect(res.status).toBe(403);
+    expect(auditInserts.some((a) => a.action === "item_category.owners_updated")).toBe(false);
   });
 
   it("allows a MANAGER to set an employee's categories", async () => {
@@ -331,7 +342,7 @@ describe("item categories CRUD", () => {
     expect(res.body.count).toBe(1);
   });
 
-  it("rejects two primary owners for one category with 400", async () => {
+  it("still refuses a two-primary payload — the lock answers before validation", async () => {
     const res = await request(testApp)
       .put("/api/item-categories/1/owners")
       .send({
@@ -340,17 +351,15 @@ describe("item categories CRUD", () => {
           { employeeId: 11, isPrimary: true },
         ],
       });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toContain("أساسي");
+    expect(res.status).toBe(403);
   });
 
-  it("replaces category owners and audits", async () => {
+  it("leaves the employee-categories path as the one that audits", async () => {
     const res = await request(testApp)
-      .put("/api/item-categories/1/owners")
-      .send({ owners: [{ employeeId: 10, isPrimary: true }, { employeeId: 11 }] });
+      .put("/api/employees/7/categories")
+      .send({ categories: [{ categoryId: 1, isPrimary: true }] });
     expect(res.status).toBe(200);
-    expect(res.body.count).toBe(2);
-    expect(auditInserts.some((a) => a.action === "item_category.owners_updated")).toBe(true);
+    expect(auditInserts.some((a) => a.action === "employee.categories_updated")).toBe(true);
   });
 
   it("renaming a category also rewrites the free-text suppliers.category", async () => {
@@ -423,7 +432,7 @@ describe("item categories CRUD", () => {
     expect(res.body.error).toContain("أساسي");
   });
 
-  it("maps a DB one-primary unique violation to 400 (category owners path)", async () => {
+  it("maps a DB one-primary unique violation to 400 (employee categories path)", async () => {
     const err: any = new Error("duplicate key value violates unique constraint");
     err.code = "23505";
     err.constraint = "employee_categories_one_primary_uq";
@@ -431,8 +440,8 @@ describe("item categories CRUD", () => {
       throw err;
     });
     const res = await request(testApp)
-      .put("/api/item-categories/1/owners")
-      .send({ owners: [{ employeeId: 10, isPrimary: true }] });
+      .put("/api/employees/7/categories")
+      .send({ categories: [{ categoryId: 1, isPrimary: true }] });
     expect(res.status).toBe(400);
     expect(res.body.error).toContain("أساسي");
   });
