@@ -169,15 +169,40 @@ async function listTables(): Promise<string[]> {
   return res.rows.map((r: { table_name: string }) => r.table_name);
 }
 
-/** Stream a gzipped JSON dump of all tables into `gz`. Returns per-table row counts. */
-export async function dumpDatabaseToStream(gz: Gzip): Promise<Record<string, number>> {
+/**
+ * How long one dump statement may run. `statement_timeout` is a PER-SESSION
+ * setting, so raising it on the backup's own connection changes nothing for the
+ * rest of the application: a request keeps its short timeout while the dump is
+ * allowed to finish. Overridable with BACKUP_STATEMENT_TIMEOUT_MS.
+ */
+export const BACKUP_STATEMENT_TIMEOUT_MS = (() => {
+  const raw = parseInt(process.env.BACKUP_STATEMENT_TIMEOUT_MS ?? "", 10);
+  return Number.isFinite(raw) && raw > 0 ? raw : 15 * 60 * 1000;
+})();
+
+/** The minimal query surface the dump needs; a PoolClient or the pool both fit. */
+type QueryRunner = { query: (text: string) => Promise<{ rows: unknown[] }> };
+
+/**
+ * Stream a gzipped JSON dump of all tables into `gz`. Returns per-table row counts.
+ *
+ * `runner` exists so the caller can hand over a dedicated connection whose
+ * `statement_timeout` is long enough for a full table scan. The nightly run
+ * died on 19 Dec with Postgres 57014 (canceling statement due to statement
+ * timeout) on the largest table, then passed on the retry — the dump had grown
+ * to sit right at the limit, which is a backup that fails on a bad night.
+ */
+export async function dumpDatabaseToStream(
+  gz: Gzip,
+  runner: QueryRunner = pool,
+): Promise<Record<string, number>> {
   const tables = await listTables();
   const counts: Record<string, number> = {};
 
   await writeChunk(gz, `{"createdAt":${JSON.stringify(new Date().toISOString())},"tables":{`);
   for (let t = 0; t < tables.length; t++) {
     const table = tables[t];
-    const res = await pool.query(`SELECT * FROM "public"."${table}"`);
+    const res = await runner.query(`SELECT * FROM "public"."${table}"`);
     const rows: unknown[] = res.rows ?? [];
     counts[table] = rows.length;
     await writeChunk(
@@ -343,12 +368,22 @@ export async function runDatabaseBackup(
     });
 
     let tables: Record<string, number>;
+    let dumpClient: {
+      query: (text: string) => Promise<{ rows: unknown[] }>;
+      release: () => void;
+    } | null = null;
     try {
-      tables = await dumpDatabaseToStream(gz);
+      // One connection for the dump, with its own statement timeout. Released in
+      // the finally below whatever happens, so the pool cannot leak.
+      dumpClient = await pool.connect();
+      await dumpClient.query(`SET statement_timeout = ${Math.floor(BACKUP_STATEMENT_TIMEOUT_MS)}`);
+      tables = await dumpDatabaseToStream(gz, dumpClient);
     } catch (err) {
       gz.destroy();
       body.destroy(err as Error);
       throw uploadError ?? err;
+    } finally {
+      dumpClient?.release();
     }
     const created = await createPromise;
     const fileId = created.data.id;
