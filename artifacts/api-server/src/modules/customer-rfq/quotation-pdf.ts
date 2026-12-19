@@ -1,22 +1,10 @@
 import PDFDocument from "pdfkit";
-import bidiFactory from "bidi-js";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { existsSync } from "fs";
 
 // Customer quotation (عرض سعر) PDF — sent to the customer by WhatsApp / email.
 // Same brand and fonts as the purchase-order PDF (see modules/po/po-pdf.ts).
-
-// bidi-js ships no type declarations; this is the shape we use.
-declare module "bidi-js" {
-  interface Bidi {
-    getEmbeddingLevels: (text: string, direction?: string) => unknown;
-    getReorderedString: (text: string, embeddingLevels: unknown) => string;
-  }
-  export default function bidiFactory(): Bidi;
-}
-
-const bidi = bidiFactory();
 
 export const COMPANY_PHONE = "+201113331703";
 export const COMPANY_ADDRESS = "ش.الإسكندرية - برج نجمة مطروح، الدور الرابع - مرسي مطروح";
@@ -55,29 +43,6 @@ export interface QuotationPdfOptions {
 const ARABIC_RE = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
 
 // PDFKit does not shape Arabic: reverse word order for right-to-left display.
-/**
- * True RTL layout for a paragraph.
- *
- * `rtl()` above reverses the words of a single line, which is enough for a
- * short label but wrong for a paragraph: the wrapper then breaks the reversed
- * string into lines in reverse reading order, and neutral characters —
- * parentheses, slashes, the Latin token inside an Arabic sentence — end up on
- * the wrong side. This wraps in LOGICAL order first, then reorders each line
- * with the Unicode bidi algorithm, so lines stack top to bottom in reading
- * order and brackets close on the right words.
- */
-function bidiVisualLine(text: string): string {
-  try {
-    const api = bidi as unknown as {
-      getEmbeddingLevels: (t: string, d: string) => unknown;
-      getReorderedString: (t: string, e: unknown) => string;
-    };
-    return api.getReorderedString(text, api.getEmbeddingLevels(text, "rtl"));
-  } catch {
-    return rtl(text);
-  }
-}
-
 /** Wrap logical text to `width`, then return each line in visual RTL order. */
 function rtlLines(
   doc: PDFKit.PDFDocument,
@@ -98,7 +63,13 @@ function rtlLines(
     }
   }
   if (cur) lines.push(cur);
-  return lines.map((l) => bidiVisualLine(l));
+  // PDFKit's fontkit DOES shape Arabic, but it draws runs left to right: it
+  // reverses the glyphs inside an Arabic word and leaves the WORDS in the order
+  // given. Reordering characters with the Unicode bidi algorithm therefore
+  // reversed every word a second time and printed «دادع» for «عداد». Reversing
+  // the WORD order instead lets the shaper pick the right glyphs for each word
+  // while the line still reads right to left.
+  return lines.map((l) => rtl(l));
 }
 
 function rtl(text: string): string {
