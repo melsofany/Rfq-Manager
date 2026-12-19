@@ -1259,8 +1259,11 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
 });
 
 router.get("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
-  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const id = parseInt(raw, 10);
+  const id = parseSupplierId(req.params.id);
+  if (id === null) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
   const [supplier] = await db.select().from(suppliersTable).where(eq(suppliersTable.id, id));
   if (!supplier) {
     res.status(404).json({ error: "Not found" });
@@ -1292,8 +1295,11 @@ router.get("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
 });
 
 router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
-  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const id = parseInt(raw, 10);
+  const id = parseSupplierId(req.params.id);
+  if (id === null) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
   const updates: Record<string, unknown> = {};
   const allowed = [
     "name",
@@ -1417,8 +1423,11 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
 
 // Only admin or manager can delete a supplier
 router.delete("/suppliers/:id", async (req, res): Promise<void> => {
-  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const id = parseInt(raw, 10);
+  const id = parseSupplierId(req.params.id);
+  if (id === null) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
   try {
     const [deleted] = await db.delete(suppliersTable).where(eq(suppliersTable.id, id)).returning();
     if (!deleted) {
@@ -1693,14 +1702,29 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-function parseSupplierId(raw: string | string[] | undefined): number {
-  return parseInt(Array.isArray(raw) ? raw[0] : (raw ?? ""), 10);
+/**
+ * The numeric id in `/suppliers/:id`, or null when the segment is not an id.
+ *
+ * `/api/suppliers/categories` and `/api/suppliers/category-list` are paths an
+ * older client still asks for. No route matches them, so they fall through to
+ * `/suppliers/:id` with `id = "categories"`, `parseInt` yielded NaN, and the NaN
+ * reached the database as a parameter: a request for a page that does not exist
+ * came back as a 500. A non-id segment is a 404, like any other missing path.
+ */
+function parseSupplierId(raw: string | string[] | undefined): number | null {
+  const text = Array.isArray(raw) ? raw[0] : (raw ?? "");
+  const id = Number(text);
+  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 // Totals across this supplier's non-cancelled PO lines. Net = price before VAT,
 // gross = price including VAT. A line priced tax-inclusive is divided by 1.14 for net.
 router.get("/suppliers/:id/purchases", requireAuth, async (req, res): Promise<void> => {
   const supplierId = parseSupplierId(req.params.id);
+  if (supplierId === null) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
   const result = await db.execute(sql`
     SELECT COUNT(DISTINCT poi.po_id)::int AS po_count,
            COUNT(*)::int AS line_count,
@@ -1728,6 +1752,10 @@ router.get("/suppliers/:id/purchases", requireAuth, async (req, res): Promise<vo
 // Recent PO lines of this supplier, for choosing the line a note is about.
 router.get("/suppliers/:id/po-lines", requireAuth, async (req, res): Promise<void> => {
   const supplierId = parseSupplierId(req.params.id);
+  if (supplierId === null) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
   const rows = await db
     .select({
       id: purchaseOrderItemsTable.id,
@@ -1765,6 +1793,10 @@ router.get("/suppliers/:id/po-lines", requireAuth, async (req, res): Promise<voi
 
 router.get("/suppliers/:id/notes", requireAuth, async (req, res): Promise<void> => {
   const supplierId = parseSupplierId(req.params.id);
+  if (supplierId === null) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
   const rows = await db
     .select({
       id: supplierNotesTable.id,
@@ -1787,6 +1819,10 @@ router.get("/suppliers/:id/notes", requireAuth, async (req, res): Promise<void> 
 
 router.post("/suppliers/:id/notes", requireAuth, async (req, res): Promise<void> => {
   const supplierId = parseSupplierId(req.params.id);
+  if (supplierId === null) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
   const [supplier] = await db
     .select({ id: suppliersTable.id })
     .from(suppliersTable)

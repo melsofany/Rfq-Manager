@@ -3321,6 +3321,8 @@ export async function initDb(): Promise<void> {
         deductions NUMERIC(12,2) NOT NULL,
         absence_days INTEGER NOT NULL,
         absence_amount NUMERIC(12,2) NOT NULL,
+        unpaid_leave_days INTEGER NOT NULL DEFAULT 0,
+        unpaid_leave_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
         fines_applied NUMERIC(12,2) NOT NULL,
         fines_deferred NUMERIC(12,2) NOT NULL,
         social_employee NUMERIC(12,2) NOT NULL,
@@ -3518,6 +3520,18 @@ export async function initDb(): Promise<void> {
     );
     await client.query(`ALTER TABLE hr_payslips ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ`);
     await client.query(`ALTER TABLE hr_payslips ADD COLUMN IF NOT EXISTS delivery_error TEXT`);
+    // Unpaid leave on a payslip, added after the first release. The CREATE above
+    // now carries both columns, but a table that already existed never gained
+    // them from it, and the payroll queries select them: such a database answered
+    // 500 on GET /api/hr/payroll/runs and /api/hr/reports/payroll with
+    // «column "unpaid_leave_days" does not exist». Each ALTER is its own
+    // statement so one cannot roll the other back.
+    await client.query(
+      `ALTER TABLE hr_payslips ADD COLUMN IF NOT EXISTS unpaid_leave_days INTEGER NOT NULL DEFAULT 0`,
+    );
+    await client.query(
+      `ALTER TABLE hr_payslips ADD COLUMN IF NOT EXISTS unpaid_leave_amount NUMERIC(12,2) NOT NULL DEFAULT 0`,
+    );
     // ── Backup log + settings (each its own statement: statements in one
     // client.query share an implicit transaction, so a sibling failure would
     // roll this CREATE back silently). ──
