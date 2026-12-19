@@ -502,7 +502,10 @@ export default function NewRfqPage() {
                           <td className="px-3 py-2 text-foreground">
                             <div>{item.description}</div>
                             {item.descriptionTranslation && (
-                              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground" dir="auto">
+                              <div
+                                className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                dir="auto"
+                              >
                                 {item.descriptionTranslation}
                               </div>
                             )}
