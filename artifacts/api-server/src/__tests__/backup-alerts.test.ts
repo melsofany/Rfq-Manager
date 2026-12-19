@@ -28,9 +28,11 @@ const settingsState = vi.hoisted(() => ({
 const updateBackupSettings = vi.hoisted(() =>
   vi.fn(async (p: any) => Object.assign(settingsState.value, p)),
 );
+const failuresSinceSuccess = vi.hoisted(() => ({ value: 1 }));
 vi.mock("../modules/backup/store", () => ({
   loadBackupSettings: vi.fn(async () => ({ ...settingsState.value })),
   updateBackupSettings,
+  countFailuresSinceLastSuccess: vi.fn(async () => failuresSinceSuccess.value),
 }));
 
 import {
@@ -60,6 +62,7 @@ const run: any = {
 
 describe("backup alerts", () => {
   beforeEach(() => {
+    failuresSinceSuccess.value = 1;
     vi.clearAllMocks();
     settingsState.value = {
       recipients: [],
@@ -201,5 +204,30 @@ describe("backup alerts", () => {
     ]);
     sendAlertEmail.mockRejectedValueOnce(new Error("SMTP down"));
     await expect(sendBackupFailureAlert(run)).resolves.toBeTruthy();
+  });
+
+  it("escalates instead of deduping when the backup has failed twice since the last success", async () => {
+    // One failed night that the retry rescues is a warning. Two failures with no
+    // success between them is a backup that is not running, so the dedup window
+    // must not swallow it.
+    settingsState.value.lastAlertFingerprint = "drive-auth";
+    settingsState.value.lastAlertAt = new Date();
+    failuresSinceSuccess.value = 2;
+    mockEmployeeRows([
+      {
+        id: 1,
+        name: "A",
+        email: "a@x.com",
+        phone: null,
+        role: "admin",
+        permissions: null,
+        isActive: true,
+      },
+    ]);
+
+    const summary = await sendBackupFailureAlert(run);
+
+    expect(summary.skipped).toBe(false);
+    expect(summary.streak).toBe(2);
   });
 });

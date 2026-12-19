@@ -16,7 +16,12 @@ import { db, employeesTable } from "@workspace/db";
 import { inArray } from "drizzle-orm";
 import { logger } from "../../shared/logger";
 import { sendAlertEmail } from "../../shared/email";
-import { loadBackupSettings, updateBackupSettings, type BackupRunRow } from "./store";
+import {
+  countFailuresSinceLastSuccess,
+  loadBackupSettings,
+  updateBackupSettings,
+  type BackupRunRow,
+} from "./store";
 
 export const BACKUP_ALERTS_PERM = "backup:alerts";
 /** Recipients with this role always receive alerts. */
@@ -86,14 +91,19 @@ export function failureFingerprint(error: string | null | undefined): string {
   return "other";
 }
 
-function arabicBody(run: BackupRunRow, fingerprint: string): string {
+function arabicBody(run: BackupRunRow, fingerprint: string, streak: number): string {
   return [
-    "⚠️ فشل النسخ الاحتياطي اليومي لقاعدة البيانات",
+    streak >= 2
+      ? "🚨 النسخ الاحتياطي لم ينجح — فشل متكرر"
+      : "⚠️ فشل النسخ الاحتياطي اليومي لقاعدة البيانات",
     "",
     `الوقت: ${new Date().toISOString()}`,
     `المُشغِّل: ${run.trigger}`,
     `نوع الخطأ: ${fingerprint}`,
     `عدد المحاولات: ${run.attempts}`,
+    ...(streak >= 2
+      ? [`فشل متتالٍ: ${streak} مرة بدون نسخة ناجحة بينها. النسخ الاحتياطي متوقف فعليًا.`, ""]
+      : []),
     "",
     "الخطأ:",
     run.error ?? "(غير معروف)",
@@ -111,14 +121,21 @@ export async function sendBackupFailureAlert(run: BackupRunRow): Promise<{
   emailed: number;
   whatsapped: number;
   skipped: boolean;
+  streak: number;
 }> {
-  const summary = { recipients: 0, emailed: 0, whatsapped: 0, skipped: false };
+  const summary = { recipients: 0, emailed: 0, whatsapped: 0, skipped: false, streak: 0 };
   try {
     const fingerprint = failureFingerprint(run.error);
     const settings = await loadBackupSettings();
+    // A streak of two or more failures since the last success is a backup that
+    // is not running, not a flaky night: it is never deduped away.
+    const streak = await countFailuresSinceLastSuccess().catch(() => 1);
+    summary.streak = streak;
 
-    // Dedup: the same failure within the window is not re-sent.
+    // Dedup: the same failure within the window is not re-sent — unless it has
+    // already failed again since, which is the loud case.
     if (
+      streak < 2 &&
       settings.lastAlertFingerprint === fingerprint &&
       settings.lastAlertAt &&
       Date.now() - new Date(settings.lastAlertAt).getTime() < ALERT_DEDUP_MS
@@ -135,8 +152,11 @@ export async function sendBackupFailureAlert(run: BackupRunRow): Promise<{
       return summary;
     }
 
-    const subject = "⚠️ فشل النسخ الاحتياطي لقاعدة بيانات قرطبة";
-    const body = arabicBody(run, fingerprint);
+    const subject =
+      streak >= 2
+        ? "🚨 النسخ الاحتياطي متوقف — فشل متكرر لقاعدة بيانات قرطبة"
+        : "⚠️ فشل النسخ الاحتياطي لقاعدة بيانات قرطبة";
+    const body = arabicBody(run, fingerprint, streak);
 
     const emails = recipients.map((r) => r.email).filter((e): e is string => Boolean(e));
     if (emails.length) {
