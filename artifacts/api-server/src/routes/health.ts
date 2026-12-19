@@ -2,12 +2,30 @@ import { Router, type IRouter } from "express";
 import { HealthCheckResponse } from "@workspace/api-zod";
 import { verifyEmailConnection } from "../shared/email";
 import { requireAuth } from "../middlewares/auth";
+import { BOOT_INCOMPLETE_MESSAGE, getBootState } from "../shared/boot-state";
 
 const router: IRouter = Router();
 
 router.get("/healthz", (_req, res) => {
+  const boot = getBootState();
+  // A server that started WITHOUT its migration chain is not healthy, however
+  // well it answers. This endpoint is the one place a monitor, a deploy check and
+  // an operator already look, so the boot state is published here rather than
+  // only in the log (see shared/boot-state.ts for the outage that made this
+  // necessary: the chain was abandoned at 20:40 and the app served for 40
+  // minutes with no migration and no template provisioning).
+  if (!boot.complete) {
+    res.status(503).json({
+      status: "boot_incomplete",
+      boot_complete: false,
+      boot_failed: boot.failed,
+      boot_error: boot.error,
+      error: BOOT_INCOMPLETE_MESSAGE,
+    });
+    return;
+  }
   const data = HealthCheckResponse.parse({ status: "ok" });
-  res.json(data);
+  res.json({ ...data, boot_complete: true, boot_completed_at: boot.completedAt });
 });
 
 router.get("/healthz/email", requireAuth, async (_req, res): Promise<void> => {
