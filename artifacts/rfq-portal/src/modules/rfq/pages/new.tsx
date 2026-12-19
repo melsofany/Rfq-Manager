@@ -19,6 +19,7 @@ import {
 import { Link } from "wouter";
 import { useDataEntrySession } from "@/hooks/use-data-entry-session";
 import { ExistingRfqBanner, type ExistingRfq } from "@/modules/rfq/components/ExistingRfqBanner";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 interface ItemRow {
   lineItem: string;
@@ -363,7 +364,7 @@ export default function NewRfqPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 max-w-5xl space-y-6">
+      <div className={PAGE_CLASS}>
         <div className="flex items-center gap-3">
           <Link href="/rfq">
             <a className="text-muted-foreground hover:text-foreground">
