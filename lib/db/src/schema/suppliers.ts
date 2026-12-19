@@ -11,6 +11,12 @@ export const suppliersTable = pgTable("suppliers", {
   phone: text("phone"),
   // «رقم هاتف إضافي» — a second number, kept apart from the WhatsApp number.
   phone2: text("phone2"),
+  // Is `phone` a working WhatsApp number? `verified` only after the provider
+  // confirmed delivery of the welcome; `unconfirmed` when we could not tell
+  // (transient failure — NOT a working number); `not_on_whatsapp` when the
+  // provider said the number has no account there.
+  whatsappVerified: text("whatsapp_verified"),
+  whatsappVerifiedAt: timestamp("whatsapp_verified_at", { withTimezone: true }),
   address: text("address"),
   // بيانات السجل التجاري والتسجيل الضريبي
   commercialRegister: text("commercial_register"),
@@ -59,6 +65,29 @@ export const suppliersTable = pgTable("suppliers", {
   // Which portal application produced this supplier — the trace from a supplier
   // row back to the form and its uploaded documents.
   portalApplicationId: integer("portal_application_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+/**
+ * One row per welcome we tried to send to a new supplier — the provider's
+ * message id and its final state. «مرة واحدة لكل مورد»: the create flow is the
+ * only writer, and a retry updates this row instead of sending again.
+ */
+export const supplierWhatsappWelcomesTable = pgTable("supplier_whatsapp_welcomes", {
+  id: serial("id").primaryKey(),
+  // Null when the send was refused before a supplier existed.
+  supplierId: integer("supplier_id"),
+  phone: text("phone").notNull(),
+  templateName: text("template_name").notNull(),
+  waMessageId: text("wa_message_id"),
+  // sent | delivered | not_on_whatsapp | failed
+  status: text("status").notNull(),
+  errorCode: text("error_code"),
+  errorDetail: text("error_detail"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()

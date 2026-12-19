@@ -33,6 +33,7 @@ import {
 } from "../../shared/supplier-category-links";
 import { descendantIds } from "../../shared/category-tree";
 import { validateEgyptianPhone } from "../../shared/phone";
+import { logWelcome, sendSupplierWelcome, type WelcomeResult } from "../../shared/supplier-welcome";
 import { sweepReviewQueues } from "../../shared/category-placeholder";
 import {
   saveSupplierItemCategoryLinks,
@@ -112,6 +113,10 @@ function serializeSupplier(s: typeof suppliersTable.$inferSelect) {
     contactPerson: s.contactPerson,
     email: s.email,
     phone: s.phone,
+    phone2: s.phone2,
+    // «متأكد» / «لسه ما اتأكدش» — the WhatsApp check on `phone`.
+    whatsappVerified: s.whatsappVerified,
+    whatsappVerifiedAt: s.whatsappVerifiedAt?.toISOString() ?? null,
     address: s.address,
     category: s.category,
     categories: toArray(s.category),
@@ -1095,6 +1100,27 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
     }
   }
 
+  // The welcome goes out BEFORE the supplier exists. A number the provider says
+  // has no WhatsApp account refuses the registration, and a refusal that has
+  // already saved a row is not a refusal. Any OTHER failure keeps the supplier,
+  // marked «لسه ما اتأكدش» — a transient WhatsApp fault must not lose a supplier.
+  let welcome: WelcomeResult | null = null;
+  if (phoneCheck.value) {
+    welcome = await sendSupplierWelcome({
+      phone: phoneCheck.value,
+      name: contactPerson?.trim() || name,
+    });
+    if (welcome.status === "not_on_whatsapp") {
+      await logWelcome({ supplierId: null, phone: phoneCheck.value, result: welcome });
+      res.status(422).json({
+        error: `الرقم ${phoneCheck.value} مالوش حساب واتساب — صحّح الرقم أو اكتب رقم تاني، والمورد ما اتسجلش.`,
+        field: "phone",
+        whatsapp: "not_on_whatsapp",
+      });
+      return;
+    }
+  }
+
   const [supplier] = await db
     .insert(suppliersTable)
     .values({
@@ -1104,11 +1130,18 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
       email,
       phone: phoneCheck.value || null,
       phone2: phone2Check.value || null,
+      whatsappVerified: welcome ? "unconfirmed" : null,
       address,
       ...registration,
       category,
     })
     .returning();
+
+  // One row per welcome: the provider's message id and its state, so the record
+  // can say whether the number is really on WhatsApp.
+  if (welcome && phoneCheck.value) {
+    await logWelcome({ supplierId: supplier.id, phone: phoneCheck.value, result: welcome });
+  }
 
   // Seed the LINK table from the categories just stored.
   try {
