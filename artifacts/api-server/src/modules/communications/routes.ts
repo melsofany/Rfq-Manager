@@ -19,6 +19,8 @@ import {
   rfqTable,
   rfqItemsTable,
   employeesTable,
+  whatsappRfqLinksTable,
+  whatsappPhoneLinksTable,
 } from "@workspace/db";
 import { eq, desc, sql, and, inArray, ne, isNotNull } from "drizzle-orm";
 import {
@@ -50,8 +52,10 @@ const _upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50
 
 import { resolveCustomerPoLinks } from "../../shared/po-links";
 import { guardFor } from "../../shared/permissions";
-import { supplierByPhone } from "./supplier-requests";
+import { supplierByPhone, canonicalPhone } from "./supplier-requests";
+import { linkInboundMessage } from "./rfq-links";
 import { matchQuotedMessage, wamidToken } from "./reply-quote";
+import { splitPhoneCandidates, normalizeSinglePhone } from "../../shared/phone";
 
 const router = Router();
 router.use("/whatsapp", guardFor("/whatsapp"));
@@ -1012,12 +1016,19 @@ async function recordInboundOnce(
       .limit(1);
     if (existing.length > 0) return;
 
-    const suppliers = await db.select().from(suppliersTable);
-    const matched = suppliers.find((x) => normalizePhone(x.phone ?? "") === normalizePhone(phone));
+    // Resolve the supplier the same way the unlinked list does: an operator's
+    // decision about the number first, then every number written in the
+    // supplier's phone fields. The old comparison took the whole field as one
+    // string, so a supplier holding two numbers («a / b») never matched either.
+    const matched = await supplierByPhone(phone);
 
-    await db
+    const [row] = await db
       .insert(whatsappChatsTable)
-      .values(inboundChatValues(phone, msg, senderName, matched?.id ?? null));
+      .values(inboundChatValues(phone, msg, senderName, matched?.id ?? null))
+      .returning({ id: whatsappChatsTable.id });
+    // Which request the supplier is answering — read from the sends already
+    // linked on this number. Best-effort: the message is the record.
+    if (row) await linkInboundMessage(row.id);
     broadcastWaEvent({ type: "new_message", phone });
   } catch (err) {
     logger.warn({ err, phone }, "inbound record failed — non-fatal");
@@ -2059,10 +2070,36 @@ router.get("/whatsapp/chats/:phone", requireAuth, async (req, res): Promise<void
     }
   }
 
-  const enriched = messages.reverse().map((m) => ({
-    ...m,
-    reactions: m.waMessageId ? (reactionMap.get(m.waMessageId) ?? []) : [],
-  }));
+  // Which request each message is about, with how we know. The console marks a
+  // request number printed in the message itself differently from a reply that
+  // follows the last send — the second is an inference and must read as one.
+  const messageIds = messages.map((m) => m.id);
+  const linkRows = messageIds.length
+    ? await db
+        .select({
+          messageId: whatsappRfqLinksTable.messageId,
+          rfqId: whatsappRfqLinksTable.rfqId,
+          rfqNo: rfqTable.internalRfqNo,
+          method: whatsappRfqLinksTable.method,
+          confidence: whatsappRfqLinksTable.confidence,
+        })
+        .from(whatsappRfqLinksTable)
+        .innerJoin(rfqTable, eq(rfqTable.id, whatsappRfqLinksTable.rfqId))
+        .where(inArray(whatsappRfqLinksTable.messageId, messageIds))
+    : [];
+  const linkByMessage = new Map(linkRows.map((l) => [l.messageId, l]));
+
+  const enriched = messages.reverse().map((m) => {
+    const link = linkByMessage.get(m.id);
+    return {
+      ...m,
+      reactions: m.waMessageId ? (reactionMap.get(m.waMessageId) ?? []) : [],
+      rfqId: link?.rfqId ?? null,
+      rfqNo: link?.rfqNo ?? null,
+      rfqLinkMethod: link?.method ?? null,
+      rfqLinkConfidence: link?.confidence ?? null,
+    };
+  });
   res.json(enriched);
 });
 
@@ -2645,6 +2682,291 @@ router.get("/whatsapp/stats", requireAuth, async (req, res): Promise<void> => {
   } catch (err) {
     logger.error({ err }, "Failed to fetch WhatsApp stats");
     res.status(500).json({ error: "Failed to fetch stats" });
+  }
+});
+
+// ─── GET /api/whatsapp/link-stats ─────────────────────────────────────────
+// The state of the linking layer in numbers: how much of the history is attached
+// to a request, how it was decided, and how many numbers still belong to nobody.
+router.get("/whatsapp/link-stats", requireAuth, async (_req, res): Promise<void> => {
+  try {
+    const [messages] = await db
+      .select({
+        total: sql<number>`COUNT(*)::int`,
+        inbound: sql<number>`COUNT(*) FILTER (WHERE ${whatsappChatsTable.direction} = 'inbound')::int`,
+        outbound: sql<number>`COUNT(*) FILTER (WHERE ${whatsappChatsTable.direction} = 'outbound')::int`,
+      })
+      .from(whatsappChatsTable);
+
+    const [links] = await db
+      .select({
+        linked: sql<number>`COUNT(*)::int`,
+        linkedInbound: sql<number>`COUNT(*) FILTER (WHERE ${whatsappChatsTable.direction} = 'inbound')::int`,
+        linkedOutbound: sql<number>`COUNT(*) FILTER (WHERE ${whatsappChatsTable.direction} = 'outbound')::int`,
+        exact: sql<number>`COUNT(*) FILTER (WHERE ${whatsappRfqLinksTable.confidence} = 'exact')::int`,
+        high: sql<number>`COUNT(*) FILTER (WHERE ${whatsappRfqLinksTable.confidence} = 'high')::int`,
+        medium: sql<number>`COUNT(*) FILTER (WHERE ${whatsappRfqLinksTable.confidence} = 'medium')::int`,
+        rfqs: sql<number>`COUNT(DISTINCT ${whatsappRfqLinksTable.rfqId})::int`,
+      })
+      .from(whatsappRfqLinksTable)
+      .innerJoin(whatsappChatsTable, eq(whatsappChatsTable.id, whatsappRfqLinksTable.messageId));
+
+    const numbers = await db.execute(sql`
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE resolved)::int AS resolved,
+        COUNT(*) FILTER (WHERE NOT resolved AND status IS DISTINCT FROM 'dismissed')::int AS unlinked,
+        COUNT(*) FILTER (WHERE NOT resolved AND status = 'dismissed')::int AS dismissed
+      FROM (
+        SELECT
+          w.phone,
+          bool_or(w.supplier_id IS NOT NULL) OR v.supplier_id IS NOT NULL AS resolved,
+          max(l.status) AS status
+        FROM whatsapp_chats w
+        LEFT JOIN whatsapp_supplier_numbers v ON v.phone = wa_canon_phone(w.phone)
+        LEFT JOIN whatsapp_phone_links l ON l.phone = wa_canon_phone(w.phone)
+        GROUP BY w.phone, v.supplier_id
+      ) p
+    `);
+
+    res.json({
+      messages,
+      links,
+      numbers: (numbers.rows[0] as Record<string, number> | undefined) ?? {
+        total: 0,
+        resolved: 0,
+        unlinked: 0,
+        dismissed: 0,
+      },
+    });
+  } catch (err) {
+    logger.error({ err }, "Failed to read WhatsApp link stats");
+    res.status(500).json({ error: "Failed to read link stats" });
+  }
+});
+
+// ─── GET /api/whatsapp/unlinked-numbers ───────────────────────────────────
+// Numbers the console cannot attribute to a supplier: no message carries a
+// supplier and the number is not in any supplier's phone fields. These are the
+// conversations that were invisible per supplier — the operator either knows the
+// number and attaches it, or dismisses it so the list stops asking.
+router.get("/whatsapp/unlinked-numbers", requireAuth, async (_req, res): Promise<void> => {
+  try {
+    const result = await db.execute(sql`
+      WITH phones AS (
+        SELECT
+          w.phone,
+          COUNT(*)::int AS messages,
+          COUNT(*) FILTER (WHERE w.direction = 'inbound')::int AS inbound,
+          COUNT(*) FILTER (WHERE w.direction = 'outbound')::int AS outbound,
+          MIN(w.created_at) AS first_at,
+          MAX(w.created_at) AS last_at,
+          (array_agg(w.body ORDER BY w.created_at DESC))[1] AS last_message,
+          (array_agg(w.contact_name ORDER BY w.created_at DESC)
+            FILTER (WHERE w.contact_name IS NOT NULL))[1] AS contact_name,
+          bool_or(w.supplier_id IS NOT NULL) AS has_supplier
+        FROM whatsapp_chats w
+        GROUP BY w.phone
+      )
+      SELECT p.phone, p.messages, p.inbound, p.outbound, p.first_at, p.last_at,
+             p.last_message, p.contact_name
+      FROM phones p
+      LEFT JOIN whatsapp_supplier_numbers v ON v.phone = wa_canon_phone(p.phone)
+      LEFT JOIN whatsapp_phone_links l ON l.phone = wa_canon_phone(p.phone)
+      WHERE NOT p.has_supplier
+        AND v.supplier_id IS NULL
+        AND coalesce(l.status, '') <> 'dismissed'
+      ORDER BY p.last_at DESC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    logger.error({ err }, "Failed to list unlinked WhatsApp numbers");
+    res.status(500).json({ error: "Failed to list unlinked numbers" });
+  }
+});
+
+// ─── POST /api/whatsapp/phone-links ───────────────────────────────────────
+// Attach a number to a supplier, or dismiss it. The decision is stored, applied
+// to the messages already recorded on that number, and used to resolve every
+// later inbound message from it.
+router.post("/whatsapp/phone-links", requireAuth, async (req, res): Promise<void> => {
+  const { phone, action, supplierId } = req.body as {
+    phone?: string;
+    action?: "link" | "dismiss";
+    supplierId?: number;
+  };
+  const canonical = canonicalPhone(phone ?? "");
+  if (!canonical || (action !== "link" && action !== "dismiss")) {
+    res.status(400).json({ error: "phone and action (link|dismiss) are required" });
+    return;
+  }
+  if (action === "link" && !supplierId) {
+    res.status(400).json({ error: "supplierId is required to link a number" });
+    return;
+  }
+
+  try {
+    if (action === "link") {
+      const [supplier] = await db
+        .select({ id: suppliersTable.id, name: suppliersTable.name })
+        .from(suppliersTable)
+        .where(eq(suppliersTable.id, Number(supplierId)))
+        .limit(1);
+      if (!supplier) {
+        res.status(404).json({ error: "Supplier not found" });
+        return;
+      }
+      await db
+        .insert(whatsappPhoneLinksTable)
+        .values({
+          phone: canonical,
+          supplierId: supplier.id,
+          status: "linked",
+          source: "manual",
+          employeeId: req.session.employeeId ?? null,
+        })
+        .onConflictDoUpdate({
+          target: whatsappPhoneLinksTable.phone,
+          set: {
+            supplierId: supplier.id,
+            status: "linked",
+            source: "manual",
+            employeeId: req.session.employeeId ?? null,
+            updatedAt: new Date(),
+          },
+        });
+      // The messages already on this number are the same fact: attach them too,
+      // so the per-supplier screen counts the history, not only what comes next.
+      await db.execute(sql`
+        UPDATE whatsapp_chats
+        SET supplier_id = ${supplier.id}
+        WHERE wa_canon_phone(phone) = ${canonical}
+      `);
+      res.json({ phone: canonical, status: "linked", supplierId: supplier.id });
+      return;
+    }
+
+    await db
+      .insert(whatsappPhoneLinksTable)
+      .values({
+        phone: canonical,
+        supplierId: null,
+        status: "dismissed",
+        source: "manual",
+        employeeId: req.session.employeeId ?? null,
+      })
+      .onConflictDoUpdate({
+        target: whatsappPhoneLinksTable.phone,
+        set: {
+          supplierId: null,
+          status: "dismissed",
+          employeeId: req.session.employeeId ?? null,
+          updatedAt: new Date(),
+        },
+      });
+    res.json({ phone: canonical, status: "dismissed", supplierId: null });
+  } catch (err) {
+    logger.error({ err, phone, action }, "Failed to save the WhatsApp phone link");
+    res.status(500).json({ error: "Failed to save the phone link" });
+  }
+});
+
+// ─── GET /api/whatsapp/suppliers/:id/stats ────────────────────────────────
+// One supplier's WhatsApp history: what we sent, what came back, and how long a
+// reply took. Reply time is measured from the send to the FIRST answer after it,
+// so a burst of five messages is one reply, not five.
+router.get("/whatsapp/suppliers/:id/stats", requireAuth, async (req, res): Promise<void> => {
+  const supplierId = Number(req.params.id);
+  if (!Number.isFinite(supplierId)) {
+    res.status(400).json({ error: "Invalid supplier id" });
+    return;
+  }
+  try {
+    const [supplier] = await db
+      .select({
+        id: suppliersTable.id,
+        name: suppliersTable.name,
+        phone: suppliersTable.phone,
+        phone2: suppliersTable.phone2,
+      })
+      .from(suppliersTable)
+      .where(eq(suppliersTable.id, supplierId))
+      .limit(1);
+    if (!supplier) {
+      res.status(404).json({ error: "Supplier not found" });
+      return;
+    }
+
+    const numbers = [
+      ...new Set(
+        [supplier.phone, supplier.phone2]
+          .flatMap((raw) => splitPhoneCandidates(raw))
+          .map((part) => normalizeSinglePhone(part))
+          .filter(Boolean),
+      ),
+    ];
+
+    const rows = (
+      await db.execute(sql`
+        SELECT id, direction, created_at, phone
+        FROM whatsapp_chats
+        WHERE supplier_id = ${supplierId}
+          OR wa_canon_phone(phone) = ANY(${sql.raw(`ARRAY[${numbers.length ? numbers.map((n) => `'${n}'`).join(",") : "''"}]::text[]`)})
+        ORDER BY created_at ASC
+      `)
+    ).rows as Array<{ id: number; direction: string; created_at: Date | string; phone: string }>;
+
+    let sent = 0;
+    let received = 0;
+    let answered = 0;
+    let replyMs = 0;
+    let awaitingReply = false;
+    let lastSendAt: Date | null = null;
+    let lastReplyAt: Date | null = null;
+    for (const row of rows) {
+      const at = new Date(row.created_at);
+      if (row.direction === "outbound") {
+        sent += 1;
+        lastSendAt = at;
+        awaitingReply = true;
+        continue;
+      }
+      received += 1;
+      lastReplyAt = at;
+      if (awaitingReply && lastSendAt) {
+        answered += 1;
+        replyMs += at.getTime() - lastSendAt.getTime();
+        awaitingReply = false;
+      }
+    }
+
+    const linkedRfqs = rows.length
+      ? ((
+          await db.execute(sql`
+            SELECT COUNT(DISTINCT rfq_id)::int AS n
+            FROM whatsapp_rfq_links
+            WHERE message_id = ANY(${sql.raw(`ARRAY[${rows.map((r) => r.id).join(",")}]::int[]`)})
+          `)
+        ).rows[0] as { n: number } | undefined)
+      : undefined;
+
+    res.json({
+      supplierId,
+      name: supplier.name,
+      numbers,
+      messages: rows.length,
+      sent,
+      replies: received,
+      answeredSends: answered,
+      replyRate: sent > 0 ? answered / sent : null,
+      avgReplySeconds: answered > 0 ? Math.round(replyMs / answered / 1000) : null,
+      lastSentAt: lastSendAt ? lastSendAt.toISOString() : null,
+      lastReplyAt: lastReplyAt ? lastReplyAt.toISOString() : null,
+      rfqCount: linkedRfqs?.n ?? 0,
+    });
+  } catch (err) {
+    logger.error({ err, supplierId }, "Failed to read supplier WhatsApp stats");
+    res.status(500).json({ error: "Failed to read supplier WhatsApp stats" });
   }
 });
 

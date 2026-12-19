@@ -921,10 +921,22 @@ export async function recordOutboundMessage(
       supplierId: rec.supplierId ?? null,
       isRead: true,
     };
+    // The row id is what the RFQ link is keyed on, so both writes return it. A
+    // conflict that inserts nothing returns no row: the message is already
+    // recorded, and whoever recorded it first also linked it.
+    const linkRow = async (rows: Array<{ id: number }>) => {
+      const row = rows[0];
+      if (!row) return;
+      // Lazy for the same reason as `@workspace/db` above: the link module pulls
+      // the schema in at module load, and route tests mock that module partially.
+      const { linkOutboundMessage } = await import("./rfq-links");
+      await linkOutboundMessage(row.id, rec.body);
+    };
+
     if (opts?.overwrite) {
       // Only the descriptive fields are replaced; direction/phone/createdAt
       // belong to the row that was already written.
-      await db
+      const rows = await db
         .insert(whatsappChatsTable)
         .values(values)
         .onConflictDoUpdate({
@@ -935,12 +947,17 @@ export async function recordOutboundMessage(
             filename: values.filename,
             supplierId: values.supplierId,
           },
-        });
+        })
+        .returning({ id: whatsappChatsTable.id });
+      await linkRow(rows);
       return;
     }
-    await db.insert(whatsappChatsTable).values(values).onConflictDoNothing({
-      target: whatsappChatsTable.waMessageId,
-    });
+    const rows = await db
+      .insert(whatsappChatsTable)
+      .values(values)
+      .onConflictDoNothing({ target: whatsappChatsTable.waMessageId })
+      .returning({ id: whatsappChatsTable.id });
+    await linkRow(rows);
   } catch (err) {
     logger.warn(
       { err, phone: rec.phone, waMessageId: rec.waMessageId },
