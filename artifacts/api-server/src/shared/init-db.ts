@@ -2924,6 +2924,9 @@ export async function initDb(): Promise<void> {
     await client.query(
       `ALTER TABLE customer_rfq_items ADD COLUMN IF NOT EXISTS is_cancelled BOOLEAN NOT NULL DEFAULT false`,
     );
+    // Per-line note (ملاحظة البند): carried onto the supplier RFQ line when an
+    // RFQ is created from this customer RFQ, so it survives to the printed PDF.
+    await client.query(`ALTER TABLE customer_rfq_items ADD COLUMN IF NOT EXISTS notes TEXT`);
     await client.query(
       `ALTER TABLE customer_rfq_items ADD COLUMN IF NOT EXISTS attribution_first_po_at TIMESTAMPTZ`,
     );
