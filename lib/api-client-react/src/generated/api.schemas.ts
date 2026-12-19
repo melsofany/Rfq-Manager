@@ -136,6 +136,13 @@ export interface Supplier {
   /** @nullable */
   phone?: string | null;
   phone2?: string | null;
+  /**
+     * @nullable
+     * verified | unconfirmed | not_on_whatsapp — the WhatsApp check on phone
+     */
+  whatsappVerified?: string | null;
+  /** @nullable */
+  whatsappVerifiedAt?: string | null;
   /** @nullable */
   address?: string | null;
   /**
