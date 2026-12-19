@@ -862,8 +862,9 @@ export default function EmployeesPage() {
             </div>
 
             <p className="px-4 sm:px-6 pt-3 text-xs text-muted-foreground">
-              التصنيفات التي يتولاها هذا الموظف. عند وصول طلب تسعير، يُسند كل بند آليًا لصاحب
-              تصنيفه. عيّن تصنيفًا واحدًا على الأكثر كـ«أساسي» ليحصل على الإسناد أولًا.
+              الإسناد بيتسجل على العيلة، وكل فروعها بتورث المسؤول عنها. علّم العيلة لوحده لو الموظف
+              مسؤول عن كل فروعها، أو علّم فرعًا بعينه لو عايز تخصّصه لموظف تاني (الفرع بيغلب
+              العيلة). عيّن تصنيفًا واحدًا على الأكثر كـ«أساسي» ليحصل على الإسناد أولًا.
             </p>
 
             {/* search — fixed */}
@@ -916,8 +917,6 @@ export default function EmployeesPage() {
                     if (q && !parentMatches && visibleKids.length === 0) continue;
                     const open = !!expandedCats[parent.id] || (!!q && visibleKids.length > 0);
                     const selectedKids = kids.filter((k) => isSelected(k.id)).length;
-                    const allKids = kids.length > 0 && selectedKids === kids.length;
-                    const someKids = selectedKids > 0 && !allKids;
 
                     rows.push(
                       <div
@@ -937,27 +936,24 @@ export default function EmployeesPage() {
                           </button>
                           <input
                             type="checkbox"
-                            aria-label={`اختيار كل تصنيفات ${parent.name}`}
-                            checked={isSelected(parent.id) || allKids}
+                            aria-label={`إسناد ${parent.name} بكل فروعه`}
+                            checked={isSelected(parent.id)}
                             ref={(el) => {
-                              if (el) el.indeterminate = someKids;
+                              // A family is ONE assignment row that its children
+                              // inherit. Half-filled means some child was given
+                              // its own owner while the family has none.
+                              if (el) el.indeterminate = !isSelected(parent.id) && selectedKids > 0;
                             }}
-                            onChange={() => {
-                              const ids = [parent.id, ...kids.map((k) => k.id)];
-                              const everySelected = ids.every((id) => isSelected(id));
-                              setEmpCats((prev) =>
-                                everySelected
-                                  ? prev.filter((e) => !ids.includes(e.categoryId))
-                                  : [
-                                      ...prev.filter((e) => !ids.includes(e.categoryId)),
-                                      ...ids.map((id) => ({ categoryId: id, isPrimary: false })),
-                                    ],
-                              );
-                            }}
+                            onChange={() => toggleOne(parent.id)}
                           />
                           <span className="text-sm font-medium text-foreground truncate">
                             {parent.name}
                           </span>
+                          {kids.length > 0 && (
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              يشمل فروعه
+                            </span>
+                          )}
                           {(parent.supplierCount ?? 0) > 0 && (
                             <span className="shrink-0 text-[10px] rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
                               {parent.supplierCount} مورد
