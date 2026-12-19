@@ -15,6 +15,8 @@ interface SubmittedRow {
   rfqItemId: number;
   partNo?: string | null;
   description?: string | null;
+  /** Stored Arabic translation of `description`; drawn as a second line. */
+  descriptionTranslation?: string | null;
   qty?: number | null;
   uom?: string | null;
   price: number;
@@ -174,6 +176,7 @@ export default function PricingPage() {
         rfqItemId: p.rfqItemId,
         partNo: rfqItem?.partNo ?? null,
         description: rfqItem?.description ?? null,
+        descriptionTranslation: rfqItem?.descriptionTranslation ?? null,
         qty: rfqItem?.qty ?? null,
         uom: rfqItem?.uom ?? null,
         price: parseFloat(p.price) || 0,
@@ -318,7 +321,17 @@ export default function PricingPage() {
                           {item.partNo ?? "-"}
                         </td>
                         <td className="px-4 py-3 text-foreground text-sm max-w-[200px]">
-                          {item.description}
+                          <div>{item.description}</div>
+                          {/* The Arabic translation is a SECOND line in the same
+                              cell: the original is never replaced. */}
+                          {item.descriptionTranslation && (
+                            <div
+                              className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                              dir="auto"
+                            >
+                              {item.descriptionTranslation}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-center text-xs text-foreground">
                           {item.qty ?? "-"}
@@ -344,6 +357,14 @@ export default function PricingPage() {
                         <p className="text-sm font-medium text-foreground leading-snug">
                           {item.description}
                         </p>
+                        {item.descriptionTranslation && (
+                          <p
+                            className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                            dir="auto"
+                          >
+                            {item.descriptionTranslation}
+                          </p>
+                        )}
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5 text-xs text-muted-foreground">
                           {item.partNo && (
                             <span>
@@ -532,7 +553,15 @@ export default function PricingPage() {
                           {row.partNo ?? "-"}
                         </td>
                         <td className="px-4 py-3 text-foreground text-sm max-w-[200px]">
-                          {row.description ?? "-"}
+                          <div>{row.description ?? "-"}</div>
+                          {row.descriptionTranslation && (
+                            <div
+                              className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                              dir="auto"
+                            >
+                              {row.descriptionTranslation}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-center text-xs text-foreground">
                           {row.qty ?? "-"}
@@ -579,6 +608,14 @@ export default function PricingPage() {
                     </div>
                     {row.description && (
                       <p className="text-sm text-foreground font-medium">{row.description}</p>
+                    )}
+                    {row.descriptionTranslation && (
+                      <p
+                        className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                        dir="auto"
+                      >
+                        {row.descriptionTranslation}
+                      </p>
                     )}
                     <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
                       {row.partNo && (
@@ -695,7 +732,17 @@ export default function PricingPage() {
                           {item.partNo ?? "-"}
                         </td>
                         <td className="px-4 py-3 text-foreground text-sm max-w-[200px]">
-                          {item.description}
+                          <div>{item.description}</div>
+                          {/* The Arabic translation is a SECOND line in the same
+                              cell: the original is never replaced. */}
+                          {item.descriptionTranslation && (
+                            <div
+                              className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                              dir="auto"
+                            >
+                              {item.descriptionTranslation}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-center text-xs text-foreground">
                           {item.qty ?? "-"}
@@ -773,6 +820,14 @@ export default function PricingPage() {
                       <p className="text-sm font-medium text-foreground leading-snug">
                         {item.description}
                       </p>
+                      {item.descriptionTranslation && (
+                        <p
+                          className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                          dir="auto"
+                        >
+                          {item.descriptionTranslation}
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5 text-xs text-muted-foreground">
                         {item.partNo && (
                           <span>
