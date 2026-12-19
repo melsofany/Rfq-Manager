@@ -343,6 +343,9 @@ export default function CustomerRfqPrintPage() {
               <th className="border border-slate-300 px-2 py-1.5 text-left">رقم القطعة</th>
               <th className="border border-slate-300 px-2 py-1.5 text-left">البند</th>
               <th className="border border-slate-300 px-2 py-1.5 text-left">الوصف</th>
+              <th className="border border-slate-300 px-2 py-1.5 text-left whitespace-nowrap">
+                ملاحظات
+              </th>
               <th className="border border-slate-300 px-2 py-1.5 text-center">الوحدة</th>
               <th className="border border-slate-300 px-2 py-1.5 text-center">الكمية</th>
               {showPrices && (
@@ -377,6 +380,7 @@ export default function CustomerRfqPrintPage() {
                     </div>
                   )}
                 </td>
+                <td className="border border-slate-300 px-2 py-1 text-right">{l.notes || "—"}</td>
                 <td className="border border-slate-300 px-2 py-1 text-center">{l.uom || "—"}</td>
                 <td className="border border-slate-300 px-2 py-1 text-center" dir="ltr">
                   {l.qty || "—"}
@@ -397,15 +401,18 @@ export default function CustomerRfqPrintPage() {
           {showPrices && (
             <tfoot>
               <tr className="font-bold">
+                {/* The total sits in the الإجمالي column, under the values it
+                    adds up, with its label in the cell beside it — never in a
+                    wide cell at the far edge of the table. */}
+                <td colSpan={8} className="border border-slate-300 bg-slate-100 px-2 py-1.5" />
+                <td className="border border-slate-300 bg-slate-100 px-2 py-1.5 text-right whitespace-nowrap">
+                  الإجمالي
+                </td>
                 <td
-                  colSpan={7}
-                  className="border border-slate-300 bg-slate-100 px-2 py-1.5 text-left"
+                  className="border border-slate-300 bg-slate-100 px-2 py-1.5 text-center"
                   dir="ltr"
                 >
                   {money(grandTotal)}
-                </td>
-                <td className="border border-slate-300 bg-slate-100 px-2 py-1.5 text-right">
-                  الإجمالي
                 </td>
               </tr>
             </tfoot>
