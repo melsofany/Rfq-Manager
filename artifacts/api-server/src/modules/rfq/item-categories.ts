@@ -672,63 +672,17 @@ router.get("/item-categories/:id/owners", requireAuth, async (req, res): Promise
   res.json(rows);
 });
 
-router.put("/item-categories/:id/owners", async (req, res): Promise<void> => {
-  const categoryId = parseInt(req.params.id as string, 10);
-  const { owners } = req.body as {
-    owners?: Array<{ employeeId: number; isPrimary?: boolean }>;
-  };
-  if (!Array.isArray(owners)) {
-    res.status(400).json({ error: "owners must be an array" });
-    return;
-  }
-  // Only a FUNCTIONAL domain carries responsibility. Assigning an owner to a
-  // subcategory or a brand is refused — a brand must never own an item.
-  if (owners.length > 0 && !(await assertOwnableCategory(categoryId))) {
-    res.status(400).json({ error: "لا يمكن إسناد مسؤول إلا لمجال وظيفي" });
-    return;
-  }
-  // Exactly one primary owner, at most.
-  if (!assertAtMostOnePrimary(owners)) {
-    res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
-    return;
-  }
+// LOCKED — الإسناد بقى من صفحة الموظفين وحدها.
+//
+// Responsibility is assigned per EMPLOYEE (PUT /employees/:id/categories, the
+// /employees screen) and nowhere else. This per-CATEGORY writer stays in the
+// router only so old clients get a clear answer instead of a silent 404: it
+// refuses every write and points at the one screen that assigns.
+export const OWNERS_LOCKED_MESSAGE =
+  "الإسناد بقى من صفحة الموظفين فقط — افتح /employees وعدّل تصنيفات الموظف من هناك";
 
-  try {
-    await db.transaction(async (tx) => {
-      await tx
-        .delete(employeeCategoriesTable)
-        .where(eq(employeeCategoriesTable.categoryId, categoryId));
-      if (owners.length > 0) {
-        await tx.insert(employeeCategoriesTable).values(
-          owners.map((o) => ({
-            categoryId,
-            employeeId: o.employeeId,
-            isPrimary: !!o.isPrimary,
-          })),
-        );
-      }
-    });
-  } catch (err) {
-    // The DB partial unique index is the real guard (the payload check above is
-    // only a convenience). Surface a clean 400 instead of a 500.
-    if (isUniqueViolation(err)) {
-      res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
-      return;
-    }
-    throw err;
-  }
-
-  await db.insert(auditLogTable).values({
-    action: "item_category.owners_updated",
-    entityType: "item_category",
-    entityId: categoryId,
-    employeeId: req.session.employeeId,
-    description: `Category ${categoryId} owners set to ${owners.map((o) => o.employeeId).join(",") || "(none)"}`,
-    ipAddress: req.ip,
-    userAgent: req.get("user-agent"),
-  });
-
-  res.json({ ok: true, count: owners.length });
+router.put("/item-categories/:id/owners", async (_req, res): Promise<void> => {
+  res.status(403).json({ error: OWNERS_LOCKED_MESSAGE });
 });
 
 // ── Categories owned by an employee ─────────────────────────────────────────
