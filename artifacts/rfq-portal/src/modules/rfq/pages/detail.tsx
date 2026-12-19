@@ -80,6 +80,8 @@ type OfferRow = {
 type ItemAnalysis = {
   rfqItemId: number;
   description: string;
+  /** Stored Arabic translation of `description`; drawn as a second line. */
+  descriptionTranslation?: string | null;
   partNo?: string | null;
   qty?: string | number | null;
   uom?: string | null;
@@ -387,7 +389,11 @@ async function exportToPdf(
       const bg = idx % 2 === 0 ? "" : ' class="alt"';
       const mainRow = `<tr${bg}>
       <td class="c">${idx + 1}</td>
-      <td class="d">${item.description}</td>
+      <td class="d">${esc(item.description)}${
+        item.descriptionTranslation
+          ? `<div class="tr">${esc(item.descriptionTranslation)}</div>`
+          : ""
+      }</td>
       <td class="c ltr">${item.partNo ?? "—"}</td>
       <td class="c ltr">${item.qty != null ? `${item.qty} ${item.uom ?? ""}`.trim() : "—"}</td>
       ${cells}
@@ -557,6 +563,8 @@ async function exportToPdf(
   td.c{text-align:center}
   td.ltr{direction:ltr;unicode-bidi:embed;text-align:center}
   td.d{max-width:180px;word-break:break-word}
+  /* The Arabic second line under a description, in the same cell. */
+  td.d .tr{font-size:9px;color:#5b6b80;margin-top:2px;direction:rtl;unicode-bidi:embed}
   td.sm{font-size:8.5px;color:#444;line-height:1.7}
   td.low{color:#15803d;font-weight:700}
   td.hi{color:#b45309}
@@ -1365,6 +1373,14 @@ export default function RfqDetailPage() {
                       {/* Item header */}
                       <div className="px-5 py-3 border-b border-border bg-muted/20">
                         <p className="font-medium text-foreground text-sm">{item.description}</p>
+                        {item.descriptionTranslation && (
+                          <p
+                            className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                            dir="auto"
+                          >
+                            {item.descriptionTranslation}
+                          </p>
+                        )}
                         <p className="text-muted-foreground text-xs mt-0.5">
                           {item.partNo && <span className="font-mono mr-2">{item.partNo}</span>}
                           {item.qty && `QTY: ${item.qty} ${item.uom ?? ""}`}
