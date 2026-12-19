@@ -14,6 +14,8 @@ export interface RfqPdfOptions {
     lineItem?: string | null;
     partNo?: string | null;
     description: string;
+    /** A note written against this single line; printed under it. */
+    notes?: string | null;
     qty?: string | null;
     uom?: string | null;
   }>;
@@ -378,7 +380,12 @@ export function generateRfqPdf(opts: RfqPdfOptions): Promise<Buffer> {
 
         doc.font("Amiri").fontSize(FONT_SIZE);
         const descTextH = doc.heightOfString(descText, { width: descWidth });
-        const rowH = Math.max(ROW_H, descTextH + ROW_PAD_V * 2);
+        const noteRaw = (item.notes ?? "").trim();
+        const noteText = noteRaw ? rtl(noteRaw) : "";
+        const noteH = noteText
+          ? doc.font("Amiri").fontSize(FONT_SIZE - 1).heightOfString(noteText, { width: descWidth })
+          : 0;
+        const rowH = Math.max(ROW_H, descTextH + noteH + (noteText ? 2 : 0) + ROW_PAD_V * 2);
 
         ensureSpace(rowH);
 
