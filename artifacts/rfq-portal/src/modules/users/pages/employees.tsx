@@ -128,6 +128,25 @@ export default function EmployeesPage() {
     }
   }
 
+  // The search can hide categories that are already ticked. Saying so in the
+  // footer keeps the count honest: the number never looks wrong while a filter
+  // is on.
+  const selectedHiddenBySearch = (() => {
+    const q = catSearch.trim().toLowerCase();
+    if (!q) return 0;
+    const visible = new Set<number>();
+    for (const parent of allCats.filter((c) => c.parentId == null)) {
+      const kids = allCats.filter((c) => c.parentId === parent.id);
+      const visibleKids = kids.filter((k) => k.name.toLowerCase().includes(q));
+      const parentMatches = parent.name.toLowerCase().includes(q);
+      if (!parentMatches && visibleKids.length === 0) continue;
+      visible.add(parent.id);
+      const open = !!expandedCats[parent.id] || visibleKids.length > 0;
+      if (open) for (const kid of visibleKids) visible.add(kid.id);
+    }
+    return empCats.filter((e) => !visible.has(e.categoryId)).length;
+  })();
+
   async function openCats(emp: { id: number; name: string }) {
     setCatsFor(emp);
     setCatSearch("");
@@ -1021,13 +1040,16 @@ export default function EmployeesPage() {
             <div className="border-t border-border px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
               <span className="text-xs text-muted-foreground">
                 <span className="font-semibold text-foreground">{empCats.length}</span> تصنيف محدد
+                {selectedHiddenBySearch > 0 && (
+                  <span className="text-[10px]"> ({selectedHiddenBySearch} مخفي بالبحث)</span>
+                )}
               </span>
               <div className="flex gap-2">
                 <Button variant="ghost" size="sm" onClick={() => setCatsFor(null)}>
-                  {t("employees.cancel")}
+                  إلغاء
                 </Button>
                 <Button size="sm" onClick={saveCats} disabled={catsSaving}>
-                  {catsSaving ? t("employees.saving") : t("employees.saveChanges")}
+                  {catsSaving ? "جارٍ الحفظ…" : "حفظ التغييرات"}
                 </Button>
               </div>
             </div>
