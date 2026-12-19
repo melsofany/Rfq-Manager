@@ -38,6 +38,8 @@ export interface PoItemRow {
   lineItem: string | null;
   partNo: string | null;
   description: string;
+  /** Stored Arabic translation of the description, drawn as a second line. */
+  descriptionTranslation?: string | null;
   uom: string | null;
   qty: string;
   unitPrice: string;

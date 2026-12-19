@@ -56,6 +56,7 @@ interface SheetItem {
   lineItem: string | null;
   partNo: string | null;
   description: string;
+  descriptionTranslation?: string | null;
   uom: string | null;
   qty: number | null;
   referencePrice: number | null;
@@ -274,6 +275,7 @@ export default function NewPurchaseOrderPage() {
           lineItem: item.lineItem,
           partNo: item.partNo,
           description: item.description,
+          descriptionTranslation: item.descriptionTranslation ?? null,
           uom: item.uom,
           qty: item.qty != null ? String(item.qty) : "",
           sheetQty: item.qty != null ? String(item.qty) : "",
@@ -658,7 +660,17 @@ export default function NewPurchaseOrderPage() {
                           </td>
                           <td className="px-2 py-1.5 text-xs">{row.lineItem || "—"}</td>
                           <td className="px-2 py-1.5 text-xs">{row.partNo || "—"}</td>
-                          <td className="px-2 py-1.5 text-xs max-w-[220px]">{row.description}</td>
+                          <td className="px-2 py-1.5 text-xs max-w-[220px]">
+                            <div>{row.description}</div>
+                            {row.descriptionTranslation && (
+                              <div
+                                className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                dir="auto"
+                              >
+                                {row.descriptionTranslation}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-2 py-1.5 text-xs">{row.uom || "—"}</td>
                           <td className="px-2 py-1.5 text-xs font-medium">
                             {splitLineCount(row) > 1 ? (
