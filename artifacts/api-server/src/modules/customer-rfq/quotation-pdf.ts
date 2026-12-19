@@ -99,6 +99,61 @@ function money(n: number): string {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+export interface QuotationColumns {
+  n: number;
+  code: number;
+  part: number;
+  desc: number;
+  uom: number;
+  qty: number;
+  price: number;
+  total: number;
+}
+
+/**
+ * Column widths for the items table, left to right. When prices are hidden the
+ * price/total space goes to the description, so the table still fills the page.
+ */
+export function quotationColumns(contentWidth: number, showPrices: boolean): QuotationColumns {
+  const cols: QuotationColumns = showPrices
+    ? { n: 28, code: 86, part: 72, desc: 116, uom: 38, qty: 46, price: 68, total: 0 }
+    : { n: 28, code: 92, part: 82, desc: 196, uom: 56, qty: 56, price: 0, total: 0 };
+  const used = cols.n + cols.code + cols.part + cols.desc + cols.uom + cols.qty + cols.price;
+  const spare = contentWidth - used;
+  if (showPrices) cols.total = spare;
+  else cols.desc += spare;
+  return cols;
+}
+
+export interface TotalRowCells {
+  /** Label cell, immediately left of the amount, offset from the table's left edge. */
+  labelX: number;
+  labelWidth: number;
+  /** The amount sits inside the الإجمالي column, under the figures it adds up. */
+  amountX: number;
+  amountWidth: number;
+}
+
+/**
+ * Where the grand total goes. The amount belongs in the last column — the same
+ * column its own line totals are printed in — with its label in the cell beside
+ * it. It must never run in a wide band to the far edge of the page: that is how
+ * the total ended up under the item number instead of under the money.
+ */
+export function quotationTotalRowCells(
+  contentWidth: number,
+  cols: QuotationColumns,
+): TotalRowCells {
+  const amountX = contentWidth - cols.total;
+  const labelWidth = Math.max(cols.price, cols.desc);
+  return {
+    labelX: amountX - labelWidth,
+    labelWidth,
+    amountX,
+    amountWidth: cols.total,
+  };
+}
+
 // Bundle: dist/assets (copied by build.mjs). Source/tests: src/assets.
 function assetPath(rel: string): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -241,13 +296,7 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
       y += 74 + 14;
 
       // ── Items table ──
-      const cols = opts.showPrices
-        ? { n: 28, code: 86, part: 72, desc: 116, uom: 38, qty: 46, price: 68, total: 0 }
-        : { n: 28, code: 92, part: 82, desc: 196, uom: 56, qty: 56, price: 0, total: 0 };
-      const used = cols.n + cols.code + cols.part + cols.desc + cols.uom + cols.qty + cols.price;
-      const colTotal = CW - used;
-      if (opts.showPrices) cols.total = colTotal;
-      else cols.desc += colTotal;
+      const cols = quotationColumns(CW, opts.showPrices);
 
       const drawHeader = (ty: number) => {
         doc.rect(M, ty, CW, 20).fill(BLUE);
@@ -280,10 +329,11 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
         grand += total;
         const desc = [it.lineItem, it.description].filter((s) => s && String(s).trim()).join(" - ");
         const tr = (it.descriptionTranslation ?? "").trim();
-        const descH = doc
-          .font("Amiri")
-          .fontSize(9)
-          .heightOfString(rtl(desc || "—"), { width: cols.desc - 6 });
+        // Wrap in logical order, then reverse each line's words: reversing the
+        // whole string first and letting PDFKit wrap it printed the lines in
+        // reverse reading order and left a stray word on its own line.
+        const descLines = rtlLines(doc, desc || "—", cols.desc - 6, 9);
+        const descH = descLines.length * 11;
         const trLines = tr ? rtlLines(doc, tr, cols.desc - 6, 8) : [];
         const trH = trLines.length * 10;
         const rowH = Math.max(22, descH + trH + 8);
@@ -293,25 +343,57 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
         }
         if (i % 2 === 0) doc.rect(M, y, CW, rowH).fill("#f7f9fc");
         doc.fillColor("#111111").fontSize(9);
-        let x = M;
-        const cells: Array<[string, number, string]> = [
-          [String(i + 1), cols.n, "center"],
-          [it.itemCode || "—", cols.code, "center"],
-          [it.partNo || "—", cols.part, "left"],
-          [rtl(desc || "—"), cols.desc, "right"],
-          [rtl(it.uom || "—"), cols.uom, "center"],
-          [qty ? String(qty) : "—", cols.qty, "center"],
-        ];
-        if (opts.showPrices) {
-          cells.push([price ? money(price) : "—", cols.price, "center"]);
-          cells.push([total ? money(total) : "—", cols.total, "center"]);
+
+        // Column left edges, left to right, in the same order as the header.
+        const widths = [cols.n, cols.code, cols.part, cols.desc, cols.uom, cols.qty];
+        if (opts.showPrices) widths.push(cols.price, cols.total);
+        const colX: number[] = [];
+        let cursorX = M;
+        for (const w of widths) {
+          colX.push(cursorX);
+          cursorX += w;
         }
-        cells.forEach(([text, w, align]) => {
-          doc.text(text, x + 3, y + 5, {
-            width: w - 6,
+
+        const cells: Array<[string, string]> = [
+          [String(i + 1), "center"],
+          [it.itemCode || "—", "center"],
+          [it.partNo || "—", "left"],
+        ];
+        cells.forEach(([text, align], cellIndex) => {
+          doc.text(text, colX[cellIndex] + 3, y + 5, {
+            width: widths[cellIndex] - 6,
             align: align as "left" | "right" | "center",
           });
-          x += w;
+        });
+
+        // The description is drawn line by line, in the order it is read.
+        {
+          let ly = y + 5;
+          doc.font("Amiri").fontSize(9).fillColor("#111111");
+          for (const line of descLines) {
+            doc.text(line, colX[3] + 3, ly, {
+              width: cols.desc - 6,
+              align: "right",
+              lineBreak: false,
+            });
+            ly += 11;
+          }
+        }
+
+        // uom, qty and the money columns sit in their own cells
+        const tail: Array<[string, string, number]> = [
+          [rtl(it.uom || "—"), "center", 4],
+          [qty ? String(qty) : "—", "center", 5],
+        ];
+        if (opts.showPrices) {
+          tail.push([price ? money(price) : "—", "center", 6]);
+          tail.push([total ? money(total) : "—", "center", 7]);
+        }
+        tail.forEach(([text, align, cellIndex]) => {
+          doc.text(text, colX[cellIndex] + 3, y + 5, {
+            width: widths[cellIndex] - 6,
+            align: align as "left" | "right" | "center",
+          });
         });
         // The translation sits directly under the original, same cell, smaller
         // and lighter, so the eye reads the source line first.
@@ -342,16 +424,26 @@ export function generateQuotationPdf(opts: QuotationPdfOptions): Promise<Buffer>
       });
 
       // ── Grand total ──
+      // Sits in the الإجمالي column, under the line totals it adds up, with its
+      // label in the cell beside it — the same rule the printed quotation
+      // follows. Drawing it in one wide cell to the far edge put the number
+      // under the item number, away from every figure it belongs to.
       if (opts.showPrices) {
+        if (y + 22 > doc.page.height - 90) {
+          doc.addPage();
+          y = drawHeader(M);
+        }
+        const totalCells = quotationTotalRowCells(CW, cols);
         doc.rect(M, y, CW, 22).fill(LGREY);
-        doc
-          .font("Amiri")
-          .fontSize(10)
-          .fillColor(BLUE)
-          .text(money(grand), M + 6, y + 6, { width: CW - 90, align: "left", lineBreak: false });
-        doc.text(rtl("الإجمالي"), M + CW - 84, y + 6, {
-          width: 78,
+        doc.font("Amiri").fontSize(10).fillColor(BLUE);
+        doc.text(rtl("الإجمالي"), M + totalCells.labelX + 3, y + 6, {
+          width: totalCells.labelWidth - 6,
           align: "right",
+          lineBreak: false,
+        });
+        doc.text(money(grand), M + totalCells.amountX + 3, y + 6, {
+          width: totalCells.amountWidth - 6,
+          align: "center",
           lineBreak: false,
         });
         y += 22;
