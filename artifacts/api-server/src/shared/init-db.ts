@@ -46,6 +46,14 @@ export async function initDb(): Promise<void> {
   logger.info("initDb: connecting to database...");
   const client = await pool.connect();
   logger.info("initDb: connected successfully");
+  // The pool caps every statement at 20s (`lib/db/src/index.ts`, meant for page
+  // requests). A migration is not a page request: an ALTER or CREATE INDEX that
+  // waits behind the previous instance's traffic can exceed that budget without
+  // being slow at all, and on 2026-12-19 the boot died on 57014 («canceling
+  // statement due to statement timeout») inside this chain while every one of
+  // these statements replayed here in under 3s. Give THIS session a migration
+  // budget; the request path keeps its 20s guard.
+  await client.query(`SET statement_timeout = 300000`); // 5 minutes
   try {
     await client.query(`
       CREATE TABLE IF NOT EXISTS "user_sessions" (
