@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Link } from "wouter";
 import { Layout } from "@/components/Layout";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -368,12 +367,15 @@ export default function WhatsAppPage() {
   const { employee } = useAuth();
   const allowedTabIds = filterTabs(employee?.role, employee?.permissions, "whatsapp", [
     "chats",
-    "unlinked",
     "templates",
     "broadcast",
     "settings",
+    "unlinked",
   ]);
-  const [activeTab, setActiveTab] = useState<string>(allowedTabIds[0] ?? "chats");
+  // «المحادثات» stays the opening tab for every role, as it always was: the
+  // unlinked-numbers tab is not permission-gated, so taking the first allowed tab
+  // would land a limited role on a list it never used to open.
+  const [activeTab, setActiveTab] = useState<string>("chats");
   const [globalStats, setGlobalStats] = useState<Stats | null>(null);
 
   // Load stats on mount
@@ -394,15 +396,11 @@ export default function WhatsAppPage() {
       icon: MessageSquare,
       badge: globalStats?.unread || undefined,
     },
-    {
-      id: "unlinked" as const,
-      label: t("whatsapp.unlinked.tab"),
-      icon: Link2,
-      badge: undefined,
-    },
     { id: "templates" as const, label: t("whatsapp.templates"), icon: LayoutIcon },
     { id: "broadcast" as const, label: t("whatsapp.broadcast"), icon: Users },
     { id: "settings" as const, label: t("whatsapp.settings"), icon: Settings },
+    // Last, so a role without the chats tab keeps the tab it used to open on.
+    { id: "unlinked" as const, label: t("whatsapp.unlinked.tab"), icon: Link2 },
   ].filter((tab) => allowedTabIds.includes(tab.id));
 
   return (
@@ -1381,7 +1379,7 @@ function ChatsTab({ onStatsChange }: { onStatsChange: (s: Stats) => void }) {
                                 printed in the message is a fact; a reply that
                                 merely followed the last send is marked «~». */}
                             {msg.rfqNo && (
-                              <Link
+                              <a
                                 href={`/rfq/${msg.rfqId}`}
                                 className="inline-flex items-center gap-1 mb-1.5 rounded-full bg-white/80 border border-green-200 px-2 py-0.5 text-[10px] font-medium text-green-800 hover:bg-white"
                                 title={t(
@@ -1393,7 +1391,7 @@ function ChatsTab({ onStatsChange }: { onStatsChange: (s: Stats) => void }) {
                                 <FileText size={10} />
                                 {msg.rfqNo}
                                 {msg.rfqLinkConfidence === "medium" ? " ~" : ""}
-                              </Link>
+                              </a>
                             )}
 
                             {/* Content */}
@@ -1760,8 +1758,10 @@ function UnlinkedNumbersTab() {
   return (
     <div className="h-full overflow-y-auto bg-[#f0f2f5] p-4" dir={dir}>
       <div className="max-w-5xl mx-auto space-y-4">
-        {/* What the linking layer holds */}
-        {stats && (
+        {/* What the linking layer holds. Guarded on the shape, not just on the
+            response existing: an error payload or a different endpoint's body
+            must leave the page standing. */}
+        {stats?.links && stats.numbers && (
           <div className="bg-white rounded-xl border border-border p-4">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-center">
               <div>
