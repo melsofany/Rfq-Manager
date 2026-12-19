@@ -311,6 +311,11 @@ export interface CustomerRfqSheetRowCategory {
   categoryId: number;
   /** @nullable */
   categoryName?: string | null;
+  /**
+     * «القطاع / العيلة / الفرع» — the whole path of this category.
+     * @nullable
+     */
+  categoryPath?: string | null;
   /** @nullable */
   employeeId?: number | null;
   /** @nullable */
@@ -399,7 +404,12 @@ export interface CustomerRfqSheetRow {
      * @nullable
      */
   categoryName?: string | null;
-  /** Every category attached to the item — the primary classifier pick plus any extra categories a manager attached (multi-category). Each carries its responsible employee. */
+
+  /**
+     * «القطاع / العيلة / الفرع» — the whole path of the primary category.
+     * @nullable
+     */
+  categoryPath?: string | null;  /** Every category attached to the item — the primary classifier pick plus any extra categories a manager attached (multi-category). Each carries its responsible employee. */
   categories?: CustomerRfqSheetRowCategory[];
 }
 
