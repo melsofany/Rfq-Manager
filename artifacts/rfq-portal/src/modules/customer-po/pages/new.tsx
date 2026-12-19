@@ -493,16 +493,16 @@ export default function NewCustomerPoPage() {
                                 {it.lineItem ?? "—"}
                               </td>
                               <td className="px-2 py-1.5">
-                              <div>{it.description ?? "—"}</div>
-                              {it.descriptionTranslation && (
-                                <div
-                                  className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
-                                  dir="auto"
-                                >
-                                  {it.descriptionTranslation}
-                                </div>
-                              )}
-                            </td>
+                                <div>{it.description ?? "—"}</div>
+                                {it.descriptionTranslation && (
+                                  <div
+                                    className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                    dir="auto"
+                                  >
+                                    {it.descriptionTranslation}
+                                  </div>
+                                )}
+                              </td>
                               <td className="px-2 py-1.5" dir="ltr">
                                 {it.unitPrice ?? "—"}
                               </td>
