@@ -43,6 +43,7 @@ import {
 } from "../components/fields";
 import { applyTaxToggle, applyManualPrice, needsVatConfirm } from "../vat";
 import { VatPriceConfirm } from "../components/VatPriceConfirm";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 interface PoDetail {
   id: number;
@@ -679,7 +680,7 @@ export default function PurchaseOrderDetailPage() {
   return (
     <Layout>
       <VatPriceConfirm typed={vatRequest?.typed ?? null} onAnswer={answerVat} />
-      <div className="p-4 sm:p-6 max-w-5xl space-y-5">
+      <div className={PAGE_CLASS}>
         {/* Back + title */}
         <div className="flex items-center gap-3">
           <Link href="/purchase-orders">
