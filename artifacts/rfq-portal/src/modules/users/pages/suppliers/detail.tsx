@@ -39,6 +39,7 @@ import {
   Copy,
   ShieldCheck,
   Search,
+  MessageCircle,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -336,6 +337,93 @@ function RegistrationCard({
               </span>
             </div>
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── WhatsApp history ─────────────────────────────────────────────────────────
+interface SupplierWhatsAppStats {
+  messages: number;
+  sent: number;
+  replies: number;
+  answeredSends: number;
+  replyRate: number | null;
+  avgReplySeconds: number | null;
+  lastSentAt: string | null;
+  lastReplyAt: string | null;
+  rfqCount: number;
+}
+
+/** «3 ساعات» — a reply time in the unit a person would say it in. */
+function formatReplyTime(
+  seconds: number | null,
+  t: (k: string, p?: Record<string, unknown>) => string,
+) {
+  if (seconds == null) return "—";
+  if (seconds < 3600) return t("supD.wa.minutes", { n: Math.max(1, Math.round(seconds / 60)) });
+  if (seconds < 86400) return t("supD.wa.hours", { n: Math.round(seconds / 3600) });
+  return t("supD.wa.days", { n: Math.round(seconds / 86400) });
+}
+
+/**
+ * What this supplier's WhatsApp conversation actually did: what we sent, what
+ * came back, and how long the answer took. The RFQ list above says a request was
+ * sent; this says whether the supplier engaged with it.
+ */
+function WhatsAppCard({ supplierId }: { supplierId: number }) {
+  const { t } = useLanguage();
+  const { data, isLoading } = useQuery<SupplierWhatsAppStats>({
+    queryKey: ["supplier-whatsapp-stats", supplierId],
+    queryFn: async () => {
+      const res = await fetch(`/api/whatsapp/suppliers/${supplierId}/stats`, {
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to fetch WhatsApp stats");
+      return res.json() as Promise<SupplierWhatsAppStats>;
+    },
+    enabled: !!supplierId,
+    staleTime: 30_000,
+  });
+
+  return (
+    <div className="bg-card border border-border rounded-lg overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-muted/20">
+        <div className="flex items-center gap-2">
+          <MessageCircle size={15} className="text-muted-foreground" />
+          <h2 className="font-semibold text-sm text-foreground">{t("supD.wa.heading")}</h2>
+        </div>
+        <Link href="/whatsapp">
+          <a className="text-xs text-muted-foreground hover:text-primary flex items-center gap-0.5">
+            {t("supD.wa.open")} <ChevronRight size={13} />
+          </a>
+        </Link>
+      </div>
+      {isLoading ? (
+        <div className="p-6 text-center text-muted-foreground text-sm">{t("supD.loading")}</div>
+      ) : !data || data.messages === 0 ? (
+        <div className="p-6 text-center text-muted-foreground text-sm">{t("supD.wa.none")}</div>
+      ) : (
+        <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+          <div>
+            <p className="text-lg font-bold text-foreground">{data.sent}</p>
+            <p className="text-[11px] text-muted-foreground">{t("supD.wa.sent")}</p>
+          </div>
+          <div>
+            <p className="text-lg font-bold text-foreground">{data.replies}</p>
+            <p className="text-[11px] text-muted-foreground">{t("supD.wa.replies")}</p>
+          </div>
+          <div>
+            <p className="text-lg font-bold text-foreground">
+              {formatReplyTime(data.avgReplySeconds, t)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">{t("supD.wa.avgReply")}</p>
+          </div>
+          <div>
+            <p className="text-lg font-bold text-foreground">{data.rfqCount}</p>
+            <p className="text-[11px] text-muted-foreground">{t("supD.wa.rfqs")}</p>
+          </div>
         </div>
       )}
     </div>
@@ -1187,6 +1275,8 @@ export default function SupplierDetailPage() {
             )}
           </div>
         </div>
+
+        <WhatsAppCard supplierId={supplierId} />
 
         <SupplierPurchasesCard supplierId={supplierId} />
         <SupplierNotesCard supplierId={supplierId} />
