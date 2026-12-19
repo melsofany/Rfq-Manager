@@ -34,6 +34,7 @@ import {
   normalizeText,
   pickLearnableKeywords,
   resolveDomainId,
+  resolveOwnershipCategoryId,
 } from "./classification";
 import { classifyItemsWithAi, type AiClassifyResult } from "./ai-classifier";
 import {
@@ -77,20 +78,24 @@ export interface CustomerAssignOutcome {
 /**
  * Pick the owner for a resolved category (primary first, then least loaded).
  *
- * The category is first resolved to its FUNCTIONAL DOMAIN: a subcategory
- * (قواطع/PLC/…) owns no responsibility of its own, so an item filed under one is
- * still owned by the domain's employee. A brand resolves to no domain and can
- * never own an item.
+ * The owner is looked up on the item's own category first and then on the
+ * PARENT chain: responsibility is assigned to the employee who owns the parent
+ * (الإسناد على الأب والفرعي يتبع), so an item filed under a leaf of an owned
+ * parent is owned by that parent's employee. A brand can never own an item.
  */
 function pickOwner(categoryId: number, ctx: AssignContext): number | null {
-  const resolved = resolveDomainId(categoryId, ctx.categories);
-  // A brand resolves to NO domain and can never own an item; only an unknown
-  // category id falls back to itself.
-  if (resolved == null) return null;
-  const domainId = resolved;
-  const eligible = ctx.owners.get(domainId) ?? [];
+  // The owner sits on the item's own category or on the PARENT that carries the
+  // responsibility (الإسناد على الأب والفرعي يتبع); a brand owns nothing and
+  // resolves to null, so a brand can never decide who handles an item.
+  const ownerCategoryId = resolveOwnershipCategoryId(
+    categoryId,
+    ctx.categories,
+    (id) => (ctx.owners.get(id)?.length ?? 0) > 0,
+  );
+  if (ownerCategoryId == null) return null;
+  const eligible = ctx.owners.get(ownerCategoryId) ?? [];
   if (eligible.length === 0) return null;
-  const primary = ctx.primary.get(domainId);
+  const primary = ctx.primary.get(ownerCategoryId);
   if (primary != null && eligible.includes(primary)) return primary;
   return [...eligible].sort((a, b) => {
     const la = ctx.load.get(a) ?? 0;

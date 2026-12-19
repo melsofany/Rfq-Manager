@@ -29,7 +29,11 @@ import {
 } from "@workspace/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { loadCategories } from "./assignment";
-import { isOwnableAssignment, resolveDomainId, type CategorySeed } from "./classification";
+import {
+  isOwnableAssignment,
+  resolveOwnershipCategoryId,
+  type CategorySeed,
+} from "./classification";
 import { closeAndOpenPeriod, dbClockTimestamp, lockItemRows } from "./attribution";
 import { logger } from "../../shared/logger";
 
@@ -98,7 +102,12 @@ export function planAssignmentRepairs(input: {
       }
       continue;
     }
-    const domainId = resolveDomainId(item.categoryId, input.categories);
+    // Responsibility may sit on the item's own category or on the PARENT that
+    // carries it (الإسناد على الأب والفرعي يتبع), so resolve to the nearest
+    // category that actually has an owner before judging the assignment.
+    const domainId = resolveOwnershipCategoryId(item.categoryId, input.categories, (id) =>
+      input.owners.some((o) => o.categoryId === id),
+    );
     const ownersOfDomain = input.owners.filter((o) => o.categoryId === domainId);
     const currentIsOwner =
       a.employeeId != null && ownersOfDomain.some((o) => o.employeeId === a.employeeId);

@@ -522,6 +522,42 @@ export function resolveDomainId(categoryId: number, categories: CategorySeed[]):
 }
 
 /**
+ * The category that actually HOLDS the ownership an item is routed by.
+ *
+ * `resolveDomainId` stops at the functional category the item is filed under.
+ * The catalogue is a two-level tree now (أب/فرعي), and the responsibility sits on
+ * the PARENT: «الإسناد على الأب، والفرعي يتبع». A leaf whose own row carries no
+ * owner therefore inherits the NEAREST ancestor that does, and a leaf with its
+ * own owner keeps it (the nearest owner always wins).
+ *
+ * A brand never owns work and returns null. A chain with no owner returns null
+ * too: the item stays unassigned on purpose rather than being given to somebody
+ * who is not responsible for it. Bounded to four hops so a mis-configured cycle
+ * cannot loop.
+ */
+export function resolveOwnershipCategoryId(
+  categoryId: number,
+  categories: CategorySeed[],
+  hasOwner: (categoryId: number) => boolean,
+): number | null {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  let current = byId.get(categoryId);
+  // An id the vocabulary does not know cannot be walked; keep the previous
+  // behaviour and let the caller look it up directly.
+  if (!current) return hasOwner(categoryId) ? categoryId : null;
+  for (let hop = 0; hop < 4; hop += 1) {
+    const kind = current.kind ?? "functional";
+    if (kind === "brand") return null;
+    if (hasOwner(current.id)) return current.id;
+    if (current.parentId == null) return null;
+    const parent = byId.get(current.parentId);
+    if (!parent) return null;
+    current = parent;
+  }
+  return null;
+}
+
+/**
  * True when a category is a FUNCTIONAL domain — the ONLY kind that may own
  * procurement responsibility or be an item's PRIMARY category. A subcategory
  * (قواطع/PLC/…) refines a domain and a brand is metadata; neither may ever own

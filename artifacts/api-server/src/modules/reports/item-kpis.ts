@@ -490,14 +490,30 @@ router.get("/analytics/categories/coverage", requireAuth, async (_req, res): Pro
       id: itemCategoriesTable.id,
       name: itemCategoriesTable.name,
       isActive: itemCategoriesTable.isActive,
+      parentId: itemCategoriesTable.parentId,
     })
-    .from(itemCategoriesTable);
+    .from(itemCategoriesTable)
+    .where(isNull(itemCategoriesTable.deletedAt));
 
   const ownerRows = await db
     .select({ categoryId: employeeCategoriesTable.categoryId })
     .from(employeeCategoriesTable);
   const ownerCount = new Map<number, number>();
   for (const r of ownerRows) ownerCount.set(r.categoryId, (ownerCount.get(r.categoryId) ?? 0) + 1);
+
+  // A category is COVERED when it or one of its ancestors carries an owner:
+  // responsibility is assigned on the PARENT and the leaves follow, so a leaf is
+  // not "uncovered" merely because nobody is named on the leaf itself.
+  const catById = new Map(cats.map((c) => [c.id, c]));
+  const isCovered = (id: number): boolean => {
+    let current = catById.get(id);
+    for (let hop = 0; hop < 4 && current; hop += 1) {
+      if ((ownerCount.get(current.id) ?? 0) > 0) return true;
+      if (current.parentId == null) return false;
+      current = catById.get(current.parentId);
+    }
+    return false;
+  };
 
   const [{ totalItems }] = await db
     .select({ totalItems: sql<number>`count(*)::int` })
@@ -528,7 +544,8 @@ router.get("/analytics/categories/coverage", requireAuth, async (_req, res): Pro
       name: c.name,
       isActive: c.isActive,
       owners: ownerCount.get(c.id) ?? 0,
-      uncovered: (ownerCount.get(c.id) ?? 0) === 0,
+      covered: isCovered(c.id),
+      uncovered: !isCovered(c.id),
     })),
     totals: {
       totalItems: Number(totalItems) || 0,
@@ -738,6 +755,356 @@ router.get("/analytics/procurement/attributed", requireAuth, async (req, res): P
       unattributedItems,
       employeesCount: employees.length,
     },
+  });
+});
+
+// ── عدادات KPI الشهرية — monthly employee counters ───────────────────────────
+//
+// Per employee, per category, per month — four counters, each one a FACT read
+// from the database rather than a formula:
+//   • received        بنود وردت    — customer RFQ lines assigned to the employee;
+//   • priced          بنود اتسعرت  — of those, lines carrying the price the buyer
+//                                    sent the customer (`unit_price`);
+//   • pricesObtained  أسعار اتجابت — supplier prices received against those lines
+//                                    (`offer_items` of their supplier lines);
+//   • poLines         بقى أمر شراء — lines that reached a customer purchase order.
+//
+// The month is the month the line ARRIVED: its RFQ's business date (`entry_date`,
+// the date the request was entered, falling back to `created_at` when that text
+// date is missing or invalid), read in Cairo time. One row therefore reads as a
+// funnel — of what came in that month, what was priced, what attracted supplier
+// prices, and what became a PO.
+//
+// The category is the OWNER category: the item's category resolved to the parent
+// that carries responsibility (the same resolution the assignment engine uses),
+// so a leaf under «مواسير وتكييف ومياه» is counted under that parent.
+//
+// «Migration» — the account the August import was booked under — is excluded
+// from EVERY count, both as the assignee and as the RFQ's creator. Without that,
+// 3,788 imported RFQs and 14,238 lines would dominate every number. The account
+// is found by name, never by a hard-coded id.
+export const EMPLOYEE_KPI_DEFINITIONS = {
+  received: "بنود وردت: بنود طلبات العملاء المسندة للموظف في الشهر",
+  priced: "بنود اتسعرت: من البنود اللي وردت، اللي عليها سعر اتبعت للعميل",
+  pricesObtained: "أسعار اتجابت: أسعار موردين وصلت على بنود الشهر",
+  poLines: "بقى أمر شراء: بنود الشهر اللي وصلت لأمر شراء عميل",
+} as const;
+
+/** The business day a row is bucketed by, in the operator's own timezone. */
+const KPI_TIMEZONE = "Africa/Cairo";
+/** How many months the default window covers when the caller sends none. */
+const KPI_DEFAULT_MONTHS = 12;
+
+function toInt(v: unknown): number {
+  const n = typeof v === "string" ? Number.parseInt(v, 10) : Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** `YYYY-MM` or the fallback; anything else is ignored rather than guessed. */
+function monthParam(raw: unknown, fallback: string): string {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  return /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(s) ? s : fallback;
+}
+
+function currentCairoMonth(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: KPI_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+  }).format(new Date());
+}
+
+function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split("-").map((v) => Number.parseInt(v, 10));
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+router.get("/analytics/procurement/kpi-monthly", requireAuth, async (req, res): Promise<void> => {
+  const to = monthParam(req.query.to, currentCairoMonth());
+  const from = monthParam(req.query.from, shiftMonth(to, -(KPI_DEFAULT_MONTHS - 1)));
+  if (from > to) {
+    res.status(400).json({ error: "from بعد to" });
+    return;
+  }
+
+  // The import account, by name. A missing row means the account was renamed or
+  // removed; -1 then excludes nobody and the counters stay truthful.
+  const migration = await db
+    .select({ id: employeesTable.id })
+    .from(employeesTable)
+    .where(sql`lower(btrim(${employeesTable.name})) = 'migration'`)
+    .limit(1);
+  const excludedEmployeeId = migration[0]?.id ?? -1;
+
+  // The business day of the RFQ, computed once per row. `entry_date` is free
+  // text, so it is validated before being cast; a missing value falls back to
+  // the moment the row was created.
+  const businessDay = sql`
+    CASE
+      WHEN r.entry_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+       AND pg_input_is_valid(r.entry_date, 'date')
+      THEN r.entry_date::date
+      ELSE (r.created_at AT TIME ZONE ${KPI_TIMEZONE})::date
+    END`;
+
+  const rowsResult = await db.execute(sql`
+    WITH base AS (
+      SELECT
+        a.employee_id AS employee_id,
+        COALESCE(parent.id, cat.id) AS category_id,
+        COALESCE(parent.name, cat.name) AS category_name,
+        date_trunc('month', ${businessDay})::date AS month,
+        (i.unit_price IS NOT NULL) AS priced,
+        (
+          SELECT count(*)
+            FROM offer_items oi
+            JOIN rfq_items ri ON ri.id = oi.rfq_item_id
+           WHERE ri.customer_rfq_item_id = i.id
+        ) AS prices_obtained,
+        EXISTS (
+          SELECT 1
+            FROM customer_po_items cpi
+            JOIN customer_pos cp ON cp.id = cpi.customer_po_id
+           WHERE cpi.customer_rfq_item_id = i.id
+             AND cp.status IN ('sent', 'draft')
+             AND cpi.delivery_status <> 'cancelled'
+        ) AS became_po
+      FROM customer_rfq_item_assignments a
+      JOIN customer_rfq_items i ON i.id = a.customer_rfq_item_id
+      JOIN customer_rfqs r ON r.id = i.customer_rfq_id
+      LEFT JOIN item_categories cat ON cat.id = a.category_id
+      LEFT JOIN item_categories parent ON parent.id = cat.parent_id
+      WHERE a.valid_to IS NULL
+        AND a.employee_id IS NOT NULL
+        AND a.employee_id <> ${excludedEmployeeId}
+        AND (r.employee_id IS NULL OR r.employee_id <> ${excludedEmployeeId})
+        AND i.is_cancelled = false
+        AND ${businessDay} >= ${from + "-01"}::date
+        AND ${businessDay} < (${to + "-01"}::date + INTERVAL '1 month')
+    )
+    SELECT
+      employee_id,
+      category_id,
+      category_name,
+      month,
+      count(*)::int AS received,
+      count(*) FILTER (WHERE priced)::int AS priced,
+      count(*) FILTER (WHERE prices_obtained > 0)::int AS lines_with_prices,
+      COALESCE(sum(prices_obtained), 0)::int AS prices_obtained,
+      count(*) FILTER (WHERE became_po)::int AS po_lines
+    FROM base
+    GROUP BY 1, 2, 3, 4
+    ORDER BY 4 DESC, 5 DESC, 1
+  `);
+
+  // Reconciliation: every line that arrived in the window, and where the ones
+  // with no owner ROW stand — a counter showing 1,269 of 5,367 lines without
+  // saying why is worse than no counter at all. Three causes, three remedies:
+  //   • no category             → classify the line;
+  //   • owner exists, no row    → the orphan defect: the row was never written
+  //                               (a backfill, which needs the operator's word);
+  //   • no owner on the parent  → set an owner on that parent.
+  const linesResult = await db.execute(sql`
+    WITH lines AS (
+      SELECT i.id, i.category_id, a.employee_id, ${businessDay} AS business_day
+        FROM customer_rfq_items i
+        JOIN customer_rfqs r ON r.id = i.customer_rfq_id
+        LEFT JOIN customer_rfq_item_assignments a
+          ON a.customer_rfq_item_id = i.id
+         AND a.valid_to IS NULL
+       WHERE i.is_cancelled = false
+         AND (r.employee_id IS NULL OR r.employee_id <> ${excludedEmployeeId})
+         AND ${businessDay} >= ${from + "-01"}::date
+         AND ${businessDay} < (${to + "-01"}::date + INTERVAL '1 month')
+    )
+    SELECT id, category_id, employee_id FROM lines
+  `);
+
+  // The same owner walk the assignment engine uses: the nearest owner up the
+  // parent chain, and a brand never owns work.
+  const covCats = await db
+    .select({
+      id: itemCategoriesTable.id,
+      name: itemCategoriesTable.name,
+      kind: itemCategoriesTable.kind,
+      parentId: itemCategoriesTable.parentId,
+    })
+    .from(itemCategoriesTable);
+  const covOwners = await db
+    .select({ categoryId: employeeCategoriesTable.categoryId })
+    .from(employeeCategoriesTable);
+  const ownedCategoryIds = new Set(covOwners.map((o) => o.categoryId));
+  const covCatById = new Map(covCats.map((c) => [c.id, c]));
+  const ownerCategoryOf = (categoryId: number): number | null => {
+    let current = covCatById.get(categoryId);
+    for (let hop = 0; hop < 4 && current; hop += 1) {
+      if ((current.kind ?? "functional") === "brand") return null;
+      if (ownedCategoryIds.has(current.id)) return current.id;
+      if (current.parentId == null) return null;
+      current = covCatById.get(current.parentId);
+    }
+    return null;
+  };
+  const rootNameOf = (categoryId: number): string => {
+    let current = covCatById.get(categoryId);
+    for (let hop = 0; hop < 4 && current; hop += 1) {
+      if (current.parentId == null) return current.name;
+      const parent = covCatById.get(current.parentId);
+      if (!parent) return current.name;
+      current = parent;
+    }
+    return current?.name ?? "غير مصنّف";
+  };
+
+  const excludedResult = await db.execute(sql`
+    SELECT count(*)::int AS n
+      FROM customer_rfq_items i
+      JOIN customer_rfqs r ON r.id = i.customer_rfq_id
+     WHERE i.is_cancelled = false
+       AND r.employee_id = ${excludedEmployeeId}
+  `);
+
+  type RawRow = Record<string, unknown>;
+  const rawRows = ((rowsResult as { rows?: RawRow[] }).rows ?? []).map((r) => ({
+    employeeId: toInt(r.employee_id),
+    categoryId: r.category_id == null ? null : toInt(r.category_id),
+    categoryName: (r.category_name as string | null) ?? null,
+    month: String(r.month).slice(0, 7),
+    received: toInt(r.received),
+    priced: toInt(r.priced),
+    linesWithPrices: toInt(r.lines_with_prices),
+    pricesObtained: toInt(r.prices_obtained),
+    poLines: toInt(r.po_lines),
+  }));
+
+  const emps = await db
+    .select({ id: employeesTable.id, name: employeesTable.name })
+    .from(employeesTable);
+  const empName = new Map(emps.map((e) => [e.id, e.name]));
+
+  const rows = rawRows
+    .map((r) => ({ ...r, employeeName: empName.get(r.employeeId) ?? `#${r.employeeId}` }))
+    .sort(
+      (a, b) =>
+        a.employeeName.localeCompare(b.employeeName, "ar") ||
+        b.month.localeCompare(a.month) ||
+        b.received - a.received,
+    );
+
+  type Roll = {
+    employeeId: number;
+    employeeName: string;
+    received: number;
+    priced: number;
+    linesWithPrices: number;
+    pricesObtained: number;
+    poLines: number;
+    categories: Array<{
+      categoryId: number | null;
+      categoryName: string;
+      received: number;
+      priced: number;
+      pricesObtained: number;
+      poLines: number;
+    }>;
+  };
+  const byEmployee = new Map<number, Roll>();
+  for (const r of rows) {
+    let roll = byEmployee.get(r.employeeId);
+    if (!roll) {
+      roll = {
+        employeeId: r.employeeId,
+        employeeName: r.employeeName,
+        received: 0,
+        priced: 0,
+        linesWithPrices: 0,
+        pricesObtained: 0,
+        poLines: 0,
+        categories: [],
+      };
+      byEmployee.set(r.employeeId, roll);
+    }
+    roll.received += r.received;
+    roll.priced += r.priced;
+    roll.linesWithPrices += r.linesWithPrices;
+    roll.pricesObtained += r.pricesObtained;
+    roll.poLines += r.poLines;
+    let cat = roll.categories.find((c) => c.categoryId === r.categoryId);
+    if (!cat) {
+      cat = {
+        categoryId: r.categoryId,
+        categoryName: r.categoryName ?? "غير مصنّف",
+        received: 0,
+        priced: 0,
+        pricesObtained: 0,
+        poLines: 0,
+      };
+      roll.categories.push(cat);
+    }
+    cat.received += r.received;
+    cat.priced += r.priced;
+    cat.pricesObtained += r.pricesObtained;
+    cat.poLines += r.poLines;
+  }
+  const employees = [...byEmployee.values()].sort((a, b) => b.received - a.received);
+  for (const e of employees) e.categories.sort((a, b) => b.received - a.received);
+
+  const coverageLines = ((linesResult as { rows?: RawRow[] }).rows ?? []).map((r) => ({
+    categoryId: r.category_id == null ? null : toInt(r.category_id),
+    employeeId: r.employee_id == null ? null : toInt(r.employee_id),
+  }));
+  let coverageAssigned = 0;
+  let coverageNoCategory = 0;
+  let coverageOwnerAvailable = 0;
+  let coverageNoOwner = 0;
+  const coverageNoOwnerByParent = new Map<string, number>();
+  for (const line of coverageLines) {
+    if (line.employeeId != null) {
+      coverageAssigned += 1;
+      continue;
+    }
+    if (line.categoryId == null) {
+      coverageNoCategory += 1;
+      continue;
+    }
+    if (ownerCategoryOf(line.categoryId) != null) {
+      coverageOwnerAvailable += 1;
+      continue;
+    }
+    coverageNoOwner += 1;
+    const root = rootNameOf(line.categoryId);
+    coverageNoOwnerByParent.set(root, (coverageNoOwnerByParent.get(root) ?? 0) + 1);
+  }
+  const excludedImportLines = toInt(((excludedResult as { rows?: RawRow[] }).rows ?? [{}])[0]?.n);
+
+  res.json({
+    range: { from, to },
+    months: [...new Set(rows.map((r) => r.month))].sort((a, b) => b.localeCompare(a)),
+    rows,
+    employees,
+    totals: {
+      received: rows.reduce((s, r) => s + r.received, 0),
+      priced: rows.reduce((s, r) => s + r.priced, 0),
+      linesWithPrices: rows.reduce((s, r) => s + r.linesWithPrices, 0),
+      pricesObtained: rows.reduce((s, r) => s + r.pricesObtained, 0),
+      poLines: rows.reduce((s, r) => s + r.poLines, 0),
+    },
+    coverage: {
+      linesInRange: coverageLines.length,
+      assigned: coverageAssigned,
+      withoutOwner: coverageLines.length - coverageAssigned,
+      // Unassigned lines that DO resolve to an owner today: the ROW is missing,
+      // not the responsibility. A backfill closes this gap.
+      ownerAvailable: coverageOwnerAvailable,
+      noOwner: coverageNoOwner,
+      withoutCategory: coverageNoCategory,
+      noOwnerParents: [...coverageNoOwnerByParent.entries()]
+        .map(([name, lines]) => ({ name, lines }))
+        .sort((a, b) => b.lines - a.lines),
+      excludedImportLines,
+    },
+    definitions: EMPLOYEE_KPI_DEFINITIONS,
   });
 });
 
