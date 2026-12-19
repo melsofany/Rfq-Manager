@@ -46,6 +46,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 const VAT_RATE = 0.14;
 const VAT_LABEL = "14%";
@@ -870,7 +871,7 @@ export default function RfqDetailPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 space-y-5">
+      <div className={PAGE_CLASS}>
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-start gap-3">
           <div className="flex items-start gap-3 flex-1 min-w-0">

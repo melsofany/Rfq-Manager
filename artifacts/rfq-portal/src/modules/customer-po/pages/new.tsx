@@ -29,6 +29,7 @@ import {
 import { getApiErrorMessage } from "@/lib/api-error";
 import { useDataEntrySession } from "@/hooks/use-data-entry-session";
 import { useCheckNumberAvailability } from "@/hooks/use-check-number-availability";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 interface ItemRow {
   // identity
@@ -328,7 +329,7 @@ export default function NewCustomerPoPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 space-y-5 max-w-5xl">
+      <div className={PAGE_CLASS}>
         <div className="flex items-center gap-2">
           <Link href="/customer-po">
             <a className="text-muted-foreground hover:text-foreground">
