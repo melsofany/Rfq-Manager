@@ -924,6 +924,15 @@ export default function SupplierDetailPage() {
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <Phone size={13} />
                     <span className="text-xs">{supplier.phone}</span>
+                    {supplier.whatsappVerified === "verified" ? (
+                      <span className="text-[10px] rounded bg-emerald-100 text-emerald-700 px-1.5 py-0.5">
+                        {t("supF.waVerified")}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] rounded bg-amber-100 text-amber-800 px-1.5 py-0.5">
+                        {t("supF.waUnconfirmed")}
+                      </span>
+                    )}
                   </div>
                 )}
                 {supplier.phone2 && (
