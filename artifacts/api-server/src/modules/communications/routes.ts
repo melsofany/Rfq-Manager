@@ -52,7 +52,7 @@ const _upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50
 
 import { resolveCustomerPoLinks } from "../../shared/po-links";
 import { guardFor } from "../../shared/permissions";
-import { supplierByPhone, canonicalPhone } from "./supplier-requests";
+import { supplierByPhone } from "./supplier-requests";
 import { linkInboundMessage } from "./rfq-links";
 import { matchQuotedMessage, wamidToken } from "./reply-quote";
 import { splitPhoneCandidates, normalizeSinglePhone } from "../../shared/phone";
