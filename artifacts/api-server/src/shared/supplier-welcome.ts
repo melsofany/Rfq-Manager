@@ -101,6 +101,10 @@ export async function findRecentWelcome(phone: string, minutes = 30) {
     .where(
       and(
         eq(supplierWhatsappWelcomesTable.phone, phone),
+        // Only the greeting counts as "the welcome": the cover that follows it is
+        // logged in the same table, and reusing THAT row would lose the document's
+        // media id and leave the greeting unlinked.
+        sql`${supplierWhatsappWelcomesTable.templateName} <> ${supplierGuideImageTemplateName()}`,
         sql`${supplierWhatsappWelcomesTable.createdAt} > now() - (${minutes} || ' minutes')::interval`,
       ),
     )

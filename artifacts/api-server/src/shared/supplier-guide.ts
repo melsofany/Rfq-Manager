@@ -16,6 +16,30 @@ import { fileURLToPath } from "node:url";
 export const SUPPLIER_GUIDE_PATH = "/supplier-pricing-guide.pdf";
 
 /**
+ * The cover that goes in the chat as an image, so the supplier sees something
+ * in the thread instead of a bare file icon. A purpose-made thumbnail — the
+ * logo and «دليل التسعير خطوة بخطوة» — not the guide's first page, which is
+ * dense text that reads as noise at chat size.
+ */
+export function supplierGuideCoverPath(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(here, "assets", "supplier-guide-cover.jpg"),
+    resolve(here, "..", "..", "assets", "supplier-guide-cover.jpg"),
+  ];
+  return candidates.find((p) => existsSync(p)) ?? candidates[0];
+}
+
+/** The cover bytes, or null when the file is missing. */
+export function loadSupplierGuideCover(): Buffer | null {
+  try {
+    return readFileSync(supplierGuideCoverPath());
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Absolute path of the bundled guide.
  *
  * Two candidates, as `payslip-pdf.ts` does: the esbuild bundle copies
