@@ -149,7 +149,16 @@ const UNIQUE_PAIRS: Record<string, [string, string]> = {
   supplier_category_links: ["supplier_id", "category_id"],
   customer_rfq_item_categories: ["customer_rfq_item_id", "category_id"],
   employee_categories: ["employee_id", "category_id"],
-  item_category_keywords: ["category_id", "keyword"],
+  // The pair is (other column, the REFERENCED column) and the copy-then-delete
+  // branch is selected by `pair[1] === c`. Written the other way round, this
+  // entry silently fell through to the bare UPDATE below, which moves every
+  // keyword of the loser onto the survivor in one statement and collides with
+  // the survivor's own row on `(category_id, keyword)`. Measured live on
+  // 2026-12-19: `duplicate key value violates unique constraint
+  // "item_category_keywords_category_keyword_uq"`, Key (category_id,
+  // keyword)=(7232, cable), which aborted the boot on every deploy after the
+  // first one that had already moved the keywords.
+  item_category_keywords: ["keyword", "category_id"],
   supplier_item_category_links: ["supplier_id", "category_id"],
 };
 
