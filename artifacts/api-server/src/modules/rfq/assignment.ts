@@ -28,7 +28,7 @@ import {
   classifyItem,
   isOwnableAssignment,
   MIN_CONFIDENCE,
-  resolveDomainId,
+  resolveOwnershipCategoryId,
   type CategorySeed,
   type ClassifierVocabulary,
 } from "./classification";
@@ -178,19 +178,24 @@ export async function loadCustomerWorkloads(): Promise<Map<number, number>> {
 /**
  * Pick the owner for a resolved category (primary first, then least loaded).
  *
- * The category is first resolved to its FUNCTIONAL DOMAIN, so a subcategory
- * (قواطع/PLC/…) never owns an item independently of its domain — and a brand,
- * which resolves to no domain, can never own one.
+ * The owner is looked up on the item's own category first and then on the
+ * PARENT chain: responsibility is assigned to the employee who owns the parent
+ * (الإسناد على الأب والفرعي يتبع), so a leaf under an owned parent is owned too.
+ * A brand resolves to no owner at all.
  */
 function pickOwner(categoryId: number, ctx: AssignContext): number | null {
-  const resolved = resolveDomainId(categoryId, ctx.categories);
-  // A brand resolves to NO domain (null) and must never own an item; only an
-  // unknown category id falls back to itself.
-  if (resolved == null) return null;
-  const domainId = resolved;
-  const eligible = ctx.owners.get(domainId) ?? [];
+  // The owner sits on the item's own category or on the PARENT that carries the
+  // responsibility (الإسناد على الأب والفرعي يتبع); a brand owns nothing and
+  // resolves to null, so a brand can never decide who handles an item.
+  const ownerCategoryId = resolveOwnershipCategoryId(
+    categoryId,
+    ctx.categories,
+    (id) => (ctx.owners.get(id)?.length ?? 0) > 0,
+  );
+  if (ownerCategoryId == null) return null;
+  const eligible = ctx.owners.get(ownerCategoryId) ?? [];
   if (eligible.length === 0) return null;
-  const primary = ctx.primary.get(domainId);
+  const primary = ctx.primary.get(ownerCategoryId);
   if (primary != null && eligible.includes(primary)) return primary;
   // Least-loaded, deterministic tie-break by id.
   return [...eligible].sort((a, b) => {
