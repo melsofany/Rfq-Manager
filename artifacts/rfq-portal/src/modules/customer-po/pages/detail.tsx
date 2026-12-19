@@ -54,8 +54,7 @@ function RfqCellPicker({
   onPick,
 }: {
   rfqs:
-    | { id: number; customerRfqNo: string; internalNo: string; customerName: string }[]
-    | undefined;
+    { id: number; customerRfqNo: string; internalNo: string; customerName: string }[] | undefined;
   rfqId: number | null;
   rfqNo: string;
   onPick: (rfq: { id: number; customerRfqNo: string } | null) => void;
