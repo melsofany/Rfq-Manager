@@ -91,8 +91,13 @@ export async function saveSupplierCategoryLinks(
       })
       .from(supplierCategoriesTable);
 
-    const live = catalogue.filter((c) => c.deletedAt == null && c.isActive);
-    const retired = catalogue.filter((c) => c.deletedAt != null || !c.isActive);
+    // `is_active` is NOT NULL DEFAULT true in the schema, so a missing value
+    // means live, not retired: reading it as retired would send a plain row
+    // down the restore branch.
+    const isRetired = (c: { isActive: boolean | null; deletedAt: Date | null }): boolean =>
+      c.deletedAt != null || c.isActive === false;
+    const live = catalogue.filter((c) => !isRetired(c));
+    const retired = catalogue.filter(isRetired);
     // Several live rows can already share a key (twins from this defect, or a
     // hand-typed variant). Prefer the node that sits in the tree over a root
     // copy, then the oldest id, so the same input always resolves to the same
@@ -276,4 +281,3 @@ export async function nonLeafCategoryNames(names: string[]): Promise<string[]> {
   }
   return out;
 }
-
