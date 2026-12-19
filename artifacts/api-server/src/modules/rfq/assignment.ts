@@ -20,6 +20,7 @@ import {
   rfqItemsTable,
   rfqItemAssignmentsTable,
   customerRfqItemAssignmentsTable,
+  customerRfqItemsTable,
   rfqTable,
 } from "@workspace/db";
 import { eq, inArray, sql, ne, and, isNull } from "drizzle-orm";
@@ -268,6 +269,20 @@ export async function ensureAssignmentsForRfq(rfqId: number): Promise<AssignOutc
     let categoryId = item.categoryId ?? null;
     let confidence = 100;
     let fromMemory = false;
+    // CODE FIRST: a supplier copy of a customer line takes that line's
+    // category. The customer line is where the code was resolved, so this is
+    // the code's answer by another route — never a reading of the wording.
+    if (categoryId == null && item.customerRfqItemId != null) {
+      const [source] = await db
+        .select({ categoryId: customerRfqItemsTable.categoryId })
+        .from(customerRfqItemsTable)
+        .where(eq(customerRfqItemsTable.id, item.customerRfqItemId));
+      if (source?.categoryId != null) {
+        categoryId = source.categoryId;
+        confidence = 100;
+        await db.update(rfqItemsTable).set({ categoryId }).where(eq(rfqItemsTable.id, item.id));
+      }
+    }
     if (categoryId == null) {
       // CONSULT THE IDENTITY MEMORY FIRST — the SAME fix as the customer path.
       // Without this, a supplier line whose description is worded differently
