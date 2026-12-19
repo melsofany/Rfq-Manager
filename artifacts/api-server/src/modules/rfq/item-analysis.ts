@@ -960,6 +960,8 @@ router.get("/items/analysis/search", requireAuth, async (req, res): Promise<void
     suppliersByKey.set(c.key, new Set(priced.map((p) => p.supplierId)).size);
   }
 
+  const trByPart = await loadTranslationsByPart(clusters.flatMap((c) => c.partNos));
+
   const items = rankClusters(clusters, pricedByKey)
     .slice(0, limit)
     .map((c) => ({
@@ -979,7 +981,7 @@ router.get("/items/analysis/search", requireAuth, async (req, res): Promise<void
       ...(statsByKey.get(c.key) ?? computePriceStats([])),
     }));
 
-  const trByPart = await loadTranslationsByPart(clusters.flatMap((c) => c.partNos));
+
 
   res.json({
     query: q,
