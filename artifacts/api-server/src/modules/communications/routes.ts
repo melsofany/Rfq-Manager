@@ -54,6 +54,7 @@ import { resolveCustomerPoLinks } from "../../shared/po-links";
 import { guardFor } from "../../shared/permissions";
 import { supplierByPhone } from "./supplier-requests";
 import { linkInboundMessage } from "./rfq-links";
+import { applyWelcomeStatus } from "../../shared/supplier-welcome";
 import { matchQuotedMessage, wamidToken } from "./reply-quote";
 import { splitPhoneCandidates, normalizeSinglePhone } from "../../shared/phone";
 
@@ -260,6 +261,14 @@ async function dispatchWebhookPayload(body: MetaWebhookBody): Promise<void> {
       }
       for (const { status, id, errors } of statuses ?? []) {
         if (!id || !status) continue;
+        // A supplier welcome proves the number works only when it is delivered,
+        // and proves it does not only on 131026 — the same rule the create flow
+        // applies before it saves anything.
+        try {
+          await applyWelcomeStatus(id, status, errors?.[0]?.code ?? null);
+        } catch (err) {
+          logger.warn({ err, id, status }, "Could not apply the supplier welcome status");
+        }
         if (status !== "failed") {
           logger.info({ id, status }, "WhatsApp status update");
           continue;
