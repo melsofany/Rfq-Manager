@@ -3178,6 +3178,8 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
       lineItem: i.lineItem,
       description: i.description,
       uom: i.uom,
+      // The note the buyer wrote against this line (ملاحظة البند).
+      notes: i.notes,
       qty: formatQty(i.qty),
       unitPrice: formatQty(i.unitPrice),
       total: computeTotal(i.qty, i.unitPrice),
@@ -3187,6 +3189,32 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
       createdAt: i.createdAt.toISOString(),
     })),
   });
+});
+
+/**
+ * PATCH /customer-rfq/items/:id/notes — the note the buyer writes against ONE
+ * line of the customer RFQ. Empty clears it. Same shape as the supplier-RFQ
+ * line note, so the two pages behave identically.
+ */
+router.patch("/customer-rfq/items/:id/notes", requireAuth, async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = parseInt(raw, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid customer RFQ item id — expected a number" });
+    return;
+  }
+  const body = req.body as { notes?: unknown };
+  const notes = typeof body.notes === "string" ? body.notes.trim() : "";
+  const [updated] = await db
+    .update(customerRfqItemsTable)
+    .set({ notes: notes.length ? notes : null })
+    .where(eq(customerRfqItemsTable.id, id))
+    .returning({ id: customerRfqItemsTable.id, notes: customerRfqItemsTable.notes });
+  if (!updated) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.json({ id: updated.id, notes: updated.notes });
 });
 
 // PATCH /customer-rfq/:id — update a draft
