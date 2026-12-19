@@ -663,7 +663,10 @@ export default function NewPurchaseOrderPage() {
                           <td className="px-2 py-1.5 text-xs max-w-[220px]">
                             <div>{row.description}</div>
                             {row.descriptionTranslation && (
-                              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground" dir="auto">
+                              <div
+                                className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                dir="auto"
+                              >
                                 {row.descriptionTranslation}
                               </div>
                             )}
