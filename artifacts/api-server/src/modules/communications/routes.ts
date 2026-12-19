@@ -2911,32 +2911,53 @@ router.get("/whatsapp/suppliers/:id/stats", requireAuth, async (req, res): Promi
         SELECT id, direction, created_at, phone
         FROM whatsapp_chats
         WHERE supplier_id = ${supplierId}
-          OR wa_canon_phone(phone) = ANY(${sql.raw(`ARRAY[${numbers.length ? numbers.map((n) => `'${n}'`).join(",") : "''"}]::text[]`)})
+          -- A row with NO supplier is matched by number (that is the history the
+          -- link layer filled in). A row that already names a supplier is never
+          -- claimed by number, so a number two supplier records share cannot
+          -- count the other supplier's messages here twice.
+          OR (
+            supplier_id IS NULL
+            AND wa_canon_phone(phone) = ANY(${sql.raw(`ARRAY[${numbers.length ? numbers.map((n) => `'${n}'`).join(",") : "''"}]::text[]`)})
+          )
         ORDER BY created_at ASC
       `)
     ).rows as Array<{ id: number; direction: string; created_at: Date | string; phone: string }>;
+
+    // Read each conversation on its own. A supplier can hold two numbers, and a
+    // reply on one of them must never be timed against a send on the other.
+    const byPhone = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const key = row.phone;
+      const list = byPhone.get(key);
+      if (list) list.push(row);
+      else byPhone.set(key, [row]);
+    }
 
     let sent = 0;
     let received = 0;
     let answered = 0;
     let replyMs = 0;
-    let awaitingReply = false;
     let lastSendAt: Date | null = null;
     let lastReplyAt: Date | null = null;
-    for (const row of rows) {
-      const at = new Date(row.created_at);
-      if (row.direction === "outbound") {
-        sent += 1;
-        lastSendAt = at;
-        awaitingReply = true;
-        continue;
-      }
-      received += 1;
-      lastReplyAt = at;
-      if (awaitingReply && lastSendAt) {
-        answered += 1;
-        replyMs += at.getTime() - lastSendAt.getTime();
-        awaitingReply = false;
+    for (const thread of byPhone.values()) {
+      let awaitingReply = false;
+      let pendingSendAt: Date | null = null;
+      for (const row of thread) {
+        const at = new Date(row.created_at);
+        if (row.direction === "outbound") {
+          sent += 1;
+          pendingSendAt = at;
+          awaitingReply = true;
+          if (!lastSendAt || at > lastSendAt) lastSendAt = at;
+          continue;
+        }
+        received += 1;
+        if (!lastReplyAt || at > lastReplyAt) lastReplyAt = at;
+        if (awaitingReply && pendingSendAt) {
+          answered += 1;
+          replyMs += at.getTime() - pendingSendAt.getTime();
+          awaitingReply = false;
+        }
       }
     }
 
