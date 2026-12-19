@@ -589,12 +589,33 @@ router.get("/rfq/lookup/:customerRfqNo", requireAuth, async (req, res): Promise<
       .from(customerRfqItemsTable)
       .where(eq(customerRfqItemsTable.customerRfqId, customerRfq.id));
     if (cItems.length > 0) {
+      // The Arabic second line, resolved through each line's item master row.
+      // Best-effort: a failed lookup leaves the item exactly as it renders today.
+      const criTranslationById = new Map<number, string>();
+      const masterIds = [
+        ...new Set(cItems.map((i) => i.itemMasterId).filter((v): v is number => v != null)),
+      ];
+      if (masterIds.length) {
+        try {
+          const trRows = await db
+            .select({ id: itemMasterTable.id, t: itemMasterTable.descriptionTranslation })
+            .from(itemMasterTable)
+            .where(inArray(itemMasterTable.id, masterIds));
+          for (const row of trRows) {
+            const t = (row.t ?? "").trim();
+            if (t) criTranslationById.set(Number(row.id), t);
+          }
+        } catch (err) {
+          console.error("rfq lookup translation failed", err);
+        }
+      }
       res.json(
         cItems.map((i) => ({
           customerRfqItemId: i.id,
           lineItem: i.lineItem,
           partNo: i.partNo,
           description: i.description || i.lineItem || i.partNo || "",
+          descriptionTranslation: criTranslationById.get(Number(i.itemMasterId)) ?? null,
           uom: i.uom,
           qty: i.qty ? parseFloat(i.qty) : null,
           referencePrice: null,
