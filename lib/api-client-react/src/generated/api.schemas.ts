@@ -536,6 +536,8 @@ export interface CustomerRfqLineItem {
   itemCode?: string | null;
   /** True when this line item already appears on an issued customer PO (detail page highlights such rows green). */
   hasPo?: boolean;
+  /** The buyer's note against this line. @nullable */
+  notes?: string | null;
   createdAt: string;
 }
 

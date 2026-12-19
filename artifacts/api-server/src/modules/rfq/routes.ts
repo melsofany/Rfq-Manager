@@ -352,6 +352,9 @@ router.post("/rfq", requireAuth, async (req, res): Promise<void> => {
     const { toInsert, addedCount, existingCount } = planReuseItems(storedItems, validItems);
 
     if (toInsert.length > 0) {
+      const noteByCustomerLine = await customerLineNotes(
+        toInsert.map((it) => it.customerRfqItemId),
+      );
       await db.insert(rfqItemsTable).values(
         toInsert.map((it) => ({
           rfqId: existingRfq.id,
@@ -365,6 +368,9 @@ router.post("/rfq", requireAuth, async (req, res): Promise<void> => {
               ? String(it.referencePrice)
               : null,
           customerRfqItemId: it.customerRfqItemId || null,
+          notes: it.customerRfqItemId
+            ? (noteByCustomerLine.get(it.customerRfqItemId) ?? null)
+            : null,
         })),
       );
       await ensureAssignmentsForRfqSafe(existingRfq.id);
@@ -436,6 +442,9 @@ router.post("/rfq", requireAuth, async (req, res): Promise<void> => {
   if (items && items.length > 0) {
     const validItems = items.filter((it) => it.description?.trim());
     if (validItems.length > 0) {
+      const noteByCustomerLine = await customerLineNotes(
+        validItems.map((it) => it.customerRfqItemId),
+      );
       await db.insert(rfqItemsTable).values(
         validItems.map((it) => ({
           rfqId: rfq.id,
@@ -449,6 +458,9 @@ router.post("/rfq", requireAuth, async (req, res): Promise<void> => {
               ? String(it.referencePrice)
               : null,
           customerRfqItemId: it.customerRfqItemId || null,
+          notes: it.customerRfqItemId
+            ? (noteByCustomerLine.get(it.customerRfqItemId) ?? null)
+            : null,
         })),
       );
       itemCount = validItems.length;
@@ -1093,6 +1105,29 @@ router.get("/rfq/:id/items", requireAuth, async (req, res): Promise<void> => {
     })),
   );
 });
+
+/**
+ * Notes written against the CUSTOMER RFQ lines, keyed by customer_rfq_items.id.
+ * A supplier RFQ line created from a customer line inherits its note, so the
+ * buyer's remark follows the line from the request to the printed RFQ.
+ */
+async function customerLineNotes(
+  ids: Array<number | null | undefined>,
+): Promise<Map<number, string>> {
+  const wanted = [...new Set(ids.filter((v): v is number => typeof v === "number" && v > 0))];
+  const map = new Map<number, string>();
+  if (wanted.length === 0) return map;
+  try {
+    const rows = await db
+      .select({ id: customerRfqItemsTable.id, notes: customerRfqItemsTable.notes })
+      .from(customerRfqItemsTable)
+      .where(inArray(customerRfqItemsTable.id, wanted));
+    for (const r of rows) if (r.notes) map.set(r.id, r.notes);
+  } catch {
+    // Best-effort: a note that cannot be read must never fail RFQ creation.
+  }
+  return map;
+}
 
 /**
  * PATCH /rfq/items/:id/notes — the note the buyer writes against ONE line.
