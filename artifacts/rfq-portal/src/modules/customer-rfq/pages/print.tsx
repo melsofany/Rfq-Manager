@@ -100,6 +100,11 @@ export default function CustomerRfqPrintPage() {
     return <div className="p-8 text-center text-red-600">الطلب غير موجود</div>;
   }
 
+  // Read-only mode (view=sent): the same quotation with the send panel hidden —
+  // the way a sent quotation is reopened to be read.
+  const readOnly =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("view") === "sent";
   const items = rfq.items ?? [];
   const lines = items.map((it) => {
     const qty = toNum(it.qty);
@@ -185,7 +190,11 @@ export default function CustomerRfqPrintPage() {
       </div>
 
       {/* Send panel — hidden in print */}
-      <div className="mx-auto mb-6 max-w-[210mm] space-y-4 rounded-lg border border-slate-200 bg-white p-4 print:hidden">
+      <div
+        className={`mx-auto mb-6 max-w-[210mm] space-y-4 rounded-lg border border-slate-200 bg-white p-4 print:hidden ${
+          readOnly ? "hidden" : ""
+        }`}
+      >
         <div className="text-sm font-bold text-slate-800">إرسال عرض السعر للعميل</div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -331,6 +340,12 @@ export default function CustomerRfqPrintPage() {
           <Field label="العنوان" value={customer?.address} />
           <Field label="الهاتف" value={phone || customer?.phone} />
         </section>
+
+        {readOnly && (
+          <div className="mt-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            عرض سعر مُرسل — للقراءة فقط. الأسعار المعروضة هي الأسعار المسجّلة على بنود الطلب.
+          </div>
+        )}
 
         {/* Items */}
         <table className="mt-4 w-full border-collapse text-sm" dir="ltr">
