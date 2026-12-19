@@ -7,6 +7,7 @@ import { logger } from "./shared/logger";
 import { runFullSync } from "./shared/sheet-sync";
 import { verifyMirrorSheetAccess } from "./shared/google-sheets";
 import { initDb } from "./shared/init-db";
+import { BOOT_INCOMPLETE_MESSAGE, markBootComplete, markBootFailed } from "./shared/boot-state";
 import { initItemMasterSchema } from "./shared/init-item-master";
 import { retryUnconfirmedWelcomes } from "./shared/supplier-welcome";
 import {
@@ -144,6 +145,12 @@ initDb()
         logger.warn({ err, template: name }, "WhatsApp template provisioning failed (non-fatal)");
       }
     }
+    // ONLY the end of the chain sets this, never the `listen` call below: the
+    // flag must describe a boot that actually ran its migrations and its
+    // template provisioning, or `/api/healthz` would keep answering 200 for a
+    // server that started without them.
+    markBootComplete();
+    logger.info("Boot chain complete: migrations applied, templates provisioned");
   })
   .catch((err) => {
     // The migrations are idempotent, so a failure is never "the tables already
@@ -151,6 +158,11 @@ initDb()
     // whole multi-statement block). Log at error level so it is visible in the
     // Render logs instead of silently leaving a column in the wrong shape.
     logger.error({ err }, "DB init FAILED — a migration did not apply");
+    markBootFailed(err);
+    // One sentence, at error level, that cannot be mistaken for a transient
+    // warning: the server is up and will serve, but nothing after the failed
+    // statement ran. `/api/healthz` answers 503 from now on.
+    logger.error(BOOT_INCOMPLETE_MESSAGE);
   })
   .finally(() => {
     const server = app.listen(port, () => {
