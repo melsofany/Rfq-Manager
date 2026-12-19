@@ -36,10 +36,12 @@ import {
   canonicalCategoryName,
   categoryKey,
   descendantIds,
+  isLeaf,
   nonLeafHolders,
   redundantParentLinks,
   wouldCycle,
 } from "../../shared/category-tree";
+import { buildSupplierTree } from "../../shared/supplier-tree";
 import { mergeSupplierCategories } from "../../shared/category-merge";
 import { findActiveTwin } from "../../shared/category-dedupe";
 import {
@@ -237,6 +239,181 @@ router.post(
   async (req, res): Promise<void> => {
     const result = await sweepReviewQueues(req.session.employeeId ?? null);
     res.json({ ok: true, ...result });
+  },
+);
+
+/**
+ * THE TREE — what Suppliers → Categories renders.
+ *
+ * The screen used to read `/categories/parent-assignments`, whose shape mixed
+ * two unrelated lists into one headline number: suppliers parked on
+ * «يحتاج للمراجعة» and suppliers sitting on a main category. The operator read
+ * the total as one confusing count («مش فاهم حاجة»).
+ *
+ * This route returns the tree as it IS (main categories → sub-categories, a
+ * supplier count on every level), the review bucket in its own block with its
+ * own count, and ONE attention list where every row says why it is there. No
+ * number here is the sum of two different lists.
+ */
+router.get("/categories/supplier-tree", requireAuth, async (_req, res): Promise<void> => {
+  const rows = await db.select().from(supplierCategoriesTable);
+  const live = rows.filter((r) => r.deletedAt == null);
+  const nodes = live.map((r) => ({ id: r.id, name: r.name, parentId: r.parentId ?? null }));
+
+  const links = await db
+    .select({
+      categoryId: supplierCategoryLinksTable.categoryId,
+      supplierId: supplierCategoryLinksTable.supplierId,
+      supplierName: suppliersTable.name,
+    })
+    .from(supplierCategoryLinksTable)
+    .innerJoin(suppliersTable, eq(suppliersTable.id, supplierCategoryLinksTable.supplierId));
+
+  // A brand is declared on the ITEM side (`item_categories.kind = 'brand'`): the
+  // supplier tree has no kind column, and the two trees are mirrors with the
+  // same names. Matching by `categoryKey` is the honest join; a leaf the item
+  // side does not call a brand is shown as a trade.
+  const brandRows = await db
+    .select({ name: itemCategoriesTable.name })
+    .from(itemCategoriesTable)
+    .where(and(eq(itemCategoriesTable.kind, "brand"), eq(itemCategoriesTable.isActive, true)));
+  const brandKeys = new Set(brandRows.map((r) => categoryKey(r.name)));
+
+  res.json(
+    buildSupplierTree({
+      nodes,
+      links,
+      brandKeys,
+      isPlaceholder: isReviewPlaceholder,
+      keyOf: categoryKey,
+    }),
+  );
+});
+
+/**
+ * FILE ONE SUPPLIER ONTO A SUB-CATEGORY — the page's single action.
+ *
+ * The supplier's review-bucket link and any main-category link are replaced by
+ * the chosen leaf; his OTHER real leaves are kept, because a supplier may
+ * legitimately sit on several trades. The free-text mirror is rewritten from
+ * the surviving links so the supplier list never shows a category he no longer
+ * holds.
+ *
+ * Refused, with the reason: a target that is not a live leaf (a supplier on a
+ * grouping category is the defect this page exists to fix), and the review
+ * bucket itself (moving INTO the bucket is not filing).
+ */
+router.post(
+  "/categories/supplier-tree/move",
+  requireRole("admin", "manager"),
+  async (req, res): Promise<void> => {
+    const supplierId = Number((req.body as { supplierId?: unknown })?.supplierId);
+    const categoryId = Number((req.body as { categoryId?: unknown })?.categoryId);
+    if (!Number.isInteger(supplierId) || !Number.isInteger(categoryId)) {
+      res.status(400).json({ error: "المورد والتصنيف مطلوبان" });
+      return;
+    }
+
+    const [target] = await db
+      .select()
+      .from(supplierCategoriesTable)
+      .where(eq(supplierCategoriesTable.id, categoryId))
+      .limit(1);
+    if (!target || target.deletedAt != null || !target.isActive) {
+      res.status(404).json({ error: "التصنيف غير موجود" });
+      return;
+    }
+    if (isReviewPlaceholder(target.name)) {
+      res.status(400).json({ error: "«يحتاج للمراجعة» ليست تصنيفًا — اختر تصنيفًا فرعيًا" });
+      return;
+    }
+
+    const liveRows = await db.select().from(supplierCategoriesTable);
+    const live = liveRows.filter((r) => r.deletedAt == null);
+    const nodes = live.map((r) => ({ id: r.id, name: r.name, parentId: r.parentId ?? null }));
+    const liveIds = new Set(nodes.map((n) => n.id));
+    if (!isLeaf(nodes, categoryId, liveIds)) {
+      res.status(400).json({
+        error: `«${target.name}» تصنيف رئيسي له تصنيفات فرعية — اختر تصنيفًا فرعيًا`,
+        nonLeafCategories: [target.name],
+      });
+      return;
+    }
+
+    const [supplier] = await db
+      .select({ id: suppliersTable.id, name: suppliersTable.name })
+      .from(suppliersTable)
+      .where(eq(suppliersTable.id, supplierId))
+      .limit(1);
+    if (!supplier) {
+      res.status(404).json({ error: "المورد غير موجود" });
+      return;
+    }
+
+    const nameById = new Map(nodes.map((n) => [n.id, n.name]));
+    const current = await db
+      .select({ categoryId: supplierCategoryLinksTable.categoryId })
+      .from(supplierCategoryLinksTable)
+      .where(eq(supplierCategoryLinksTable.supplierId, supplierId));
+    // Drop the bucket link and any main-category link: they are exactly what
+    // this move replaces. Every other real leaf survives.
+    const drop = current
+      .map((l) => l.categoryId)
+      .filter((id) => id !== categoryId)
+      .filter((id) => {
+        const name = nameById.get(id);
+        if (name != null && isReviewPlaceholder(name)) return true;
+        return !isLeaf(nodes, id, liveIds);
+      });
+
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(supplierCategoryLinksTable)
+        .values({ supplierId, categoryId })
+        .onConflictDoNothing();
+      for (const id of drop) {
+        await tx
+          .delete(supplierCategoryLinksTable)
+          .where(
+            and(
+              eq(supplierCategoryLinksTable.supplierId, supplierId),
+              eq(supplierCategoryLinksTable.categoryId, id),
+            ),
+          );
+      }
+      const kept = current.map((l) => l.categoryId).filter((id) => !drop.includes(id));
+      const keptIds = [...new Set([...kept, categoryId])];
+      const keptNames = keptIds
+        .map((id) => nameById.get(id))
+        .filter((n): n is string => Boolean(n));
+      await tx
+        .update(suppliersTable)
+        .set({ category: keptNames.join(",") })
+        .where(eq(suppliersTable.id, supplierId));
+    });
+
+    // A bucket that just lost its last supplier is soft-deleted, so it never
+    // lingers as a category nobody created.
+    const pruned = await pruneEmptyReviewPlaceholders();
+
+    await db.insert(auditLogTable).values({
+      action: "supplier_category.supplier_filed",
+      entityType: "supplier_category",
+      entityId: categoryId,
+      employeeId: req.session.employeeId ?? null,
+      description: `Filed supplier «${supplier.name}» (#${supplierId}) on «${target.name}» (#${categoryId}); dropped ${drop.length} link(s), pruned ${pruned} empty review bucket(s)`,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent"),
+    });
+
+    res.json({
+      ok: true,
+      supplierId,
+      categoryId,
+      categoryName: target.name,
+      dropped: drop.length,
+      pruned,
+    });
   },
 );
 
