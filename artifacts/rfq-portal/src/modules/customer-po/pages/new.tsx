@@ -37,6 +37,8 @@ interface ItemRow {
   partNo: string;
   lineItem: string;
   description: string;
+  /** Stored Arabic translation, drawn under the description; never replaces it. */
+  descriptionTranslation?: string | null;
   uom: string;
   qty: string;
   unitPrice: string;
@@ -238,6 +240,7 @@ export default function NewCustomerPoPage() {
       partNo?: string | null;
       lineItem?: string | null;
       description?: string | null;
+      descriptionTranslation?: string | null;
       uom?: string | null;
       unitPrice?: number | null;
     },
@@ -253,6 +256,7 @@ export default function NewCustomerPoPage() {
           partNo: it.partNo ?? "",
           lineItem: it.lineItem ?? "",
           description: it.description ?? "",
+          descriptionTranslation: it.descriptionTranslation ?? null,
           uom: it.uom ?? "",
           qty: "",
           unitPrice: it.unitPrice != null ? String(it.unitPrice) : "",
@@ -488,7 +492,17 @@ export default function NewCustomerPoPage() {
                               <td className="px-2 py-1.5 font-mono" dir="ltr">
                                 {it.lineItem ?? "—"}
                               </td>
-                              <td className="px-2 py-1.5">{it.description ?? "—"}</td>
+                              <td className="px-2 py-1.5">
+                              <div>{it.description ?? "—"}</div>
+                              {it.descriptionTranslation && (
+                                <div
+                                  className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                  dir="auto"
+                                >
+                                  {it.descriptionTranslation}
+                                </div>
+                              )}
+                            </td>
                               <td className="px-2 py-1.5" dir="ltr">
                                 {it.unitPrice ?? "—"}
                               </td>
