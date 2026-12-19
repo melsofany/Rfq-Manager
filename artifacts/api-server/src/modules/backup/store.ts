@@ -13,7 +13,7 @@ import {
   dbBackupSettingsTable,
   type BackupRecipient,
 } from "@workspace/db";
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, gt, and, sql } from "drizzle-orm";
 
 export const BACKUP_LOCK_KEY = 7391059;
 
@@ -140,6 +140,23 @@ export async function getLastSuccessfulBackup(): Promise<BackupRunRow | null> {
     .orderBy(desc(dbBackupRunsTable.finishedAt))
     .limit(1);
   return (row as BackupRunRow) ?? null;
+}
+
+/**
+ * How many backup runs have failed since the last success. One failed night
+ * with a successful retry is a warning; a second failure after that is a backup
+ * that is not running, and the alert must say so instead of being deduped away.
+ */
+export async function countFailuresSinceLastSuccess(): Promise<number> {
+  const last = await getLastSuccessfulBackup();
+  const where = last?.finishedAt
+    ? and(eq(dbBackupRunsTable.status, "FAILED"), gt(dbBackupRunsTable.startedAt, last.finishedAt))
+    : eq(dbBackupRunsTable.status, "FAILED");
+  const rows = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(dbBackupRunsTable)
+    .where(where);
+  return Number(rows[0]?.n ?? 0);
 }
 
 export async function getBackupCounts(): Promise<{ success: number; failed: number }> {
