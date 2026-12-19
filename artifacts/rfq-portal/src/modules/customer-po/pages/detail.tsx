@@ -413,7 +413,7 @@ export default function CustomerPoDetailPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 space-y-5 max-w-5xl">
+      <div className="w-full p-3 sm:p-5 space-y-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Link href="/customer-po">

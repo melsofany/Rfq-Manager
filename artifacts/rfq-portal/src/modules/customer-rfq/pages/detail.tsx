@@ -352,7 +352,7 @@ export default function CustomerRfqDetailPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 max-w-4xl space-y-5">
+      <div className="w-full p-3 sm:p-5 space-y-5">
         <div className="flex items-center gap-3">
           <Link href="/customer-rfq">
             <a className="text-muted-foreground hover:text-foreground">
@@ -473,7 +473,7 @@ export default function CustomerRfqDetailPage() {
                 </Button>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-[1000px] text-sm">
                   <thead>
                     <tr className="bg-muted/30 border-b border-border text-right">
                       <th className="px-3 py-2 text-muted-foreground text-xs font-medium w-8">#</th>
@@ -672,7 +672,22 @@ export default function CustomerRfqDetailPage() {
                 </h2>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-[1250px] table-fixed text-sm">
+                  <colgroup>
+                    <col className="w-10" />
+                    <col className="w-32" />
+                    <col className="w-32" />
+                    <col className="w-32" />
+                    <col />
+                    <col className="w-32" />
+                    <col className="w-16" />
+                    <col className="w-20" />
+                    <col className="w-24" />
+                    <col className="w-24" />
+                    <col className="w-24" />
+                    <col className="w-56" />
+                    <col className="w-32" />
+                  </colgroup>
                   <thead>
                     <tr className="bg-muted/30 border-b border-border text-right">
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium w-8">
@@ -857,7 +872,10 @@ export default function CustomerRfqDetailPage() {
                                 const parts = path ? path.split(" / ") : [];
                                 const short = parts.length > 2 ? parts.slice(-2).join(" / ") : name;
                                 return (
-                                  <span className="text-foreground" title={path ?? name}>
+                                  <span
+                                    className="block max-w-[240px] truncate text-foreground"
+                                    title={path ?? name}
+                                  >
                                     {short}
                                   </span>
                                 );
