@@ -2647,6 +2647,13 @@ export async function initDb(): Promise<void> {
     //  2. link — one row per (supplier, category) pair, matched by trimmed name.
     // A name that no longer resolves to a category is skipped (the old text may
     // carry a stale spelling) rather than inserting a dangling link.
+    //
+    // LEAF-ONLY, the same rule the supplier write paths enforce: a supplier is
+    // filed on a trade LEAF, never on a grouping parent, so the boot backfill
+    // must not rebuild a parent link from a legacy text that happens to name
+    // one. Before this filter the queue rebuilt itself on every deploy: each
+    // boot re-attached the parent links (and the «يحتاج للمراجعة» placeholder)
+    // that had just been cleaned, so the work looked undone within minutes.
     await client.query(`
       INSERT INTO supplier_categories (name)
       SELECT DISTINCT trim(elem)
@@ -2668,6 +2675,16 @@ export async function initDb(): Promise<void> {
         SELECT min(x.id) FROM supplier_categories x
         WHERE x.deleted_at IS NULL
           AND x.is_active
+          -- a LEAF: nothing live hangs under it. A «يحتاج للمراجعة» child is a
+          -- working state, not a sub-trade, so it does not make a leaf a parent
+          -- (the write paths apply the same rule).
+          AND NOT EXISTS (
+            SELECT 1 FROM supplier_categories ch
+            WHERE ch.parent_id = x.id AND ch.deleted_at IS NULL
+              AND ${categoryKeyExpr("ch.name")} <> ${categoryKeyExpr("'يحتاج للمراجعة'")}
+          )
+          -- the placeholder is a working state, not a trade
+          AND ${categoryKeyExpr("x.name")} <> ${categoryKeyExpr("'يحتاج للمراجعة'")}
           AND ${categoryKeyExpr("x.name")} = ${categoryKeyExpr("trim(elem)")}
       )
       WHERE s.category IS NOT NULL

@@ -12,7 +12,8 @@
  */
 import { db, supplierCategoryLinksTable, supplierCategoriesTable } from "@workspace/db";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { canonicalCategoryName, categoryKey, categoryPath, isLeaf } from "./category-tree";
+import { canonicalCategoryName, categoryKey, categoryPath } from "./category-tree";
+import { isReviewPlaceholder } from "./category-placeholder";
 
 export interface SupplierCategoryRef {
   id: number;
@@ -192,16 +193,24 @@ export async function nonLeafCategoryNames(names: string[]): Promise<string[]> {
       deletedAt: supplierCategoriesTable.deletedAt,
     })
     .from(supplierCategoriesTable);
-  const liveIds = new Set(rows.filter((r) => r.deletedAt == null).map((r) => r.id));
   const nodes = rows
     .filter((r) => r.deletedAt == null)
     .map((r) => ({ id: r.id, name: r.name, parentId: r.parentId }));
   const byKey = new Map(nodes.map((n) => [categoryKey(n.name), n]));
+  // A «يحتاج للمراجعة» placeholder is a WORKING STATE, not a grouping node. A
+  // trade leaf that happens to carry one must still accept suppliers, so a
+  // placeholder child does not count when deciding whether a node is a leaf —
+  // otherwise the guard would refuse the very leaves the operators file under.
+  const groupingParents = new Set(
+    nodes
+      .filter((n) => n.parentId != null && !isReviewPlaceholder(n.name))
+      .map((n) => n.parentId as number),
+  );
   const out: string[] = [];
   for (const name of wanted) {
     const node = byKey.get(categoryKey(name));
     if (!node) continue; // not a catalogued category — out of scope here
-    if (!isLeaf(nodes, node.id, liveIds)) out.push(name);
+    if (groupingParents.has(node.id)) out.push(name);
   }
   return out;
 }
