@@ -2,6 +2,7 @@ import { orderCategoryTree } from "@/lib/category-tree";
 import { TradeCategoryPicker } from "./TradeCategoryPicker";
 import { SupplierNotesCard, SupplierPurchasesCard } from "../../components/SupplierNotesCard";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { validateEgyptianPhone } from "@/lib/phone";
 import { useState, useMemo } from "react";
 import { useParams, Link, useLocation } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -377,6 +378,8 @@ export default function SupplierDetailPage() {
   const orderedItemCats = useMemo(() => orderCategoryTree(itemCategories), [itemCategories]);
   const [itemCatSearch, setItemCatSearch] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [phone2Error, setPhone2Error] = useState<string | null>(null);
 
   const { data: categories = [] } = useListCategories({
     query: { queryKey: getListCategoriesQueryKey() },
@@ -448,6 +451,7 @@ export default function SupplierDetailPage() {
       contactPerson: supplier.contactPerson ?? "",
       email: supplier.email ?? "",
       phone: supplier.phone ?? "",
+      phone2: supplier.phone2 ?? "",
       address: supplier.address ?? "",
       isActive: supplier.isActive ?? false,
       invoiceHasVat: supplier.invoiceHasVat ?? true,
@@ -460,6 +464,8 @@ export default function SupplierDetailPage() {
       swiftCode: supplier.swiftCode ?? "",
       bankBranch: supplier.bankBranch ?? "",
     });
+    setPhoneError(null);
+    setPhone2Error(null);
     setSelectedCats(new Set(parseCategories(supplier.category)));
     setSelectedItemCats(
       new Set(((supplier as SupplierWithItemCategories).itemCategories ?? []).map((c) => c.id)),
@@ -473,12 +479,28 @@ export default function SupplierDetailPage() {
       setServerError(t("supD.needCategory"));
       return;
     }
+    // Same rule as the Add Supplier form — the edit form must not accept a
+    // number the create form refuses.
+    const phoneCheck = validateEgyptianPhone(form.phone, "رقم واتساب");
+    if (!phoneCheck.ok) {
+      setPhoneError(phoneCheck.error);
+      return;
+    }
+    const phone2Check = validateEgyptianPhone(form.phone2, "رقم الهاتف الإضافي");
+    if (!phone2Check.ok) {
+      setPhone2Error(phone2Check.error);
+      return;
+    }
+    setPhoneError(null);
+    setPhone2Error(null);
     setServerError(null);
     const category = Array.from(selectedCats).join(",");
     updateMutation.mutate({
       id: supplierId,
       data: {
         ...form,
+        phone: phoneCheck.value,
+        phone2: phone2Check.value,
         category,
         itemCategoryIds: Array.from(selectedItemCats),
       } as Parameters<typeof updateMutation.mutate>[0]["data"],
@@ -671,8 +693,33 @@ export default function SupplierDetailPage() {
                   <Label>{t("supF.phone")}</Label>
                   <Input
                     value={String(form.phone ?? "")}
-                    onChange={(e) => upd("phone", e.target.value)}
+                    onChange={(e) => {
+                      upd("phone", e.target.value);
+                      setPhoneError(null);
+                    }}
+                    placeholder={t("supF.phonePlaceholder")}
+                    dir="ltr"
+                    inputMode="tel"
+                    aria-invalid={phoneError ? true : undefined}
+                    className={phoneError ? "border-destructive" : undefined}
                   />
+                  {phoneError && <p className="text-xs text-destructive">{phoneError}</p>}
+                </div>
+                <div className="space-y-1">
+                  <Label>{t("supF.phone2")}</Label>
+                  <Input
+                    value={String(form.phone2 ?? "")}
+                    onChange={(e) => {
+                      upd("phone2", e.target.value);
+                      setPhone2Error(null);
+                    }}
+                    placeholder={t("supF.phonePlaceholder")}
+                    dir="ltr"
+                    inputMode="tel"
+                    aria-invalid={phone2Error ? true : undefined}
+                    className={phone2Error ? "border-destructive" : undefined}
+                  />
+                  {phone2Error && <p className="text-xs text-destructive">{phone2Error}</p>}
                 </div>
                 <div className="space-y-1">
                   <Label>{t("supF.address")}</Label>
@@ -877,6 +924,12 @@ export default function SupplierDetailPage() {
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <Phone size={13} />
                     <span className="text-xs">{supplier.phone}</span>
+                  </div>
+                )}
+                {supplier.phone2 && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <Phone size={13} />
+                    <span className="text-xs">{supplier.phone2}</span>
                   </div>
                 )}
                 {supplier.address && (
