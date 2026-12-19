@@ -381,17 +381,20 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       items.forEach((item, idx) => {
         const descText = rtl(item.description);
         const descWidth = colWArr[3] - 6;
+        // Measure with the exact options the text is drawn with, so the height
+        // that sizes the row is the height that appears on the page.
+        const descOpts = { width: descWidth, align: "right" as const, lineBreak: true as const };
 
         doc.font("Amiri").fontSize(FONT_SIZE);
-        const descTextH = doc.heightOfString(descText, { width: descWidth });
+        const descTextH = doc.heightOfString(descText, descOpts);
         // The translation is a second line under the original, same cell,
         // smaller and lighter. It grows the row, it never replaces the original.
         const trRaw = (item.descriptionTranslation ?? "").trim();
         const trText = trRaw ? rtl(trRaw) : "";
         const trH = trText
-          ? doc.font("Amiri").fontSize(TR_FONT_SIZE).heightOfString(trText, { width: descWidth })
+          ? doc.font("Amiri").fontSize(TR_FONT_SIZE).heightOfString(trText, descOpts)
           : 0;
-        const rowH = Math.max(ROW_H, descTextH + trH + ROW_PAD_V * 2);
+        const rowH = Math.max(ROW_H, ROW_PAD_V + descTextH + (trText ? trH + 2 : 0) + ROW_PAD_V);
         ensureSpace(rowH);
 
         const bg = idx % 2 === 0 ? "#ffffff" : "#f4f7fb";
@@ -415,19 +418,27 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
           "", // tax badge drawn separately
         ];
 
+        // Where the description actually ended on the page. pdfkit moves its own
+        // cursor as it draws, so this is the truth; the pre-measurement above
+        // only decides the row height. Reading it back is what keeps the Arabic
+        // line from landing on top of the English one.
+        let descBottom = y + ROW_PAD_V + descTextH;
+
         vals.forEach((v, i) => {
           if (i === 7) return; // drawn separately below
-          const isDesc = i === 2;
+          const isDesc = i === 3;
           const cellY = isDesc ? y + ROW_PAD_V : y + (rowH - FONT_SIZE) / 2 - 1;
           doc
             .font("Amiri")
             .fontSize(FONT_SIZE)
             .fillColor("#2c3e50")
-            .text(v, colX(i) + 3, cellY, {
-              width: colWArr[i] - 6,
-              align: isDesc ? "right" : "center",
-              lineBreak: isDesc,
-            });
+            .text(
+              v,
+              colX(i) + 3,
+              cellY,
+              isDesc ? descOpts : { width: colWArr[i] - 6, align: "center" },
+            );
+          if (isDesc) descBottom = doc.y;
         });
 
         // The translation line, directly under the original description.
@@ -436,11 +447,7 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
             .font("Amiri")
             .fontSize(TR_FONT_SIZE)
             .fillColor("#5b6b7c")
-            .text(trText, colX(3) + 3, y + ROW_PAD_V + descTextH, {
-              width: descWidth,
-              align: "right",
-              lineBreak: true,
-            });
+            .text(trText, colX(3) + 3, descBottom + 2, descOpts);
           doc.fillColor("#2c3e50").fontSize(FONT_SIZE);
         }
 
