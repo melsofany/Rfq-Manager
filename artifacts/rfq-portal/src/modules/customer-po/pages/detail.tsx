@@ -54,7 +54,8 @@ function RfqCellPicker({
   onPick,
 }: {
   rfqs:
-    { id: number; customerRfqNo: string; internalNo: string; customerName: string }[] | undefined;
+    | { id: number; customerRfqNo: string; internalNo: string; customerName: string }[]
+    | undefined;
   rfqId: number | null;
   rfqNo: string;
   onPick: (rfq: { id: number; customerRfqNo: string } | null) => void;
@@ -647,16 +648,17 @@ export default function CustomerPoDetailPage() {
                   {(po.items ?? []).length > 0 && (
                     <tfoot>
                       <tr className="bg-muted/20 border-t-2 border-border font-semibold">
-                        <td
-                          colSpan={8}
-                          className="px-4 py-2.5 text-left text-xs text-muted-foreground"
-                        >
+                        {/* The total sits in the الإجمالي column, under the
+                            values it adds up, with its label in the cell beside
+                            it instead of stranded at the table's edge. */}
+                        <td colSpan={6} className="px-4 py-2.5" />
+                        <td className="px-4 py-2.5 text-xs text-muted-foreground whitespace-nowrap">
                           الإجمالي الكلي
                         </td>
                         <td className="px-4 py-2.5 text-sm" dir="ltr">
                           {grandTotalStr || "—"}
                         </td>
-                        <td />
+                        <td colSpan={canHighlight ? 3 : 2} className="px-4 py-2.5" />
                       </tr>
                     </tfoot>
                   )}
