@@ -36,6 +36,7 @@ import {
 import { ItemCategoriesTab } from "./item-categories";
 import { ItemAnalysisTab } from "./item-analysis";
 import { cn } from "@/lib/utils";
+import { arabicPath, officialPath, shortPath } from "@/components/CategoryPath";
 import { useAuth } from "@/contexts/AuthContext";
 
 // Row tint per manual highlight color (set from /customer-po detail). Takes
@@ -748,7 +749,28 @@ function SheetViewTab() {
       {/* Table */}
       <div className="bg-card border border-border rounded-lg overflow-hidden">
         <div className="overflow-auto max-h-[calc(100vh-200px)]">
-          <table className="w-full text-xs">
+          <table className="w-full min-w-[2500px] table-fixed text-xs">
+            <colgroup>
+              {/* أوزان صريحة: التوصيف واخد الباقي، والأعمدة القصيرة أوزان ثابتة */}
+              <col style={{ width: 120 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 100 }} />
+              <col />
+              <col style={{ width: 200 }} />
+              <col style={{ width: 60 }} />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 80 }} />
+              <col style={{ width: 90 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 140 }} />
+              <col style={{ width: 130 }} />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 80 }} />
+              <col style={{ width: 90 }} />
+              <col style={{ width: 140 }} />
+            </colgroup>
             <thead className="sticky top-0 z-10">
               <tr className="bg-muted/60 border-b border-border text-right">
                 {(
@@ -795,7 +817,7 @@ function SheetViewTab() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td colSpan={17} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={18} className="px-4 py-10 text-center text-muted-foreground">
                     <div className="flex flex-col items-center gap-2">
                       <div className="h-5 w-5 border-2 border-muted border-t-primary rounded-full animate-spin" />
                       <span>جارٍ التحميل…</span>
@@ -805,14 +827,14 @@ function SheetViewTab() {
               )}
               {isError && (
                 <tr>
-                  <td colSpan={17} className="px-4 py-10 text-center text-destructive">
+                  <td colSpan={18} className="px-4 py-10 text-center text-destructive">
                     فشل تحميل البيانات. حاول مرة أخرى.
                   </td>
                 </tr>
               )}
               {!isLoading && !isError && rows.length === 0 && (
                 <tr>
-                  <td colSpan={17} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={18} className="px-4 py-10 text-center text-muted-foreground">
                     {search ? `لا توجد نتائج لـ «${search}»` : "لا توجد بيانات بعد"}
                   </td>
                 </tr>
@@ -838,42 +860,45 @@ function SheetViewTab() {
                     <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
                       {cell(r.partNo)}
                     </td>
-                    <td className="px-2 py-1.5 min-w-[320px] align-top">{cell(r.description)}</td>
+                    <td className="px-2 py-1.5 align-top">
+                      <span className="block truncate" title={r.description ?? undefined}>
+                        {cell(r.description)}
+                      </span>
+                    </td>
                     <td className="px-2 py-1.5 whitespace-nowrap">
                       {r.categories && r.categories.length > 0 ? (
                         <span className="inline-flex flex-wrap items-center gap-1">
                           {r.categories.map((c) => (
                             <span
                               key={c.categoryId}
-                              title={
-                                c.isPrimary
-                                  ? `التصنيف الأساسي${
-                                      c.employeeName ? ` — المسؤول: ${c.employeeName}` : ""
-                                    }`
-                                  : `تصنيف إضافي${
-                                      c.employeeName ? ` — المسؤول: ${c.employeeName}` : ""
-                                    }`
-                              }
+                              title={[
+                                c.isPrimary ? "التصنيف الأساسي" : "تصنيف إضافي",
+                                c.categoryPath ? officialPath(c.categoryPath) : null,
+                                c.employeeName ? `المسؤول: ${c.employeeName}` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" — ")}
                               className={
                                 c.isPrimary
                                   ? "inline-flex items-center px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
                                   : "inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
                               }
                             >
-                              {c.categoryPath
-                                ? c.categoryPath.split(" / ").slice(-2).join(" / ")
-                                : (c.categoryName ?? "غير مصنّف")}
+                              {shortPath(c.categoryPath, 2) ??
+                                (c.categoryName ? arabicPath(c.categoryName) : "غير مصنّف")}
                             </span>
                           ))}
                         </span>
                       ) : r.categoryName ? (
                         <span
                           className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
-                          title={r.categoryPath ?? r.categoryName ?? undefined}
+                          title={
+                            [officialPath(r.categoryPath), r.categoryName]
+                              .filter(Boolean)
+                              .join(" — ") || undefined
+                          }
                         >
-                          {r.categoryPath
-                            ? r.categoryPath.split(" / ").slice(-2).join(" / ")
-                            : r.categoryName}
+                          {shortPath(r.categoryPath, 2) ?? r.categoryName}
                         </span>
                       ) : (
                         <span className="text-amber-600 dark:text-amber-400">غير مصنّف</span>
@@ -924,8 +949,10 @@ function SheetViewTab() {
                     <td className="px-2 py-1.5 text-center font-mono" dir="ltr">
                       {cell(r.poUnitPrice)}
                     </td>
-                    <td className="px-2 py-1.5 text-xs text-red-600 dark:text-red-400 font-medium max-w-[220px]">
-                      {r.flagReason ?? ""}
+                    <td className="px-2 py-1.5 text-xs text-red-600 dark:text-red-400 font-medium">
+                      <span className="block truncate" title={r.flagReason ?? undefined}>
+                        {r.flagReason ?? ""}
+                      </span>
                     </td>
                   </tr>
                 ))}
