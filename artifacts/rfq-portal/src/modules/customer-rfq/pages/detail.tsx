@@ -672,21 +672,23 @@ export default function CustomerRfqDetailPage() {
                 </h2>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1250px] table-fixed text-sm">
+                <table className="w-full min-w-[1700px] table-fixed text-sm">
                   <colgroup>
-                    <col className="w-10" />
-                    <col className="w-32" />
-                    <col className="w-32" />
-                    <col className="w-32" />
+                    {/* الأوزان صريحة: التوصيف واخد الباقي (≥ 400px على أي شاشة)،
+                        والأعمدة القصيرة أوزان ثابتة صغيرة. */}
+                    <col style={{ width: 40 }} />
+                    <col style={{ width: 110 }} />
+                    <col style={{ width: 100 }} />
+                    <col style={{ width: 110 }} />
                     <col />
-                    <col className="w-32" />
-                    <col className="w-16" />
-                    <col className="w-20" />
-                    <col className="w-24" />
-                    <col className="w-24" />
-                    <col className="w-24" />
-                    <col className="w-56" />
-                    <col className="w-32" />
+                    <col style={{ width: 100 }} />
+                    <col style={{ width: 60 }} />
+                    <col style={{ width: 80 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 80 }} />
+                    <col style={{ width: 200 }} />
+                    <col style={{ width: 120 }} />
                   </colgroup>
                   <thead>
                     <tr className="bg-muted/30 border-b border-border text-right">

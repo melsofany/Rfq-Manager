@@ -838,7 +838,7 @@ function SheetViewTab() {
                     <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
                       {cell(r.partNo)}
                     </td>
-                    <td className="px-2 py-1.5">{cell(r.description)}</td>
+                    <td className="px-2 py-1.5 min-w-[320px] align-top">{cell(r.description)}</td>
                     <td className="px-2 py-1.5 whitespace-nowrap">
                       {r.categories && r.categories.length > 0 ? (
                         <span className="inline-flex flex-wrap items-center gap-1">

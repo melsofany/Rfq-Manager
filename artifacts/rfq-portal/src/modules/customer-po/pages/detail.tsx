@@ -508,7 +508,20 @@ export default function CustomerPoDetailPage() {
                 </h2>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-[1500px] table-fixed text-sm">
+                  <colgroup>
+                    <col style={{ width: 40 }} />
+                    <col style={{ width: 100 }} />
+                    <col style={{ width: 100 }} />
+                    <col />
+                    <col style={{ width: 60 }} />
+                    <col style={{ width: 80 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 100 }} />
+                    <col style={{ width: 100 }} />
+                    <col style={{ width: 80 }} />
+                  </colgroup>
                   <thead>
                     <tr className="bg-muted/30 border-b border-border text-right">
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium w-8">
