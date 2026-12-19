@@ -22,6 +22,8 @@ export interface PoPdfOptions {
     itemCode?: string | null;
     partNo?: string | null;
     description: string;
+    /** Stored Arabic translation of `description`; drawn as a second line in the same cell. */
+    descriptionTranslation?: string | null;
     qty?: string | number | null;
     uom?: string | null;
     unitPrice?: string | number | null;
@@ -329,6 +331,7 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       const ROW_H = 22;
       const ROW_PAD_V = 6;
       const FONT_SIZE = 9;
+      const TR_FONT_SIZE = 7;
 
       function drawTableHeader(at: number): number {
         doc.rect(M, at, CW, ROW_H).fill(BLUE);
@@ -381,7 +384,14 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
 
         doc.font("Amiri").fontSize(FONT_SIZE);
         const descTextH = doc.heightOfString(descText, { width: descWidth });
-        const rowH = Math.max(ROW_H, descTextH + ROW_PAD_V * 2);
+        // The translation is a second line under the original, same cell,
+        // smaller and lighter. It grows the row, it never replaces the original.
+        const trRaw = (item.descriptionTranslation ?? "").trim();
+        const trText = trRaw ? rtl(trRaw) : "";
+        const trH = trText
+          ? doc.font("Amiri").fontSize(TR_FONT_SIZE).heightOfString(trText, { width: descWidth })
+          : 0;
+        const rowH = Math.max(ROW_H, descTextH + trH + ROW_PAD_V * 2);
         ensureSpace(rowH);
 
         const bg = idx % 2 === 0 ? "#ffffff" : "#f4f7fb";
@@ -419,6 +429,20 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
               lineBreak: isDesc,
             });
         });
+
+        // The translation line, directly under the original description.
+        if (trText) {
+          doc
+            .font("Amiri")
+            .fontSize(TR_FONT_SIZE)
+            .fillColor("#5b6b7c")
+            .text(trText, colX(3) + 3, y + ROW_PAD_V + descTextH, {
+              width: descWidth,
+              align: "right",
+              lineBreak: true,
+            });
+          doc.fillColor("#2c3e50").fontSize(FONT_SIZE);
+        }
 
         // Tax badge in last column
         if (hasTax) {

@@ -5,6 +5,8 @@ import {
   customerPosTable,
   customerPoItemsTable,
   customerRfqsTable,
+  customerRfqItemsTable,
+  itemMasterTable,
   employeesTable,
   auditLogTable,
   purchaseOrdersTable,
@@ -423,6 +425,7 @@ async function computeFulfillmentStatus(
 function serializeItem(
   i: typeof customerPoItemsTable.$inferSelect,
   rfqNoMap: Record<number, string>,
+  translationByRfqItemId: Map<number, string>,
 ) {
   return {
     id: i.id,
@@ -433,6 +436,13 @@ function serializeItem(
     partNo: i.partNo,
     lineItem: i.lineItem,
     description: i.description,
+    // The Arabic translation is a SECOND line in the same cell: the original
+    // above is never changed, and a line with no stored translation simply has
+    // none. Keyed by the RFQ line this PO line came from.
+    descriptionTranslation:
+      i.customerRfqItemId != null
+        ? (translationByRfqItemId.get(i.customerRfqItemId) ?? null)
+        : null,
     uom: i.uom,
     qty: formatQty(i.qty),
     unitPrice: formatQty(i.unitPrice),
@@ -704,6 +714,38 @@ router.post("/customer-po", requireAuth, async (req, res): Promise<void> => {
   res.status(201).json(serialize(po, validItems.length, fulfillment));
 });
 
+/**
+ * The stored Arabic translation of each PO line's description, keyed by the RFQ
+ * line it came from. One batched query, never one per row.
+ */
+async function resolveTranslations(
+  items: Array<{ customerRfqItemId: number | null }>,
+): Promise<Map<number, string>> {
+  const ids = [
+    ...new Set(items.map((i) => i.customerRfqItemId).filter((v): v is number => v != null)),
+  ];
+  if (!ids.length) return new Map();
+  const out = new Map<number, string>();
+  try {
+    const rows = await db
+      .select({
+        rfqItemId: customerRfqItemsTable.id,
+        t: itemMasterTable.descriptionTranslation,
+      })
+      .from(customerRfqItemsTable)
+      .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
+      .where(inArray(customerRfqItemsTable.id, ids));
+    for (const r of rows) {
+      const t = (r.t ?? "").trim();
+      if (t) out.set(r.rfqItemId, t);
+    }
+  } catch {
+    // The translation is a display extra: a failed lookup must never fail the
+    // PO. The line renders exactly as it did before this feature.
+  }
+  return out;
+}
+
 // GET /customer-po/:id — detail with items
 router.get("/customer-po/:id", requireAuth, async (req, res): Promise<void> => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
@@ -718,10 +760,11 @@ router.get("/customer-po/:id", requireAuth, async (req, res): Promise<void> => {
     .from(customerPoItemsTable)
     .where(eq(customerPoItemsTable.customerPoId, id));
   const rfqNoMap = await resolveRfqNos(items);
+  const translationByRfqItemId = await resolveTranslations(items);
   const fulfillment = await computeFulfillmentStatus(id, po.status, po.customerPoNo, items);
   res.json({
     ...serialize(po, items.length, fulfillment),
-    items: items.map((i) => serializeItem(i, rfqNoMap)),
+    items: items.map((i) => serializeItem(i, rfqNoMap, translationByRfqItemId)),
   });
 });
 
@@ -917,6 +960,7 @@ router.patch("/customer-po/:id", requireAuth, async (req, res): Promise<void> =>
     .from(customerPoItemsTable)
     .where(eq(customerPoItemsTable.customerPoId, id));
   const rfqNoMap = await resolveRfqNos(itemRows);
+  const translationByRfqItemId = await resolveTranslations(itemRows);
   const fulfillment = await computeFulfillmentStatus(
     id,
     updated.status,
@@ -925,7 +969,7 @@ router.patch("/customer-po/:id", requireAuth, async (req, res): Promise<void> =>
   );
   res.json({
     ...serialize(updated, itemRows.length, fulfillment),
-    items: itemRows.map((i) => serializeItem(i, rfqNoMap)),
+    items: itemRows.map((i) => serializeItem(i, rfqNoMap, translationByRfqItemId)),
   });
 });
 

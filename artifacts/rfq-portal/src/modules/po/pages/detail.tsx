@@ -73,6 +73,8 @@ interface PoItem {
   lineItem: string | null;
   partNo: string | null;
   description: string;
+  /** Stored Arabic translation of `description`; drawn as a second line. */
+  descriptionTranslation?: string | null;
   uom: string | null;
   qty: number | null;
   referencePrice: number | null;
@@ -1176,7 +1178,17 @@ export default function PurchaseOrderDetailPage() {
                           )}
                         </td>
                         <td className="px-3 py-2">{item.partNo ?? "—"}</td>
-                        <td className="px-3 py-2 max-w-[260px]">{item.description}</td>
+                        <td className="px-3 py-2 max-w-[260px]">
+                          <div>{item.description}</div>
+                          {item.descriptionTranslation && (
+                            <div
+                              className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                              dir="auto"
+                            >
+                              {item.descriptionTranslation}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-center font-medium">{fmt(item.qty)}</td>
                         <td className="px-3 py-2 text-center">{item.uom ?? "—"}</td>
                         <td className="px-3 py-2 text-right font-medium">

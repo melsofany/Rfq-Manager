@@ -367,7 +367,16 @@ export default function CustomerRfqPrintPage() {
                   {l.partNo || "—"}
                 </td>
                 <td className="border border-slate-300 px-2 py-1">{l.lineItem || "—"}</td>
-                <td className="border border-slate-300 px-2 py-1">{l.description || "—"}</td>
+                <td className="border border-slate-300 px-2 py-1">
+                  <div>{l.description || "—"}</div>
+                  {/* The Arabic translation is a SECOND line in the same cell:
+                      the original stays byte-identical and always comes first. */}
+                  {l.descriptionTranslation && (
+                    <div className="mt-0.5 text-[11px] leading-snug text-slate-600" dir="auto">
+                      {l.descriptionTranslation}
+                    </div>
+                  )}
+                </td>
                 <td className="border border-slate-300 px-2 py-1 text-center">{l.uom || "—"}</td>
                 <td className="border border-slate-300 px-2 py-1 text-center" dir="ltr">
                   {l.qty || "—"}

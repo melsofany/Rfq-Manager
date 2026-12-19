@@ -14,6 +14,8 @@ import {
   workOrderAssignmentsTable,
   customerPosTable,
   customerPoItemsTable,
+  customerRfqItemsTable,
+  itemMasterTable,
   customerRfqsTable,
   poItemReceiptsTable,
   hrEmployeesTable,
@@ -70,6 +72,36 @@ async function loadPoItemCodes(poItemIds: number[]): Promise<Map<number, string>
   } catch {
     // The code is a label, not the order: a failed lookup must never stop a PO
     // from being sent or printed. The column simply shows a dash.
+  }
+  return out;
+}
+
+/**
+ * The stored Arabic translation of each PO line's description, batched. Same
+ * chain as `loadPoItemCodes`: PO line -> customer PO line -> RFQ line -> item
+ * master. Best-effort like the code lookup: a missing translation must never
+ * stop a PO from being printed or sent.
+ */
+async function loadPoItemTranslations(poItemIds: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const ids = poItemIds.filter((v) => Number.isInteger(v));
+  if (!ids.length) return out;
+  try {
+    const res = await db.execute(sql`
+      select poi.id as po_item_id, im.description_translation as t
+      from purchase_order_items poi
+      join customer_po_items cpi on cpi.id = poi.customer_po_item_id
+      join customer_rfq_items cri on cri.id = cpi.customer_rfq_item_id
+      join item_master im on im.id = cri.item_master_id
+      where poi.id = any(${ids}) and im.description_translation is not null`);
+    const rows =
+      (res as unknown as { rows?: Array<{ po_item_id: number; t: string | null }> }).rows ?? [];
+    for (const r of rows) {
+      const t = (r.t ?? "").trim();
+      if (t) out.set(Number(r.po_item_id), t);
+    }
+  } catch {
+    // see loadPoItemCodes
   }
   return out;
 }
@@ -903,11 +935,13 @@ router.post("/po/:id/dispatch", requireAuth, async (req, res): Promise<void> => 
     }
 
     const codeByPoItem = await loadPoItemCodes(activeItems.map((r) => r.item.id));
+    const trByPoItem = await loadPoItemTranslations(activeItems.map((r) => r.item.id));
     const pdfItems = activeItems.map((r) => ({
       lineItem: r.item.lineItem,
       itemCode: codeByPoItem.get(r.item.id) ?? null,
       partNo: r.item.partNo,
       description: r.item.description,
+      descriptionTranslation: trByPoItem.get(r.item.id) ?? null,
       qty: r.item.qty,
       uom: r.item.uom,
       unitPrice: r.item.referencePrice,
@@ -1521,6 +1555,7 @@ router.get("/po/:id/pdf/:supplierId", requireAuth, async (req, res): Promise<voi
   }
 
   const codeByPoItem = await loadPoItemCodes(items.map((r) => r.item.id));
+  const trByPoItem = await loadPoItemTranslations(items.map((r) => r.item.id));
   let pdfBuffer: Buffer;
   try {
     pdfBuffer = await generatePoPdf({
@@ -1538,6 +1573,7 @@ router.get("/po/:id/pdf/:supplierId", requireAuth, async (req, res): Promise<voi
         itemCode: codeByPoItem.get(r.item.id) ?? null,
         partNo: r.item.partNo,
         description: r.item.description,
+        descriptionTranslation: trByPoItem.get(r.item.id) ?? null,
         qty: r.item.qty,
         uom: r.item.uom,
         unitPrice: r.item.referencePrice,
@@ -2087,6 +2123,37 @@ router.get("/po/:id/items", requireAuth, async (req, res): Promise<void> => {
     if (!latestReceipt.has(rc.poItemId)) latestReceipt.set(rc.poItemId, rc);
   }
 
+  // The Arabic translation of each line's description, batched. The chain is
+  // PO line -> customer PO line -> RFQ line -> item master, because the stored
+  // translation lives on the item, never on the line.
+  const translationByPoItemId = new Map<number, string>();
+  try {
+    if (itemIds.length) {
+      const trRows = await db
+        .select({
+          poItemId: purchaseOrderItemsTable.id,
+          t: itemMasterTable.descriptionTranslation,
+        })
+        .from(purchaseOrderItemsTable)
+        .innerJoin(
+          customerPoItemsTable,
+          eq(customerPoItemsTable.id, purchaseOrderItemsTable.customerPoItemId),
+        )
+        .innerJoin(
+          customerRfqItemsTable,
+          eq(customerRfqItemsTable.id, customerPoItemsTable.customerRfqItemId),
+        )
+        .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
+        .where(inArray(purchaseOrderItemsTable.id, itemIds));
+      for (const r of trRows) {
+        const t = (r.t ?? "").trim();
+        if (t) translationByPoItemId.set(r.poItemId, t);
+      }
+    }
+  } catch {
+    // Best-effort: a missing translation must never fail the item list.
+  }
+
   res.json(
     rows.map((r) => {
       const rc = latestReceipt.get(r.item.id);
@@ -2100,6 +2167,7 @@ router.get("/po/:id/items", requireAuth, async (req, res): Promise<void> => {
         lineItem: r.item.lineItem,
         partNo: r.item.partNo,
         description: r.item.description,
+        descriptionTranslation: translationByPoItemId.get(r.item.id) ?? null,
         uom: r.item.uom,
         qty: r.item.qty ? parseFloat(r.item.qty) : null,
         referencePrice: r.item.referencePrice ? parseFloat(r.item.referencePrice) : null,
