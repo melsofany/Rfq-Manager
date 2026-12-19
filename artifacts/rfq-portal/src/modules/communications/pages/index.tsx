@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { Link } from "wouter";
 import { Layout } from "@/components/Layout";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -44,6 +45,8 @@ import {
   Loader2,
   ExternalLink,
   Layout as LayoutIcon,
+  Link2,
+  Unlink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { chatLabel } from "@/lib/chat-label";
@@ -80,6 +83,11 @@ interface Message {
   isRead: boolean;
   createdAt: string;
   reactions?: Reaction[];
+  /** The request this message is about, when the conversation decides it. */
+  rfqId?: number | null;
+  rfqNo?: string | null;
+  rfqLinkMethod?: "body" | "quoted" | "reply_to_last_send" | null;
+  rfqLinkConfidence?: "exact" | "high" | "medium" | null;
 }
 interface Template {
   name: string;
@@ -109,6 +117,29 @@ interface Stats {
   totalChats: number;
   outbound: number;
   inbound: number;
+}
+interface LinkStats {
+  messages: { total: number; inbound: number; outbound: number };
+  links: {
+    linked: number;
+    linkedInbound: number;
+    linkedOutbound: number;
+    exact: number;
+    high: number;
+    medium: number;
+    rfqs: number;
+  };
+  numbers: { total: number; resolved: number; unlinked: number; dismissed: number };
+}
+interface UnlinkedNumber {
+  phone: string;
+  messages: number;
+  inbound: number;
+  outbound: number;
+  first_at: string;
+  last_at: string;
+  last_message: string | null;
+  contact_name: string | null;
 }
 interface DiagnoseResult {
   configured: boolean;
@@ -143,7 +174,7 @@ interface PendingFile {
   file: File;
   preview?: string;
 }
-type Tab = "chats" | "templates" | "broadcast" | "settings";
+type Tab = "chats" | "unlinked" | "templates" | "broadcast" | "settings";
 
 // ─── Constants ────────────────────────────────────────────────────────────
 const AVATAR_COLORS = [
@@ -337,6 +368,7 @@ export default function WhatsAppPage() {
   const { employee } = useAuth();
   const allowedTabIds = filterTabs(employee?.role, employee?.permissions, "whatsapp", [
     "chats",
+    "unlinked",
     "templates",
     "broadcast",
     "settings",
@@ -361,6 +393,12 @@ export default function WhatsAppPage() {
       label: t("whatsapp.chats"),
       icon: MessageSquare,
       badge: globalStats?.unread || undefined,
+    },
+    {
+      id: "unlinked" as const,
+      label: t("whatsapp.unlinked.tab"),
+      icon: Link2,
+      badge: undefined,
     },
     { id: "templates" as const, label: t("whatsapp.templates"), icon: LayoutIcon },
     { id: "broadcast" as const, label: t("whatsapp.broadcast"), icon: Users },
@@ -440,6 +478,7 @@ export default function WhatsAppPage() {
         {/* ─── Tab Content ───────────────────────────────────────────── */}
         <div className="flex-1 min-h-0">
           {activeTab === "chats" && <ChatsTab onStatsChange={setGlobalStats} />}
+          {activeTab === "unlinked" && <UnlinkedNumbersTab />}
           {activeTab === "templates" && <TemplatesTab />}
           {activeTab === "broadcast" && <BroadcastTab />}
           {activeTab === "settings" && <SettingsTab />}
@@ -1338,6 +1377,25 @@ function ChatsTab({ onStatsChange }: { onStatsChange: (s: Stats) => void }) {
                               </div>
                             )}
 
+                            {/* Which request this message is about. A number
+                                printed in the message is a fact; a reply that
+                                merely followed the last send is marked «~». */}
+                            {msg.rfqNo && (
+                              <Link
+                                href={`/rfq/${msg.rfqId}`}
+                                className="inline-flex items-center gap-1 mb-1.5 rounded-full bg-white/80 border border-green-200 px-2 py-0.5 text-[10px] font-medium text-green-800 hover:bg-white"
+                                title={t(
+                                  msg.rfqLinkConfidence === "medium"
+                                    ? "whatsapp.rfqLink.probable"
+                                    : "whatsapp.rfqLink.confirmed",
+                                )}
+                              >
+                                <FileText size={10} />
+                                {msg.rfqNo}
+                                {msg.rfqLinkConfidence === "medium" ? " ~" : ""}
+                              </Link>
+                            )}
+
                             {/* Content */}
                             {msg.mediaId ? (
                               <MediaMessage msg={msg} />
@@ -1608,6 +1666,288 @@ function ChatsTab({ onStatsChange }: { onStatsChange: (s: Stats) => void }) {
 }
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 let setActiveTabExternal: ((t: Tab) => void) | undefined;
+
+// ══════════════════════════════════════════════════════════════════════════
+// UNLINKED NUMBERS TAB — the conversations that belong to no supplier
+// ══════════════════════════════════════════════════════════════════════════
+//
+// A number with no supplier is invisible everywhere else: it never appears on a
+// supplier's page, so the operator cannot see that a supplier has been talking to
+// us from a second line. This list is the worklist — attach the number to the
+// supplier it belongs to, or dismiss it when it is not a supplier at all.
+function UnlinkedNumbersTab() {
+  const { t, dir } = useLanguage();
+  const { employee } = useAuth();
+  const canEdit = employee?.role === "admin" || employee?.role === "manager";
+  const [rows, setRows] = useState<UnlinkedNumber[]>([]);
+  const [stats, setStats] = useState<LinkStats | null>(null);
+  const [contacts, setContacts] = useState<Supplier[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [linkingPhone, setLinkingPhone] = useState<string | null>(null);
+  const [supplierSearch, setSupplierSearch] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [listRes, statsRes] = await Promise.all([
+        fetch("/api/whatsapp/unlinked-numbers", { credentials: "include" }),
+        fetch("/api/whatsapp/link-stats", { credentials: "include" }),
+      ]);
+      if (listRes.ok) setRows((await listRes.json()) as UnlinkedNumber[]);
+      if (statsRes.ok) setStats((await statsRes.json()) as LinkStats);
+      setError(null);
+    } catch {
+      setError(t("whatsapp.unlinked.loadError"));
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    fetch("/api/whatsapp/contacts", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => setContacts(d as Supplier[]))
+      .catch(() => {});
+  }, []);
+
+  async function decide(phone: string, action: "link" | "dismiss", supplierId?: number) {
+    setBusy(phone);
+    setError(null);
+    try {
+      const res = await fetch("/api/whatsapp/phone-links", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, action, supplierId }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error ?? t("whatsapp.unlinked.saveError"));
+      }
+      setRows((prev) => prev.filter((r) => r.phone !== phone));
+      setLinkingPhone(null);
+      setSupplierSearch("");
+      void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("whatsapp.unlinked.saveError"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const filtered = rows.filter((r) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return r.phone.toLowerCase().includes(q) || (r.contact_name ?? "").toLowerCase().includes(q);
+  });
+
+  const supplierMatches = supplierSearch.trim()
+    ? contacts
+        .filter((c) => {
+          const q = supplierSearch.trim().toLowerCase();
+          return c.name.toLowerCase().includes(q) || (c.phone ?? "").includes(q);
+        })
+        .slice(0, 8)
+    : [];
+
+  return (
+    <div className="h-full overflow-y-auto bg-[#f0f2f5] p-4" dir={dir}>
+      <div className="max-w-5xl mx-auto space-y-4">
+        {/* What the linking layer holds */}
+        {stats && (
+          <div className="bg-white rounded-xl border border-border p-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-center">
+              <div>
+                <p className="text-lg font-bold text-foreground">
+                  {stats.links.linked.toLocaleString("ar-EG")}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("whatsapp.unlinked.statLinked", { total: stats.messages.total })}
+                </p>
+              </div>
+              <div>
+                <p className="text-lg font-bold text-foreground">
+                  {stats.links.linkedInbound.toLocaleString("ar-EG")}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("whatsapp.unlinked.statReplies")}
+                </p>
+              </div>
+              <div>
+                <p className="text-lg font-bold text-foreground">
+                  {stats.links.rfqs.toLocaleString("ar-EG")}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("whatsapp.unlinked.statRfqs")}
+                </p>
+              </div>
+              <div>
+                <p className="text-lg font-bold text-amber-600">
+                  {stats.numbers.unlinked.toLocaleString("ar-EG")}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("whatsapp.unlinked.statNumbers", { total: stats.numbers.total })}
+                </p>
+              </div>
+            </div>
+            <p className="mt-3 text-[11px] text-muted-foreground text-center">
+              {t("whatsapp.unlinked.howLinked")}
+            </p>
+          </div>
+        )}
+
+        {/* Header + search */}
+        <div className="bg-white rounded-xl border border-border">
+          <div className="p-4 border-b border-border flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+              <Unlink size={16} className="text-amber-600 flex-shrink-0" />
+              <div>
+                <h2 className="text-sm font-bold text-foreground">
+                  {t("whatsapp.unlinked.title")}
+                </h2>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("whatsapp.unlinked.subtitle")}
+                </p>
+              </div>
+            </div>
+            <div className="relative">
+              <Search
+                size={14}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+              />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("whatsapp.unlinked.search")}
+                className="pr-8 pl-3 py-1.5 text-xs border border-border rounded-lg w-56 bg-white"
+              />
+            </div>
+            <button
+              onClick={() => void load()}
+              className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground"
+              title={t("whatsapp.unlinked.refresh")}
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+            </button>
+          </div>
+
+          {error && (
+            <div className="px-4 py-2 bg-red-50 text-red-700 text-xs border-b border-red-100">
+              {error}
+            </div>
+          )}
+
+          {loading && rows.length === 0 ? (
+            <div className="p-8 text-center text-muted-foreground text-sm flex items-center justify-center gap-2">
+              <Loader2 size={14} className="animate-spin" />
+              {t("whatsapp.unlinked.loading")}
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="p-8 text-center text-muted-foreground text-sm">
+              {t("whatsapp.unlinked.empty")}
+            </div>
+          ) : (
+            <div className="divide-y divide-border/60">
+              {filtered.map((row) => (
+                <div key={row.phone} className="p-3 hover:bg-muted/30 transition-colors">
+                  <div className="flex items-center gap-3">
+                    <Avatar name={row.contact_name ?? row.phone} phone={row.phone} size={36} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="font-medium text-sm truncate">
+                          {row.contact_name ?? t("whatsapp.unlinked.unknownName")}
+                        </p>
+                        <span className="text-[11px] text-muted-foreground" dir="ltr">
+                          {row.phone}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground truncate" dir="auto">
+                        {row.last_message ?? ""}
+                      </p>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground text-center flex-shrink-0">
+                      <p>
+                        {row.inbound} / {row.outbound}
+                      </p>
+                      <p>{t("whatsapp.unlinked.inOut")}</p>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground flex-shrink-0 w-16 text-center">
+                      {formatTime(row.last_at)}
+                    </div>
+                    {canEdit && (
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <button
+                          onClick={() => {
+                            setLinkingPhone(linkingPhone === row.phone ? null : row.phone);
+                            setSupplierSearch("");
+                          }}
+                          disabled={busy === row.phone}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-white disabled:opacity-50"
+                          style={{ background: WA_GREEN }}
+                        >
+                          {t("whatsapp.unlinked.attach")}
+                        </button>
+                        <button
+                          onClick={() => void decide(row.phone, "dismiss")}
+                          disabled={busy === row.phone}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
+                        >
+                          {t("whatsapp.unlinked.dismiss")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Supplier picker */}
+                  {linkingPhone === row.phone && canEdit && (
+                    <div className="mt-2 mr-12 bg-muted/40 rounded-lg p-2.5">
+                      <input
+                        autoFocus
+                        value={supplierSearch}
+                        onChange={(e) => setSupplierSearch(e.target.value)}
+                        placeholder={t("whatsapp.unlinked.searchSupplier")}
+                        className="w-full px-3 py-1.5 text-xs border border-border rounded-lg bg-white"
+                      />
+                      {supplierMatches.length > 0 && (
+                        <div className="mt-1.5 bg-white rounded-lg border border-border divide-y divide-border/60 max-h-56 overflow-y-auto">
+                          {supplierMatches.map((c) => (
+                            <button
+                              key={c.id}
+                              onClick={() => void decide(row.phone, "link", c.id)}
+                              disabled={busy === row.phone}
+                              className="w-full text-right px-3 py-1.5 text-xs hover:bg-muted/60 flex items-center justify-between gap-2 disabled:opacity-50"
+                            >
+                              <span className="truncate">{c.name}</span>
+                              <span className="text-[10px] text-muted-foreground" dir="ltr">
+                                {c.phone ?? ""}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {supplierSearch.trim() !== "" && supplierMatches.length === 0 && (
+                        <p className="mt-1.5 text-[11px] text-muted-foreground">
+                          {t("whatsapp.unlinked.noSupplierMatch")}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ══════════════════════════════════════════════════════════════════════════
 // TEMPLATES TAB
