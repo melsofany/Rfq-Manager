@@ -1066,9 +1066,9 @@ export default function RfqDetailPage() {
                             <div>{item.description}</div>
                             {item.descriptionTranslation && (
                               <div
-                                  className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
-                                  dir="auto"
-                                >
+                                className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                dir="auto"
+                              >
                                 {item.descriptionTranslation}
                               </div>
                             )}
