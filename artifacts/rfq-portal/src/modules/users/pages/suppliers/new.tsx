@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { BankCombobox } from "@/components/BankCombobox";
 import { ArrowLeft, AlertCircle, Landmark, FileText } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { validateEgyptianPhone } from "@/lib/phone";
 
 export default function NewSupplierPage() {
   const { t } = useLanguage();
@@ -31,6 +32,7 @@ export default function NewSupplierPage() {
     contactPerson: "",
     email: "",
     phone: "",
+    phone2: "",
     address: "",
     commercialRegister: "",
     taxRegistration: "",
@@ -44,6 +46,10 @@ export default function NewSupplierPage() {
   const [invoiceHasVat, setInvoiceHasVat] = useState(true);
   const [selectedCats, setSelectedCats] = useState<Set<string>>(new Set());
   const [serverError, setServerError] = useState<string | null>(null);
+  // Beside the field, not at the top of the form: the message names the number's
+  // defect (length, prefix, stray characters) so the operator can fix it there.
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [phone2Error, setPhone2Error] = useState<string | null>(null);
   // Categories that may hold a supplier (a grouping category may not).
   const leaves = useMemo(() => leafCategoryIds(categories), [categories]);
 
@@ -78,11 +84,30 @@ export default function NewSupplierPage() {
       setServerError(t("supNew.needCategory"));
       return;
     }
+    // «رقم واتساب» / «رقم هاتف إضافي» — the same rule the server applies, run
+    // here first so the answer is immediate. The labels are Arabic on purpose:
+    // the message is read by the operator, not by the interface language.
+    const phoneCheck = validateEgyptianPhone(form.phone, "رقم واتساب");
+    if (!phoneCheck.ok) {
+      setPhoneError(phoneCheck.error);
+      return;
+    }
+    const phone2Check = validateEgyptianPhone(form.phone2, "رقم الهاتف الإضافي");
+    if (!phone2Check.ok) {
+      setPhone2Error(phone2Check.error);
+      return;
+    }
+    setPhoneError(null);
+    setPhone2Error(null);
     const category = Array.from(selectedCats).join(",");
     createMutation.mutate({
-      data: { ...form, category, invoiceHasVat } as Parameters<
-        typeof createMutation.mutate
-      >[0]["data"],
+      data: {
+        ...form,
+        phone: phoneCheck.value,
+        phone2: phone2Check.value,
+        category,
+        invoiceHasVat,
+      } as Parameters<typeof createMutation.mutate>[0]["data"],
     });
   };
 
@@ -170,16 +195,40 @@ export default function NewSupplierPage() {
               <Label>{t("supF.phone")}</Label>
               <Input
                 value={form.phone}
-                onChange={(e) => update("phone", e.target.value)}
-                placeholder="+966-12-345-6789"
+                onChange={(e) => {
+                  update("phone", e.target.value);
+                  setPhoneError(null);
+                }}
+                placeholder={t("supF.phonePlaceholder")}
+                dir="ltr"
+                inputMode="tel"
+                aria-invalid={phoneError ? true : undefined}
+                className={phoneError ? "border-destructive" : undefined}
               />
+              {phoneError && <p className="text-xs text-destructive">{phoneError}</p>}
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("supF.phone2")}</Label>
+              <Input
+                value={form.phone2}
+                onChange={(e) => {
+                  update("phone2", e.target.value);
+                  setPhone2Error(null);
+                }}
+                placeholder={t("supF.phonePlaceholder")}
+                dir="ltr"
+                inputMode="tel"
+                aria-invalid={phone2Error ? true : undefined}
+                className={phone2Error ? "border-destructive" : undefined}
+              />
+              {phone2Error && <p className="text-xs text-destructive">{phone2Error}</p>}
             </div>
             <div className="space-y-1.5 col-span-2">
               <Label>{t("supF.address")}</Label>
               <Input
                 value={form.address}
                 onChange={(e) => update("address", e.target.value)}
-                placeholder="Riyadh, KSA"
+                placeholder={t("supF.addressPlaceholder")}
               />
             </div>
           </div>

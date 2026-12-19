@@ -22,6 +22,7 @@ import { db, pool, suppliersTable } from "@workspace/db";
 import { requireAuth } from "../../middlewares/auth";
 import { logger } from "../../shared/logger";
 import { saveSupplierCategoryLinks } from "../../shared/supplier-category-links";
+import { tidyPhone } from "../../shared/phone";
 import { saveSupplierItemCategoryLinks } from "../../shared/supplier-item-category-links";
 import reviewRoutes from "./review-routes";
 import {
@@ -521,7 +522,7 @@ router.post(
             name: row.name,
             contactPerson: row.contact_person,
             email: row.email?.toLowerCase() ?? null,
-            phone: row.phone,
+            phone: tidyPhone(row.phone),
             address: row.address,
             commercialRegister: row.commercial_register,
             taxRegistration: row.tax_registration,

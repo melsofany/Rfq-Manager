@@ -14,6 +14,7 @@ import {
 } from "@workspace/db";
 import { logger } from "../../shared/logger";
 import { saveSupplierCategoryLinks } from "../../shared/supplier-category-links";
+import { tidyPhone } from "../../shared/phone";
 import * as OdooConnector from "./connectors/odoo";
 import * as SapConnector from "./connectors/sap";
 import * as OracleConnector from "./connectors/oracle";
@@ -243,7 +244,7 @@ export async function syncSuppliers(
         .set({
           contactPerson: sql`COALESCE(NULLIF(${suppliersTable.contactPerson}, ''), ${s.contactPerson ?? null})`,
           email: sql`COALESCE(NULLIF(${suppliersTable.email},         ''), ${s.email ?? null})`,
-          phone: sql`COALESCE(NULLIF(${suppliersTable.phone},         ''), ${s.phone ?? null})`,
+          phone: sql`COALESCE(NULLIF(${suppliersTable.phone},         ''), ${tidyPhone(s.phone)})`,
           address: sql`COALESCE(NULLIF(${suppliersTable.address},       ''), ${s.address ?? null})`,
           updatedAt: new Date(),
         })
@@ -256,7 +257,7 @@ export async function syncSuppliers(
           name: s.name.trim(),
           contactPerson: s.contactPerson ?? null,
           email: s.email ?? null,
-          phone: s.phone ?? null,
+          phone: tidyPhone(s.phone),
           address: s.address ?? null,
           category: s.category ?? "general",
           isActive: true,

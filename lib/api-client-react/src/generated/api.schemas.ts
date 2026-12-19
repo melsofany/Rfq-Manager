@@ -133,6 +133,7 @@ export interface Supplier {
   email?: string | null;
   /** @nullable */
   phone?: string | null;
+  phone2?: string | null;
   /** @nullable */
   address?: string | null;
   /**
@@ -197,6 +198,7 @@ export interface SupplierInput {
   contactPerson?: string;
   email?: string;
   phone?: string;
+  phone2?: string;
   address?: string;
   commercialRegister?: string;
   taxRegistration?: string;
@@ -216,6 +218,7 @@ export interface SupplierUpdate {
   contactPerson?: string;
   email?: string;
   phone?: string;
+  phone2?: string;
   address?: string;
   commercialRegister?: string;
   taxRegistration?: string;

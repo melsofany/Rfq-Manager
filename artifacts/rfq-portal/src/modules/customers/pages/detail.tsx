@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiErrorMessage } from "@/lib/api-error";
+import { validateEgyptianPhone } from "@/lib/phone";
 
 export default function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -42,6 +43,7 @@ export default function CustomerDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [form, setForm] = useState({
     customerId: "",
     name: "",
@@ -109,13 +111,20 @@ export default function CustomerDetailPage() {
       setServerError("الاسم ورقم الهاتف والعنوان مطلوبة");
       return;
     }
+    // Same rule as the Add Customer form.
+    const phoneCheck = validateEgyptianPhone(form.phone, "رقم الهاتف");
+    if (!phoneCheck.ok) {
+      setPhoneError(phoneCheck.error);
+      return;
+    }
+    setPhoneError(null);
     setServerError(null);
     updateMutation.mutate({
       id: customerId,
       data: {
         ...form,
         name: form.name.trim(),
-        phone: form.phone.trim(),
+        phone: phoneCheck.value,
         address: form.address.trim(),
       } as Parameters<typeof updateMutation.mutate>[0]["data"],
     });
@@ -235,10 +244,18 @@ export default function CustomerDetailPage() {
                 <Label>رقم الهاتف *</Label>
                 <Input
                   value={form.phone}
-                  onChange={(e) => upd("phone", e.target.value)}
+                  onChange={(e) => {
+                    upd("phone", e.target.value);
+                    setPhoneError(null);
+                  }}
+                  placeholder="+20 10 1234 5678"
                   dir="ltr"
+                  inputMode="tel"
                   required
+                  aria-invalid={phoneError ? true : undefined}
+                  className={phoneError ? "border-destructive" : undefined}
                 />
+                {phoneError && <p className="text-xs text-destructive">{phoneError}</p>}
               </div>
               <div className="space-y-1.5">
                 <Label>البريد الإلكتروني</Label>
