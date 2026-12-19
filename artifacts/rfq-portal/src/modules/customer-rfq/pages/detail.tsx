@@ -869,15 +869,14 @@ export default function CustomerRfqDetailPage() {
                   {(rfq.items ?? []).length > 0 && (
                     <tfoot>
                       <tr className="bg-muted/20 border-t-2 border-border font-semibold">
-                        <td
-                          colSpan={9}
-                          className="px-4 py-2.5 text-left text-xs text-muted-foreground"
-                        >
+                        <td colSpan={8} className="px-4 py-2.5" />
+                        <td className="px-4 py-2.5 text-xs text-muted-foreground whitespace-nowrap">
                           الإجمالي الكلي
                         </td>
                         <td className="px-4 py-2.5 text-sm" dir="ltr">
                           {grandTotalStr || "—"}
                         </td>
+                        <td colSpan={3} className="px-4 py-2.5" />
                       </tr>
                     </tfoot>
                   )}
