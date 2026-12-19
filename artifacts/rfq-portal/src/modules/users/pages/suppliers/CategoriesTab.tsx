@@ -111,11 +111,15 @@ function MoveToLeaf({
   supplierId,
   supplierName,
   leaves,
+  canManage,
   onMoved,
 }: {
   supplierId: number;
   supplierName: string;
   leaves: LeafIndexEntry[];
+  /** Filing is an admin/manager write — the API refuses anyone else, so the
+   * control must not be offered to them either. */
+  canManage: boolean;
   onMoved: (supplierName: string, categoryName: string) => void;
 }) {
   const { t } = useLanguage();
@@ -152,6 +156,8 @@ function MoveToLeaf({
       setBusy(false);
     }
   };
+
+  if (!canManage) return null;
 
   if (!open) {
     return (
@@ -253,6 +259,7 @@ function TreeNodeRow({
   forceOpen,
   onOpenSupplier,
   leaves,
+  canManage,
   onMoved,
 }: {
   node: TreeNode;
@@ -260,6 +267,7 @@ function TreeNodeRow({
   forceOpen: boolean;
   onOpenSupplier: (id: number) => void;
   leaves: LeafIndexEntry[];
+  canManage: boolean;
   onMoved: (supplierName: string, categoryName: string) => void;
 }) {
   const { t } = useLanguage();
@@ -336,6 +344,7 @@ function TreeNodeRow({
                 supplierId={s.id}
                 supplierName={s.name}
                 leaves={leaves}
+                canManage={canManage}
                 onMoved={onMoved}
               />
             </li>
@@ -353,6 +362,7 @@ function TreeNodeRow({
               forceOpen={forceOpen}
               onOpenSupplier={onOpenSupplier}
               leaves={leaves}
+              canManage={canManage}
               onMoved={onMoved}
             />
           ))}
@@ -475,6 +485,7 @@ export function CategoriesTab({ canManage }: { canManage: boolean }) {
                     supplierId={row.supplierId}
                     supplierName={row.supplierName}
                     leaves={data.leafIndex}
+                    canManage={canManage}
                     onMoved={onMoved}
                   />
                 </span>
@@ -520,6 +531,7 @@ export function CategoriesTab({ canManage }: { canManage: boolean }) {
                         supplierId={s.id}
                         supplierName={s.name}
                         leaves={data.leafIndex}
+                        canManage={canManage}
                         onMoved={onMoved}
                       />
                     </li>
@@ -568,6 +580,7 @@ export function CategoriesTab({ canManage }: { canManage: boolean }) {
                 forceOpen={Boolean(q)}
                 onOpenSupplier={onOpenSupplier}
                 leaves={data.leafIndex}
+                canManage={canManage}
                 onMoved={onMoved}
               />
             ))}
