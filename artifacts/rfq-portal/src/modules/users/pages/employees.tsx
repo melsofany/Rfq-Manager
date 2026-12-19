@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Tags } from "lucide-react";
 import {
@@ -25,6 +25,8 @@ import {
   ToggleLeft,
   ToggleRight,
   AlertTriangle,
+  ChevronDown,
+  ChevronLeft,
 } from "lucide-react";
 
 const ROLES = ["admin", "manager", "purchasing", "data_entry"];
@@ -83,9 +85,19 @@ export default function EmployeesPage() {
 
   // Item-category responsibility editor (employee → categories).
   const [catsFor, setCatsFor] = useState<{ id: number; name: string } | null>(null);
-  const [allCats, setAllCats] = useState<Array<{ id: number; name: string; isActive: boolean }>>(
-    [],
-  );
+  const [allCats, setAllCats] = useState<
+    Array<{
+      id: number;
+      name: string;
+      isActive: boolean;
+      parentId: number | null;
+      supplierCount?: number;
+    }>
+  >([]);
+  // «تصنيفات الموظف» picker: a search box, a collapsible tree, and a running
+  // count — a flat list of 300 categories was unusable.
+  const [catSearch, setCatSearch] = useState("");
+  const [expandedCats, setExpandedCats] = useState<Record<number, boolean>>({});
   const [empCats, setEmpCats] = useState<Array<{ categoryId: number; isPrimary: boolean }>>([]);
   const [catsLoading, setCatsLoading] = useState(false);
   const [catsSaving, setCatsSaving] = useState(false);
@@ -118,6 +130,8 @@ export default function EmployeesPage() {
 
   async function openCats(emp: { id: number; name: string }) {
     setCatsFor(emp);
+    setCatSearch("");
+    setExpandedCats({});
     setCatsLoading(true);
     try {
       const [catRes, ownRes] = await Promise.all([
@@ -816,8 +830,9 @@ export default function EmployeesPage() {
 
       {catsFor && (
         <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/40 p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-card border border-border rounded-xl shadow-xl w-full max-w-md my-4 sm:my-0 p-4 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-card border border-border rounded-xl shadow-xl w-full max-w-3xl my-4 sm:my-0 flex flex-col max-h-[85vh]">
+            {/* header — fixed */}
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-border">
               <h3 className="font-semibold text-foreground flex items-center gap-2">
                 <Tags size={16} className="text-teal-600" />
                 تصنيفات «{catsFor.name}»
@@ -826,78 +841,195 @@ export default function EmployeesPage() {
                 <X size={18} />
               </button>
             </div>
-            <p className="text-xs text-muted-foreground">
+
+            <p className="px-4 sm:px-6 pt-3 text-xs text-muted-foreground">
               التصنيفات التي يتولاها هذا الموظف. عند وصول طلب تسعير، يُسند كل بند آليًا لصاحب
               تصنيفه. عيّن تصنيفًا واحدًا على الأكثر كـ«أساسي» ليحصل على الإسناد أولًا.
             </p>
-            {catsLoading ? (
-              <div className="text-sm text-muted-foreground">جارٍ التحميل…</div>
-            ) : allCats.length === 0 ? (
-              <div className="text-sm text-muted-foreground">
-                لا توجد تصنيفات بعد. أنشئها من صفحة «تصنيفات البنود».
-              </div>
-            ) : (
-              <div className="max-h-72 overflow-y-auto space-y-1">
-                {allCats.map((c) => {
-                  const own = empCats.find((e) => e.categoryId === c.id);
-                  return (
-                    <div
-                      key={c.id}
-                      className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-muted/40"
-                    >
-                      <label className="flex items-center gap-2 text-sm cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={!!own}
-                          onChange={() =>
-                            setEmpCats((prev) =>
-                              own
-                                ? prev.filter((e) => e.categoryId !== c.id)
-                                : [...prev, { categoryId: c.id, isPrimary: false }],
-                            )
-                          }
-                        />
-                        <span className="text-foreground">{c.name}</span>
-                        {!c.isActive && (
-                          <span className="text-[10px] text-muted-foreground">(موقوف)</span>
+
+            {/* search — fixed */}
+            <div className="px-4 sm:px-6 py-3">
+              <Input
+                value={catSearch}
+                onChange={(e) => setCatSearch(e.target.value)}
+                placeholder="ابحث بالعربي أو الإنجليزي…"
+                aria-label="بحث في التصنيفات"
+              />
+            </div>
+
+            {/* the tree — the only scrolling area */}
+            <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-2 space-y-1">
+              {catsLoading ? (
+                <div className="text-sm text-muted-foreground py-4">جارٍ التحميل…</div>
+              ) : allCats.length === 0 ? (
+                <div className="text-sm text-muted-foreground py-4">
+                  لا توجد تصنيفات بعد. أنشئها من صفحة «تصنيفات البنود».
+                </div>
+              ) : (
+                (() => {
+                  const q = catSearch.trim().toLowerCase();
+                  const isSelected = (id: number) => empCats.some((e) => e.categoryId === id);
+                  const toggleOne = (id: number) =>
+                    setEmpCats((prev) =>
+                      prev.some((e) => e.categoryId === id)
+                        ? prev.filter((e) => e.categoryId !== id)
+                        : [...prev, { categoryId: id, isPrimary: false }],
+                    );
+                  const setPrimary = (id: number) =>
+                    setEmpCats((prev) =>
+                      prev.map((e) => ({ ...e, isPrimary: e.categoryId === id })),
+                    );
+                  const parents = allCats
+                    .filter((c) => c.parentId == null)
+                    .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+                  const childrenOf = (id: number) =>
+                    allCats
+                      .filter((c) => c.parentId === id)
+                      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+                  const matches = (name: string) => !q || name.toLowerCase().includes(q);
+
+                  const rows: ReactNode[] = [];
+                  for (const parent of parents) {
+                    const kids = childrenOf(parent.id);
+                    const visibleKids = kids.filter((k) => matches(k.name));
+                    const parentMatches = matches(parent.name);
+                    // A search shows a parent only when it or one of its children matches.
+                    if (q && !parentMatches && visibleKids.length === 0) continue;
+                    const open = !!expandedCats[parent.id] || (!!q && visibleKids.length > 0);
+                    const selectedKids = kids.filter((k) => isSelected(k.id)).length;
+                    const allKids = kids.length > 0 && selectedKids === kids.length;
+                    const someKids = selectedKids > 0 && !allKids;
+
+                    rows.push(
+                      <div
+                        key={`p-${parent.id}`}
+                        className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40"
+                      >
+                        <div className="flex items-center gap-1 min-w-0">
+                          <button
+                            type="button"
+                            aria-label={open ? "طيّ" : "فتح"}
+                            onClick={() =>
+                              setExpandedCats((prev) => ({ ...prev, [parent.id]: !open }))
+                            }
+                            className={`shrink-0 text-muted-foreground ${kids.length === 0 ? "invisible" : ""}`}
+                          >
+                            {open ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}
+                          </button>
+                          <input
+                            type="checkbox"
+                            aria-label={`اختيار كل تصنيفات ${parent.name}`}
+                            checked={isSelected(parent.id) || allKids}
+                            ref={(el) => {
+                              if (el) el.indeterminate = someKids;
+                            }}
+                            onChange={() => {
+                              const ids = [parent.id, ...kids.map((k) => k.id)];
+                              const everySelected = ids.every((id) => isSelected(id));
+                              setEmpCats((prev) =>
+                                everySelected
+                                  ? prev.filter((e) => !ids.includes(e.categoryId))
+                                  : [
+                                      ...prev.filter((e) => !ids.includes(e.categoryId)),
+                                      ...ids.map((id) => ({ categoryId: id, isPrimary: false })),
+                                    ],
+                              );
+                            }}
+                          />
+                          <span className="text-sm font-medium text-foreground truncate">
+                            {parent.name}
+                          </span>
+                          {(parent.supplierCount ?? 0) > 0 && (
+                            <span className="shrink-0 text-[10px] rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                              {parent.supplierCount} مورد
+                            </span>
+                          )}
+                        </div>
+                        {isSelected(parent.id) && (
+                          <button
+                            type="button"
+                            onClick={() => setPrimary(parent.id)}
+                            className={`shrink-0 text-xs px-2 py-0.5 rounded ${
+                              empCats.find((e) => e.categoryId === parent.id)?.isPrimary
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {empCats.find((e) => e.categoryId === parent.id)?.isPrimary
+                              ? "أساسي"
+                              : "تعيين أساسي"}
+                          </button>
                         )}
-                      </label>
-                      {own && (
-                        <button
-                          onClick={() =>
-                            setEmpCats((prev) =>
-                              prev.map((e) => ({
-                                ...e,
-                                isPrimary: e.categoryId === c.id,
-                              })),
-                            )
-                          }
-                          className={`text-xs px-2 py-0.5 rounded ${
-                            own.isPrimary
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted text-muted-foreground"
-                          }`}
+                      </div>,
+                    );
+
+                    if (!open) continue;
+                    for (const kid of visibleKids) {
+                      rows.push(
+                        <div
+                          key={`c-${kid.id}`}
+                          className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 ms-6 hover:bg-muted/40"
                         >
-                          {own.isPrimary ? "أساسي" : "تعيين أساسي"}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                          <label className="flex items-center gap-2 text-sm cursor-pointer min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isSelected(kid.id)}
+                              onChange={() => toggleOne(kid.id)}
+                            />
+                            <span className="text-foreground truncate">{kid.name}</span>
+                            {!kid.isActive && (
+                              <span className="text-[10px] text-muted-foreground">(موقوف)</span>
+                            )}
+                            {(kid.supplierCount ?? 0) > 0 && (
+                              <span className="shrink-0 text-[10px] rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                                {kid.supplierCount} مورد
+                              </span>
+                            )}
+                          </label>
+                          {isSelected(kid.id) && (
+                            <button
+                              type="button"
+                              onClick={() => setPrimary(kid.id)}
+                              className={`shrink-0 text-xs px-2 py-0.5 rounded ${
+                                empCats.find((e) => e.categoryId === kid.id)?.isPrimary
+                                  ? "bg-primary text-primary-foreground"
+                                  : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              {empCats.find((e) => e.categoryId === kid.id)?.isPrimary
+                                ? "أساسي"
+                                : "تعيين أساسي"}
+                            </button>
+                          )}
+                        </div>,
+                      );
+                    }
+                  }
+                  if (rows.length === 0) {
+                    return (
+                      <div className="text-sm text-muted-foreground py-4">
+                        لا يوجد تصنيف يطابق «{catSearch}».
+                      </div>
+                    );
+                  }
+                  return rows;
+                })()
+              )}
+            </div>
+
+            {/* footer — fixed, with the running count */}
+            <div className="border-t border-border px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+              <span className="text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">{empCats.length}</span> تصنيف محدد
+              </span>
+              <div className="flex gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setCatsFor(null)}>
+                  {t("employees.cancel")}
+                </Button>
+                <Button size="sm" onClick={saveCats} disabled={catsSaving}>
+                  {catsSaving ? t("employees.saving") : t("employees.saveChanges")}
+                </Button>
               </div>
-            )}
-            {deleteError && (
-              <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
-                ⚠ {deleteError}
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setCatsFor(null)}>
-                {t("employees.cancel")}
-              </Button>
-              <Button size="sm" onClick={saveCats} disabled={catsSaving}>
-                {catsSaving ? t("employees.saving") : t("employees.saveChanges")}
-              </Button>
             </div>
           </div>
         </div>
