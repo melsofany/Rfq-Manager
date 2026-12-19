@@ -13,6 +13,7 @@ import {
   auditLogTable,
   customerRfqsTable,
   customerRfqItemsTable,
+  itemMasterTable,
 } from "@workspace/db";
 import { eq, and, ilike, or, count, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
@@ -1031,6 +1032,30 @@ router.get("/rfq/:id/items", requireAuth, async (req, res): Promise<void> => {
     .from(rfqItemsTable)
     .where(eq(rfqItemsTable.rfqId, id))
     .orderBy(rfqItemsTable.id);
+  // The Arabic second line for the supplier-side item list. Resolved by part
+  // number identity against the item master — never by matching descriptions.
+  const normalizePart = (v: string | null | undefined) =>
+    (v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const wantedParts = [
+    ...new Set(items.map((i) => normalizePart(i.partNo)).filter((v) => v.length >= 3)),
+  ];
+  const translationByPart = new Map<string, string>();
+  if (wantedParts.length) {
+    try {
+      const trRows = await db
+        .select({ partNo: itemMasterTable.partNo, t: itemMasterTable.descriptionTranslation })
+        .from(itemMasterTable)
+        .where(
+          and(eq(itemMasterTable.status, "active"), inArray(itemMasterTable.partNo, wantedParts)),
+        );
+      for (const row of trRows) {
+        const t = (row.t ?? "").trim();
+        if (t && row.partNo) translationByPart.set(row.partNo, t);
+      }
+    } catch (err) {
+      console.error("rfq item translation lookup failed", err);
+    }
+  }
   res.json(
     items.map((i) => ({
       id: i.id,
@@ -1039,6 +1064,7 @@ router.get("/rfq/:id/items", requireAuth, async (req, res): Promise<void> => {
       lineItem: i.lineItem,
       partNo: i.partNo,
       description: i.description,
+      descriptionTranslation: translationByPart.get(normalizePart(i.partNo)) ?? null,
       uom: i.uom,
       qty: i.qty ? parseFloat(i.qty) : null,
       referencePrice: i.referencePrice ? parseFloat(i.referencePrice) : null,
