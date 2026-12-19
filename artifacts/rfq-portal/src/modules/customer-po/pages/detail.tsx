@@ -578,14 +578,22 @@ export default function CustomerPoDetailPage() {
                           <td className="px-4 py-2.5 text-muted-foreground text-xs text-center">
                             {i + 1}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
+                          <td
+                            className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"
+                            dir="ltr"
+                            title={it.partNo ?? undefined}
+                          >
                             {it.partNo ?? "—"}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
+                          <td
+                            className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"
+                            dir="ltr"
+                            title={it.lineItem ?? undefined}
+                          >
                             {it.lineItem ?? "—"}
                           </td>
                           <td className="px-4 py-2.5 text-xs">
-                            <div>{it.description ?? "—"}</div>
+                            <div className="break-words">{it.description ?? "—"}</div>
                             {it.descriptionTranslation && (
                               <div
                                 className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
