@@ -115,8 +115,6 @@ export interface SupplierCategory {
   name: string;
   /** @nullable */
   parentId?: number | null;
-  /** A manufacturer rather than a trade, as the item tree declares it. */
-  isBrand?: boolean;
 }
 
 export interface CategoryInput {
@@ -136,6 +134,13 @@ export interface Supplier {
   /** @nullable */
   phone?: string | null;
   phone2?: string | null;
+  /**
+     * @nullable
+     * verified | unconfirmed | not_on_whatsapp — the WhatsApp check on phone
+     */
+  whatsappVerified?: string | null;
+  /** @nullable */
+  whatsappVerifiedAt?: string | null;
   /** @nullable */
   address?: string | null;
   /**
@@ -1304,6 +1309,12 @@ export interface OfferItem {
   partNo?: string | null;
   /** @nullable */
   description?: string | null;
+  /**
+   * Stored Arabic translation of `description`, drawn as a second line in the
+   * same cell. The original is never changed.
+   * @nullable
+   */
+  descriptionTranslation?: string | null;
   /** @nullable */
   qty?: number | null;
   /** @nullable */
@@ -1380,6 +1391,12 @@ export type PriceAnalysisItemAnalysisItemOffersItem = {
 export type PriceAnalysisItemAnalysisItem = {
   rfqItemId?: number;
   description?: string;
+  /**
+   * Stored Arabic translation of `description`, drawn as a second line in the
+   * same cell. The original is never changed.
+   * @nullable
+   */
+  descriptionTranslation?: string | null;
   /** @nullable */
   partNo?: string | null;
   /** @nullable */
