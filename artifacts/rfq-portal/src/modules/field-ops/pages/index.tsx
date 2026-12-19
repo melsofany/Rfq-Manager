@@ -652,6 +652,11 @@ function AssignDialog({
               <div className="text-xs text-muted-foreground truncate">
                 {task.item?.description ?? ""}
               </div>
+              {task.item?.descriptionTranslation && (
+                <div className="text-[11px] leading-snug text-muted-foreground" dir="auto">
+                  {task.item.descriptionTranslation}
+                </div>
+              )}
               {task.item?.code && (
                 <div className="font-mono text-xs text-muted-foreground" dir="ltr">
                   {task.item.code}
