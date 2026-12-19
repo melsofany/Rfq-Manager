@@ -57,6 +57,8 @@ interface AnalysisListItem extends PriceStats {
   partNos: string[];
   lineItems: string[];
   description: string;
+  /** Stored Arabic translation, drawn under the description; never replaces it. */
+  descriptionTranslation?: string | null;
   uom: string | null;
   categoryName: string | null;
   requestCount: number;
@@ -113,6 +115,8 @@ interface AnalysisDetail {
   partNos: string[];
   lineItems: string[];
   description: string;
+  /** Stored Arabic translation, drawn under the description; never replaces it. */
+  descriptionTranslation?: string | null;
   uom: string | null;
   categoryName: string | null;
   requestCount: number;
@@ -267,6 +271,9 @@ function ItemRow({
       <p className="text-sm font-medium text-foreground leading-snug line-clamp-2">
         {item.description || "—"}
       </p>
+      {item.descriptionTranslation && (
+        <p className="mt-0.5 text-[11px] text-muted-foreground">{item.descriptionTranslation}</p>
+      )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1">
           <Layers size={11} /> طُلب {item.requestCount} مرة
@@ -392,6 +399,11 @@ function DetailPanel({ detail, loading }: { detail: AnalysisDetail | null; loadi
             <p className="text-sm font-semibold text-foreground leading-snug">
               {detail.description || "—"}
             </p>
+            {detail.descriptionTranslation && (
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {detail.descriptionTranslation}
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-muted-foreground">
               <span>
                 الوحدة: <span className="font-medium text-foreground">{detail.uom ?? "—"}</span>
