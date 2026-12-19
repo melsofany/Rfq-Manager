@@ -182,6 +182,8 @@ export const BACKUP_STATEMENT_TIMEOUT_MS = (() => {
 
 /** The minimal query surface the dump needs; a PoolClient or the pool both fit. */
 type QueryRunner = { query: (text: string) => Promise<{ rows: unknown[] }> };
+/** A checked-out connection: the query surface plus the release the pool needs. */
+type DumpClient = QueryRunner & { release: () => void };
 
 /**
  * Stream a gzipped JSON dump of all tables into `gz`. Returns per-table row counts.
@@ -368,16 +370,20 @@ export async function runDatabaseBackup(
     });
 
     let tables: Record<string, number>;
-    let dumpClient: {
-      query: (text: string) => Promise<{ rows: unknown[] }>;
-      release: () => void;
-    } | null = null;
+    let dumpClient: DumpClient | null = null;
     try {
       // One connection for the dump, with its own statement timeout. Released in
-      // the finally below whatever happens, so the pool cannot leak.
-      dumpClient = await pool.connect();
-      await dumpClient.query(`SET statement_timeout = ${Math.floor(BACKUP_STATEMENT_TIMEOUT_MS)}`);
-      tables = await dumpDatabaseToStream(gz, dumpClient);
+      // the finally below whatever happens, so the pool cannot leak. A runner
+      // without `connect` (a test double, or any pool-like object) keeps the
+      // previous behaviour: the dump goes through whatever it does provide.
+      const connect = (pool as { connect?: () => Promise<DumpClient> }).connect;
+      dumpClient = typeof connect === "function" ? await connect.call(pool) : null;
+      if (dumpClient) {
+        await dumpClient.query(
+          `SET statement_timeout = ${Math.floor(BACKUP_STATEMENT_TIMEOUT_MS)}`,
+        );
+      }
+      tables = await dumpDatabaseToStream(gz, dumpClient ?? pool);
     } catch (err) {
       gz.destroy();
       body.destroy(err as Error);
