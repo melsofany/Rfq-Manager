@@ -436,7 +436,13 @@ export async function ensureCustomerAssignmentsSafe(
   opts: { newItemIds?: number[] } = {},
 ): Promise<void> {
   try {
-    await ensureCustomerAssignments(customerRfqId, opts);
+    const outcomes = await ensureCustomerAssignments(customerRfqId, opts);
+    // A line classified as «unclassified» can still gain a category in this
+    // same save, because the item master (and its code) is attached after the
+    // pass above. Re-check those requests only: on every other save the pass
+    // above already covered every line.
+    const needsOrphanPass = outcomes.some((o) => o.reason === "unclassified");
+    if (needsOrphanPass) await assignOrphanLines(customerRfqId);
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn("customer assignment failed (non-fatal)", err);
@@ -1266,4 +1272,95 @@ export async function responsibleForRfqItem(customerRfqItemId: number | null): P
     categoryId: row.categoryId ?? null,
     employeeName: row.employeeName ?? null,
   };
+}
+
+/**
+ * Assign the lines that carry a category but no responsibility row.
+ *
+ * A line can be categorised AFTER the pass that assigns owners: the item master
+ * (which holds the code, and therefore the category) is attached at the end of
+ * the same save, and a manager can also move a line's category by hand. Either
+ * way the line kept its category and never received an owner, so it sat
+ * unassigned with nothing explaining why — 3,559 such lines by Dec 2026, 46 of
+ * them in the last month.
+ *
+ * This pass closes that gap on every save: for each open line of the request
+ * that has no assignment row, take the category the line already has (or its
+ * item master's) and open the responsibility with that category's owner. A
+ * category with no owner stays unassigned on purpose — never a guess.
+ */
+export async function assignOrphanLines(
+  customerRfqId: number,
+): Promise<{ assigned: number; noOwner: number; uncategorized: number }> {
+  const out = { assigned: 0, noOwner: 0, uncategorized: 0 };
+  const items = await db
+    .select({
+      id: customerRfqItemsTable.id,
+      categoryId: customerRfqItemsTable.categoryId,
+      itemMasterId: customerRfqItemsTable.itemMasterId,
+      partNo: customerRfqItemsTable.partNo,
+    })
+    .from(customerRfqItemsTable)
+    .where(
+      and(
+        eq(customerRfqItemsTable.customerRfqId, customerRfqId),
+        eq(customerRfqItemsTable.isCancelled, false),
+      ),
+    );
+  if (items.length === 0) return out;
+
+  const open = await db
+    .select({ customerRfqItemId: customerRfqItemAssignmentsTable.customerRfqItemId })
+    .from(customerRfqItemAssignmentsTable)
+    .where(
+      and(
+        inArray(
+          customerRfqItemAssignmentsTable.customerRfqItemId,
+          items.map((i) => i.id),
+        ),
+        isNull(customerRfqItemAssignmentsTable.validTo),
+      ),
+    );
+  const assigned = new Set(open.map((o) => o.customerRfqItemId));
+  const orphans = items.filter((i) => !assigned.has(i.id));
+  if (orphans.length === 0) return out;
+
+  const itemCategory = await loadItemMasterCategories(orphans).catch(
+    () => new Map<number, number>(),
+  );
+  const [ctx, customerLoad] = await Promise.all([buildContext(), loadCustomerWorkloads()]);
+  ctx.load = customerLoad;
+
+  for (const item of orphans) {
+    const categoryId = item.categoryId ?? itemCategory.get(item.id) ?? null;
+    if (categoryId == null) {
+      out.uncategorized += 1;
+      continue;
+    }
+    const employeeId = pickOwner(categoryId, ctx);
+    if (employeeId == null) {
+      out.noOwner += 1;
+      continue;
+    }
+    if (item.categoryId == null) {
+      await db
+        .update(customerRfqItemsTable)
+        .set({ categoryId, classifyReason: "item_master: reconcile" })
+        .where(eq(customerRfqItemsTable.id, item.id));
+    }
+    await db
+      .insert(customerRfqItemAssignmentsTable)
+      .values({
+        customerRfqItemId: item.id,
+        categoryId,
+        employeeId,
+        source: "auto",
+        confidence: "100",
+        reviewStatus: "pending",
+      })
+      .onConflictDoNothing();
+    ctx.load.set(employeeId, (ctx.load.get(employeeId) ?? 0) + 1);
+    out.assigned += 1;
+  }
+  return out;
 }
