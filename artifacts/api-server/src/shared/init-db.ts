@@ -528,6 +528,24 @@ export async function initDb(): Promise<void> {
     // بيانات السجل التجاري والتسجيل الضريبي والبيانات البنكية للمورد
     await client.query(`
       ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS phone2 TEXT;
+      ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS whatsapp_verified TEXT;
+      ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS whatsapp_verified_at TIMESTAMPTZ;
+      CREATE TABLE IF NOT EXISTS supplier_whatsapp_welcomes (
+        id SERIAL PRIMARY KEY,
+        supplier_id INTEGER,
+        phone TEXT NOT NULL,
+        template_name TEXT NOT NULL,
+        wa_message_id TEXT,
+        status TEXT NOT NULL,
+        error_code TEXT,
+        error_detail TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS supplier_whatsapp_welcomes_phone_idx
+        ON supplier_whatsapp_welcomes (phone);
+      CREATE INDEX IF NOT EXISTS supplier_whatsapp_welcomes_wamid_idx
+        ON supplier_whatsapp_welcomes (wa_message_id);
       ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS commercial_register TEXT;
       ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS tax_registration TEXT;
       ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS bank_name TEXT;
