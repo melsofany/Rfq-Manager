@@ -436,8 +436,13 @@ export async function ensureCustomerAssignmentsSafe(
   opts: { newItemIds?: number[] } = {},
 ): Promise<void> {
   try {
-    await ensureCustomerAssignments(customerRfqId, opts);
-    await assignOrphanLines(customerRfqId);
+const outcomes = await ensureCustomerAssignments(customerRfqId, opts);
+    // A line classified as «unclassified» can still gain a category in this
+    // same save, because the item master (and its code) is attached after the
+    // pass above. Re-check those requests only: on every other save the pass
+    // above already covered every line.
+    const needsOrphanPass = outcomes.some((o) => o.reason === "unclassified");
+    if (needsOrphanPass) await assignOrphanLines(customerRfqId);
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn("customer assignment failed (non-fatal)", err);
