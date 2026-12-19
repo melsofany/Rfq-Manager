@@ -66,9 +66,9 @@ export async function sendSupplierWelcome(input: {
     const waMessageId = await sendSupplierGreetingWhatsApp({
       phone: input.phone,
       name: input.name,
-      // A brand-new supplier has not completed registration yet, so the
-      // preliminary wording is the true one.
-      tier: "preliminary",
+      // The operator named this template himself and approved its text:
+      // «supplier_greeting_ar» — the registered tier.
+      tier: "registered",
       guideAttached: true,
     });
     return { status: "sent", waMessageId, errorCode: null, errorDetail: null, templateName };
