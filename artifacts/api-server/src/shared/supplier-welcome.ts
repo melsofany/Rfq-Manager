@@ -86,6 +86,29 @@ export async function sendSupplierWelcome(input: {
   }
 }
 
+/**
+ * The welcome already sent to this number, if it is recent.
+ *
+ * The form verifies the number as soon as it is typed, so by the time the
+ * operator saves, a welcome for that number has usually just gone out. Sending
+ * a second one would be two welcomes for one supplier; the check reuses the
+ * row (and the create links it to the new supplier instead of sending again).
+ */
+export async function findRecentWelcome(phone: string, minutes = 30) {
+  const [row] = await db
+    .select()
+    .from(supplierWhatsappWelcomesTable)
+    .where(
+      and(
+        eq(supplierWhatsappWelcomesTable.phone, phone),
+        sql`${supplierWhatsappWelcomesTable.createdAt} > now() - (${minutes} || ' minutes')::interval`,
+      ),
+    )
+    .orderBy(desc(supplierWhatsappWelcomesTable.id))
+    .limit(1);
+  return row ?? null;
+}
+
 /** Record the attempt (and its outcome) — the provider's message id lives here. */
 export async function logWelcome(input: {
   supplierId: number | null;
