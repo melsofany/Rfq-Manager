@@ -725,18 +725,23 @@ async function resolveTranslations(
     ...new Set(items.map((i) => i.customerRfqItemId).filter((v): v is number => v != null)),
   ];
   if (!ids.length) return new Map();
-  const rows = await db
-    .select({
-      rfqItemId: customerRfqItemsTable.id,
-      t: itemMasterTable.descriptionTranslation,
-    })
-    .from(customerRfqItemsTable)
-    .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
-    .where(inArray(customerRfqItemsTable.id, ids));
   const out = new Map<number, string>();
-  for (const r of rows) {
-    const t = (r.t ?? "").trim();
-    if (t) out.set(r.rfqItemId, t);
+  try {
+    const rows = await db
+      .select({
+        rfqItemId: customerRfqItemsTable.id,
+        t: itemMasterTable.descriptionTranslation,
+      })
+      .from(customerRfqItemsTable)
+      .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
+      .where(inArray(customerRfqItemsTable.id, ids));
+    for (const r of rows) {
+      const t = (r.t ?? "").trim();
+      if (t) out.set(r.rfqItemId, t);
+    }
+  } catch {
+    // The translation is a display extra: a failed lookup must never fail the
+    // PO. The line renders exactly as it did before this feature.
   }
   return out;
 }
