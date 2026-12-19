@@ -36,6 +36,9 @@ export const customerRfqItemsTable = pgTable("customer_rfq_items", {
   lineItem: text("line_item"),
   description: text("description"),
   uom: text("uom"),
+  // The buyer's note against ONE line (ملاحظة البند) — printed with its line.
+  // Plain text; DDL lives in init-db.ts.
+  notes: text("notes"),
   qty: numeric("qty", { precision: 15, scale: 4 }),
   unitPrice: numeric("unit_price", { precision: 15, scale: 4 }),
   // Item category (تصنيف البند). Plain integer; DB FK added in init-db.ts.
