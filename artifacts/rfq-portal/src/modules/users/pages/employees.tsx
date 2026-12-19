@@ -1024,8 +1024,15 @@ export default function EmployeesPage() {
                         >
                           {segmentOpen ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}
                         </button>
-                        <span className="text-[13px] font-semibold text-foreground truncate">
-                          {segment.name}
+                        <span
+                          className="text-[13px] font-semibold text-foreground truncate"
+                          title={segment.name}
+                        >
+                          {/* The stored name is «English — العربية»; the row keeps the
+                              Arabic short, the official English name lives in the tooltip. */}
+                          {segment.name.includes(" — ")
+                            ? segment.name.split(" — ").slice(-1)[0]
+                            : segment.name}
                         </span>
                         <span className="shrink-0 text-[10px] text-muted-foreground">
                           {families.length} عيلة
