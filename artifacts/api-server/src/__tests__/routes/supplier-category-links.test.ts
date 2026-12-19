@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ── In-memory stores the mock db mutates ────────────────────────────────────
 const store = {
-  categories: [] as { id: number; name: string }[],
+  categories: [] as { id: number; name: string; isActive?: boolean; deletedAt?: Date | null }[],
   links: [] as { id: number; supplierId: number; categoryId: number }[],
   seq: { cat: 1, link: 1 },
 };
@@ -99,6 +99,18 @@ vi.mock("@workspace/db", () => {
         return b;
       },
     }),
+    update: (table: any) => ({
+      set: (patch: any) => ({
+        where: (cond: any) => {
+          if (table._ === "cat") {
+            for (const c of store.categories) {
+              if (applyCond(c, cond)) Object.assign(c, patch);
+            }
+          }
+          return Promise.resolve();
+        },
+      }),
+    }),
     delete: (table: any) => ({
       where: (cond: any) => {
         if (table._ === "link") store.links = store.links.filter((l) => !applyCond(l, cond));
@@ -151,6 +163,22 @@ describe("supplier-category-links — the relationship is by id, not text", () =
     await saveSupplierCategoryLinks(7, ["كهرباء"]);
     expect(store.categories.filter((c) => c.name === "كهرباء")).toHaveLength(1);
     expect(store.links[0].categoryId).toBe(99);
+  });
+
+  it("restores a soft-deleted category instead of creating a live twin beside it", async () => {
+    store.categories.push({ id: 99, name: "كهرباء", isActive: false, deletedAt: new Date() });
+    await saveSupplierCategoryLinks(7, ["كهرباء"]);
+    expect(store.categories.filter((c) => c.name === "كهرباء")).toHaveLength(1);
+    expect(store.categories[0].isActive).toBe(true);
+    expect(store.categories[0].deletedAt).toBeNull();
+    expect(store.links[0].categoryId).toBe(99);
+  });
+
+  it("prefers the tree node over a root-level twin of the same name", async () => {
+    store.categories.push({ id: 10, name: "كهرباء", isActive: true, deletedAt: null });
+    store.categories.push({ id: 11, name: "كهرباء", isActive: true, deletedAt: null });
+    await saveSupplierCategoryLinks(7, ["كهرباء"]);
+    expect(store.links[0].categoryId).toBe(10);
   });
 
   it("loadSupplierCategoryMap batches several suppliers in one call", async () => {
