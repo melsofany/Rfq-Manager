@@ -59,19 +59,28 @@ async function loadPoItemCodes(poItemIds: number[]): Promise<Map<number, string>
   const ids = poItemIds.filter((v) => Number.isInteger(v));
   if (!ids.length) return out;
   try {
-    const res = await db.execute(sql`
-      select poi.id as po_item_id, im.code as code
-      from purchase_order_items poi
-      join customer_po_items cpi on cpi.id = poi.customer_po_item_id
-      join customer_rfq_items cri on cri.id = cpi.customer_rfq_item_id
-      join item_master im on im.id = cri.item_master_id
-      where poi.id = any(${ids}) and im.code is not null`);
-    const rows =
-      (res as unknown as { rows?: Array<{ po_item_id: number; code: string }> }).rows ?? [];
-    for (const r of rows) out.set(Number(r.po_item_id), String(r.code));
-  } catch {
+    const rows = await db
+      .select({ poItemId: purchaseOrderItemsTable.id, code: itemMasterTable.code })
+      .from(purchaseOrderItemsTable)
+      .innerJoin(
+        customerPoItemsTable,
+        eq(customerPoItemsTable.id, purchaseOrderItemsTable.customerPoItemId),
+      )
+      .innerJoin(
+        customerRfqItemsTable,
+        eq(customerRfqItemsTable.id, customerPoItemsTable.customerRfqItemId),
+      )
+      .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
+      .where(inArray(purchaseOrderItemsTable.id, ids));
+    for (const row of rows) {
+      if (row.code == null) continue;
+      out.set(Number(row.poItemId), String(row.code));
+    }
+  } catch (err) {
     // The code is a label, not the order: a failed lookup must never stop a PO
-    // from being sent or printed. The column simply shows a dash.
+    // from being sent or printed. Log it, so the next silent failure shows up in
+    // the server logs instead of only as a dash on the page.
+    console.error("loadPoItemCodes failed", err);
   }
   return out;
 }
@@ -81,27 +90,40 @@ async function loadPoItemCodes(poItemIds: number[]): Promise<Map<number, string>
  * chain as `loadPoItemCodes`: PO line -> customer PO line -> RFQ line -> item
  * master. Best-effort like the code lookup: a missing translation must never
  * stop a PO from being printed or sent.
+ *
+ * Both lookups used to be raw `db.execute(sql...)` read back as `res.rows`. On
+ * the live server that came back empty for every row, so the PO PDF printed the
+ * English description and a dash for the item code with no error logged
+ * anywhere. The query builder returns the rows directly, in the same shape the
+ * rest of the routes already use.
  */
 async function loadPoItemTranslations(poItemIds: number[]): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const ids = poItemIds.filter((v) => Number.isInteger(v));
   if (!ids.length) return out;
   try {
-    const res = await db.execute(sql`
-      select poi.id as po_item_id, im.description_translation as t
-      from purchase_order_items poi
-      join customer_po_items cpi on cpi.id = poi.customer_po_item_id
-      join customer_rfq_items cri on cri.id = cpi.customer_rfq_item_id
-      join item_master im on im.id = cri.item_master_id
-      where poi.id = any(${ids}) and im.description_translation is not null`);
-    const rows =
-      (res as unknown as { rows?: Array<{ po_item_id: number; t: string | null }> }).rows ?? [];
-    for (const r of rows) {
-      const t = (r.t ?? "").trim();
-      if (t) out.set(Number(r.po_item_id), t);
+    const rows = await db
+      .select({
+        poItemId: purchaseOrderItemsTable.id,
+        t: itemMasterTable.descriptionTranslation,
+      })
+      .from(purchaseOrderItemsTable)
+      .innerJoin(
+        customerPoItemsTable,
+        eq(customerPoItemsTable.id, purchaseOrderItemsTable.customerPoItemId),
+      )
+      .innerJoin(
+        customerRfqItemsTable,
+        eq(customerRfqItemsTable.id, customerPoItemsTable.customerRfqItemId),
+      )
+      .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
+      .where(inArray(purchaseOrderItemsTable.id, ids));
+    for (const row of rows) {
+      const t = (row.t ?? "").trim();
+      if (t) out.set(Number(row.poItemId), t);
     }
-  } catch {
-    // see loadPoItemCodes
+  } catch (err) {
+    console.error("loadPoItemTranslations failed", err);
   }
   return out;
 }
