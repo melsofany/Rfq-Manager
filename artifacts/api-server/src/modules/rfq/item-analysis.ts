@@ -52,6 +52,7 @@ import {
   purchaseOrdersTable,
   purchaseOrderItemsTable,
   customerPoItemsTable,
+  itemMasterTable,
 } from "@workspace/db";
 import { and, eq, ilike, isNull, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
@@ -880,6 +881,42 @@ export function buildItemMatch(
  * one: its codes, its full description, how often it was requested, and its
  * price summary. The caller then opens `/items/analysis/item?key=`.
  */
+/**
+ * The stored Arabic translation of an item's description, resolved by part
+ * number identity against the item master — never by matching descriptions.
+ * Batched for the whole result set and best-effort: a failure leaves every row
+ * rendering exactly as it does today.
+ */
+const normalizeAnalysisPart = (v: string | null | undefined) =>
+  (v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+async function loadTranslationsByPart(partNos: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const wanted = [...new Set(partNos.map(normalizeAnalysisPart).filter((v) => v.length >= 3))];
+  if (!wanted.length) return out;
+  try {
+    const rows = await db
+      .select({ partNo: itemMasterTable.partNo, t: itemMasterTable.descriptionTranslation })
+      .from(itemMasterTable)
+      .where(and(eq(itemMasterTable.status, "active"), inArray(itemMasterTable.partNo, wanted)));
+    for (const row of rows) {
+      const t = (row.t ?? "").trim();
+      if (t && row.partNo) out.set(row.partNo, t);
+    }
+  } catch (err) {
+    console.error("item analysis translation lookup failed", err);
+  }
+  return out;
+}
+
+function translationFor(partNos: string[], byPart: Map<string, string>): string | null {
+  for (const p of partNos) {
+    const t = byPart.get(normalizeAnalysisPart(p));
+    if (t) return t;
+  }
+  return null;
+}
+
 router.get("/items/analysis/search", requireAuth, async (req, res): Promise<void> => {
   const q = (req.query.q as string | undefined)?.trim() ?? "";
   if (q.length < 2) {
