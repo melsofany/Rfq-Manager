@@ -2296,6 +2296,14 @@ export async function initDb(): Promise<void> {
     //    specialisation is excluded: it is not a trade category, and registering
     //    it would make step 2's test see it on the supplier side and refuse to
     //    demote it.
+    // The name lookups below read `deleted_at`, which an older database only
+    // gains further down this file. On a FRESH database the column would not
+    // exist yet and the lookup would abort the whole chain with 42703 — found by
+    // the Field Ops E2E, not by production, where the column has existed for
+    // months. IF NOT EXISTS, so this is a no-op everywhere else.
+    await client.query(
+      `ALTER TABLE item_categories ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`,
+    );
     await client.query(`
       INSERT INTO supplier_categories (name)
       SELECT ic.name FROM item_categories ic
