@@ -1063,13 +1063,16 @@ export default function RfqDetailPage() {
                             {item.partNo ?? "-"}
                           </td>
                           <td className="px-4 py-3 text-foreground text-sm">
-                          <div>{item.description}</div>
-                          {item.descriptionTranslation && (
-                            <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground" dir="auto">
-                              {item.descriptionTranslation}
-                            </div>
-                          )}
-                        </td>
+                            <div>{item.description}</div>
+                            {item.descriptionTranslation && (
+                              <div
+                                  className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                  dir="auto"
+                                >
+                                {item.descriptionTranslation}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-center text-foreground text-sm">
                             {item.qty ?? "-"}
                           </td>
