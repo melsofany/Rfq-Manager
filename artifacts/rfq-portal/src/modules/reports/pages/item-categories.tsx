@@ -299,24 +299,8 @@ function RequestItemsDrilldown({
                   )}
                 </td>
                 <td className="px-3 py-2">
-                  {canManage ? (
-                    <select
-                      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                      value={d.employeeId}
-                      onChange={(e) =>
-                        setDraftField(r.customerRfqItemId, "employeeId", e.target.value)
-                      }
-                    >
-                      <option value="">— بلا مسؤول —</option>
-                      {employees.map((emp) => (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="text-xs">{r.employeeName || "بلا مسؤول"}</span>
-                  )}
+                  {/* الإسناد بقى من صفحة الموظفين وحدها — هنا للعرض فقط */}
+                  <span className="text-xs">{r.employeeName || "بلا مسؤول"}</span>
                 </td>
                 <td className="px-3 py-2 text-xs">
                   {r.reviewStatus === "pending" ? (
@@ -921,20 +905,9 @@ function ItemsCategoryList({
             </div>
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground">الموظف المسؤول</label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={editEmployee}
-                onChange={(e) =>
-                  setEditEmployee(e.target.value === "" ? "" : Number(e.target.value))
-                }
-              >
-                <option value="">— بلا مسؤول —</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name}
-                  </option>
-                ))}
-              </select>
+              <p className="text-xs text-muted-foreground rounded-md border border-border bg-muted/40 px-3 py-2">
+                {editFor?.employeeName || "بلا مسؤول"} — الإسناد بقى من صفحة الموظفين فقط
+              </p>
             </div>
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground">السبب (اختياري)</label>
@@ -971,8 +944,6 @@ function UnownedCategoriesPanel({
 }) {
   const [rows, setRows] = useState<UnownedCategory[]>([]);
   const [loading, setLoading] = useState(true);
-  const [assignFor, setAssignFor] = useState<UnownedCategory | null>(null);
-  const [ownerId, setOwnerId] = useState<number | "">("");
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -990,29 +961,6 @@ function UnownedCategoriesPanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function saveOwner() {
-    if (!assignFor || ownerId === "") return;
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/item-categories/${assignFor.id}/owners`, {
-        method: "PUT",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ owners: [{ employeeId: Number(ownerId), isPrimary: true }] }),
-      });
-      if (!res.ok) throw new Error(await readError(res));
-      toast.success("تم تعيين المسؤول — يمكن الآن إعادة الإسناد الآلي");
-      setAssignFor(null);
-      setOwnerId("");
-      await load();
-      onChanged();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   if (loading || rows.length === 0) {
     // Rendered as a sub-tab, so an empty state is required — returning null
@@ -1047,54 +995,11 @@ function UnownedCategoriesPanel({
               {c.itemCount.toLocaleString("en-US")} بند
             </span>
             {canManage && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setAssignFor(c);
-                  setOwnerId("");
-                }}
-              >
-                تعيين مسؤول
-              </Button>
+              <span className="text-[11px] text-muted-foreground">الإسناد من صفحة الموظفين</span>
             )}
           </div>
         ))}
       </div>
-
-      {assignFor && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-card border border-border rounded-lg w-full max-w-md p-5 space-y-4">
-            <h2 className="font-semibold text-foreground">تعيين مسؤول للتصنيف</h2>
-            <p className="text-xs text-muted-foreground">
-              {assignFor.name} — {assignFor.itemCount.toLocaleString("en-US")} بند
-            </p>
-            <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">الموظف المسؤول (أساسي)</label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={ownerId}
-                onChange={(e) => setOwnerId(e.target.value === "" ? "" : Number(e.target.value))}
-              >
-                <option value="">— اختر موظفًا —</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setAssignFor(null)} disabled={saving}>
-                إلغاء
-              </Button>
-              <Button onClick={saveOwner} disabled={saving || ownerId === ""}>
-                حفظ
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -1501,21 +1406,10 @@ function ReviewQueuePanel({
               </p>
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">الموظف المسؤول (اختياري)</label>
-              <select
-                value={editEmployee}
-                onChange={(e) =>
-                  setEditEmployee(e.target.value === "" ? "" : Number(e.target.value))
-                }
-                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-              >
-                <option value="">— بلا مسؤول —</option>
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name}
-                  </option>
-                ))}
-              </select>
+              <label className="text-xs text-muted-foreground">الموظف المسؤول</label>
+              <p className="text-xs text-muted-foreground rounded-md border border-border bg-muted/40 px-3 py-2">
+                الإسناد بقى من صفحة الموظفين فقط
+              </p>
             </div>
             <div className="flex justify-end gap-2">
               <Button
