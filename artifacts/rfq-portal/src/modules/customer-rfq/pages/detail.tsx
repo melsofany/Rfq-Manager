@@ -857,7 +857,10 @@ export default function CustomerRfqDetailPage() {
                                 const parts = path ? path.split(" / ") : [];
                                 const short = parts.length > 2 ? parts.slice(-2).join(" / ") : name;
                                 return (
-                                  <span className="text-foreground" title={path ?? name}>
+                                  <span
+                                    className="block max-w-[240px] truncate text-foreground"
+                                    title={path ?? name}
+                                  >
                                     {short}
                                   </span>
                                 );
