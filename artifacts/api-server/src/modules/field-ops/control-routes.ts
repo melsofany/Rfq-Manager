@@ -204,6 +204,9 @@ router.get("/hr/field-ops/tasks", async (req, res): Promise<void> => {
       // normalised (lower-case alphanumerics) and one active row per part number
       // is enforced by a unique index, so this join cannot multiply rows.
       itemCode: itemMasterTable.code,
+      // The stored Arabic translation, drawn as a second line under the
+      // description in the task list. Null when the item has none.
+      itemTranslation: itemMasterTable.descriptionTranslation,
       supplierName: suppliersTable.name,
     })
     .from(workOrderAssignmentsTable)
@@ -247,7 +250,12 @@ router.get("/hr/field-ops/tasks", async (req, res): Promise<void> => {
           }
         : null,
       item: r.itemDescription
-        ? { lineItem: r.itemLine, description: r.itemDescription, code: r.itemCode ?? null }
+        ? {
+            lineItem: r.itemLine,
+            description: r.itemDescription,
+            code: r.itemCode ?? null,
+            descriptionTranslation: r.itemTranslation ?? null,
+          }
         : null,
       supplierName: r.supplierName ?? null,
       assignee: r.assignee?.id

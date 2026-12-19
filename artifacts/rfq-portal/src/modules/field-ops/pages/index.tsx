@@ -63,7 +63,13 @@ interface Task {
     customerPoNo: string;
     customerName: string | null;
   } | null;
-  item: { lineItem: string | null; description: string; code: string | null } | null;
+  item: {
+    lineItem: string | null;
+    description: string;
+    code: string | null;
+    /** Stored Arabic translation of `description`; drawn as a second line. */
+    descriptionTranslation?: string | null;
+  } | null;
   supplierName: string | null;
   assignee: TaskAssignee | null;
 }
@@ -493,6 +499,14 @@ function TasksTab() {
                     </td>
                     <td className="px-3 py-2 max-w-[22rem]">
                       <div className="truncate">{task.item?.description ?? "—"}</div>
+                      {task.item?.descriptionTranslation && (
+                        <div
+                          className="mt-0.5 truncate text-[11px] leading-snug text-muted-foreground"
+                          dir="auto"
+                        >
+                          {task.item.descriptionTranslation}
+                        </div>
+                      )}
                       {task.item?.code && (
                         <div className="font-mono text-xs text-muted-foreground" dir="ltr">
                           {task.item.code}
