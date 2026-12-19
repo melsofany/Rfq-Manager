@@ -2059,6 +2059,8 @@ components:
           type: ["string", "null"]
         phone:
           type: ["string", "null"]
+        phone2:
+          type: ["string", "null"]
         address:
           type: ["string", "null"]
         commercialRegister:
@@ -2120,6 +2122,8 @@ components:
           type: string
         phone:
           type: string
+        phone2:
+          type: string
         address:
           type: string
         commercialRegister:
@@ -2154,6 +2158,8 @@ components:
         email:
           type: string
         phone:
+          type: string
+        phone2:
           type: string
         address:
           type: string
