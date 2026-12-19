@@ -54,6 +54,13 @@ process.on("unhandledRejection", (reason) => {
 initDb()
   .then(async () => {
     logger.info("DB initialized successfully");
+    // The migrations are IN. Set the flag here, not at the end of this chain:
+    // the flag answers "did the migration chain run", and a later step that
+    // throws (a sender-identity check with no SMTP configured, for instance)
+    // must not make a migrated database report itself as an unmigrated one.
+    // `/api/healthz` answers 503 until this line runs.
+    markBootComplete();
+    logger.info("Boot chain complete: migrations applied");
     // Item master + UNSPSC tables: every statement is IF NOT EXISTS, so this is
     // a no-op on a database that already has them.
     await initItemMasterSchema();
@@ -145,12 +152,6 @@ initDb()
         logger.warn({ err, template: name }, "WhatsApp template provisioning failed (non-fatal)");
       }
     }
-    // ONLY the end of the chain sets this, never the `listen` call below: the
-    // flag must describe a boot that actually ran its migrations and its
-    // template provisioning, or `/api/healthz` would keep answering 200 for a
-    // server that started without them.
-    markBootComplete();
-    logger.info("Boot chain complete: migrations applied, templates provisioned");
   })
   .catch((err) => {
     // The migrations are idempotent, so a failure is never "the tables already
