@@ -23,6 +23,7 @@ import {
   employeesTable,
   itemCategoriesTable,
   itemCategoryKeywordsTable,
+  itemMasterTable,
 } from "@workspace/db";
 import { eq, and, inArray, asc, desc, isNull, isNotNull, ne, sql } from "drizzle-orm";
 import {
@@ -112,6 +113,55 @@ function pickOwner(categoryId: number, ctx: AssignContext): number | null {
  */
 import { ensureItemMasterForRfqSafe } from "./item-master";
 
+/**
+ * The item-master category for each line, keyed by customer_rfq_items.id.
+ * Resolution is CODE FIRST: the line's item-master id, then its part number
+ * (a distinctive one: at least four characters, compared case-insensitively on
+ * the trimmed value). A line that resolves to nothing is simply absent.
+ */
+async function loadItemMasterCategories(
+  items: Array<{ id: number; itemMasterId?: number | null; partNo?: string | null }>,
+): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  const byMaster = new Map<number, number>();
+  const ids = [...new Set(items.map((i) => i.itemMasterId).filter((v): v is number => v != null))];
+  if (ids.length) {
+    const rows = await db
+      .select({ id: itemMasterTable.id, categoryId: itemMasterTable.categoryId })
+      .from(itemMasterTable)
+      .where(inArray(itemMasterTable.id, ids));
+    for (const r of rows) if (r.categoryId != null) byMaster.set(r.id, r.categoryId);
+  }
+  const parts = [
+    ...new Set(
+      items.map((i) => (i.partNo ?? "").trim().toLowerCase()).filter((p) => p.length >= 4),
+    ),
+  ];
+  const byPart = new Map<string, number>();
+  if (parts.length) {
+    const rows = await db
+      .select({ partNo: itemMasterTable.partNo, categoryId: itemMasterTable.categoryId })
+      .from(itemMasterTable)
+      .where(
+        sql`lower(btrim(${itemMasterTable.partNo})) in (${sql.join(
+          parts.map((p) => sql`${p}`),
+          sql`, `,
+        )})`,
+      );
+    for (const r of rows) {
+      const k = (r.partNo ?? "").trim().toLowerCase();
+      if (r.categoryId != null && k && !byPart.has(k)) byPart.set(k, r.categoryId);
+    }
+  }
+  for (const i of items) {
+    const direct = i.itemMasterId != null ? byMaster.get(i.itemMasterId) : undefined;
+    const viaPart = byPart.get((i.partNo ?? "").trim().toLowerCase());
+    const resolved = direct ?? viaPart;
+    if (resolved != null) out.set(i.id, resolved);
+  }
+  return out;
+}
+
 export async function ensureCustomerAssignments(
   customerRfqId: number,
   opts: { newItemIds?: number[] } = {},
@@ -123,6 +173,7 @@ export async function ensureCustomerAssignments(
       partNo: customerRfqItemsTable.partNo,
       lineItem: customerRfqItemsTable.lineItem,
       categoryId: customerRfqItemsTable.categoryId,
+      itemMasterId: customerRfqItemsTable.itemMasterId,
     })
     .from(customerRfqItemsTable)
     .where(eq(customerRfqItemsTable.customerRfqId, customerRfqId))
@@ -136,6 +187,15 @@ export async function ensureCustomerAssignments(
       : items;
 
   if (targetItems.length === 0) return [];
+
+  // ── Code first ────────────────────────────────────────────────────────────
+  // The item master's category IS the line's category whenever a code exists:
+  // by the line's item-master id, then by its part number. Only a line with no
+  // code falls through to identity memory, the model, and finally the keyword
+  // matcher — a description word must never outrank a code.
+  const itemCategoryByLine = await loadItemMasterCategories(targetItems).catch(
+    () => new Map<number, number>(),
+  );
 
   // Identity is scoped to the CUSTOMER and its LINE ITEM number: the same line
   // item from the same customer is the same item across requests.
@@ -226,6 +286,19 @@ export async function ensureCustomerAssignments(
       attributes: Record<string, string> | null;
       reason: string | null;
     } | null = null;
+    if (categoryId == null) {
+      const fromItem = itemCategoryByLine.get(item.id);
+      if (fromItem != null) {
+        categoryId = fromItem;
+        confidence = 100;
+        analysis = {
+          brandId: null,
+          subcategoryIds: [],
+          attributes: null,
+          reason: "item_master: code",
+        };
+      }
+    }
     if (categoryId == null) {
       // 1. IDENTITY MEMORY — an item already classified elsewhere is classified
       //    the same way here, with no model call. This is the primary fix for the
