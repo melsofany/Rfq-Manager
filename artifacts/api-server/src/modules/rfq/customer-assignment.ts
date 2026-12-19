@@ -436,7 +436,7 @@ export async function ensureCustomerAssignmentsSafe(
   opts: { newItemIds?: number[] } = {},
 ): Promise<void> {
   try {
-const outcomes = await ensureCustomerAssignments(customerRfqId, opts);
+    const outcomes = await ensureCustomerAssignments(customerRfqId, opts);
     // A line classified as «unclassified» can still gain a category in this
     // same save, because the item master (and its code) is attached after the
     // pass above. Re-check those requests only: on every other save the pass
