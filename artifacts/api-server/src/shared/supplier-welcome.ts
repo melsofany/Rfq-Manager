@@ -4,6 +4,7 @@ import { logger } from "./logger";
 import {
   sendSupplierGreetingWhatsApp,
   supplierGreetingTemplateName,
+  supplierGuideImageTemplateName,
 } from "../modules/communications/service";
 
 /**
