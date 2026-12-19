@@ -60,6 +60,11 @@ const supplierCategoriesTable = {
   id: "id",
   name: "name",
 };
+const supplierItemCategoryLinksTable = {
+  _: "supplierItemCategoryLinks",
+  supplierId: "supplierId",
+  categoryId: "categoryId",
+};
 
 let existingCategoryRows: any[];
 let validationRows: any[];
@@ -69,6 +74,8 @@ let createdRow: any;
 let updatedRow: any | null;
 let employeeCatRows: any[];
 let keywordRows: any[];
+/** supplier_item_category_links rows: the supplier-count badge on the picker. */
+let supplierLinkRows: any[];
 let keywordCreatedRow: any;
 let keywordUpdatedRow: any | null;
 
@@ -118,6 +125,12 @@ const dbMock: any = {
             chainable(ownerRows, { where: vi.fn(() => chainable(ownerRows)) }),
           ),
           where: vi.fn(() => chainable(employeeCatRows)),
+        });
+      }
+      if (table === supplierItemCategoryLinksTable) {
+        // Only the supplier-count aggregate reads this table: select → from → groupBy.
+        return chainable(supplierLinkRows, {
+          groupBy: vi.fn(() => chainable(supplierLinkRows)),
         });
       }
       if (table === itemCategoryKeywordsTable) {
@@ -190,6 +203,7 @@ vi.mock("@workspace/db", () => ({
   auditLogTable: auditTable,
   itemCategoryKeywordsTable,
   supplierCategoriesTable,
+  supplierItemCategoryLinksTable,
 }));
 
 let testApp: express.Express;
@@ -225,6 +239,7 @@ beforeEach(() => {
   createdRow = { id: 9, name: "كهرباء", code: null, isActive: true, sortOrder: 0 };
   updatedRow = { id: 1, name: "كهرباء محدثة", code: "electrical", isActive: true, sortOrder: 30 };
   keywordRows = [];
+  supplierLinkRows = [];
   keywordCreatedRow = {
     id: 50,
     categoryId: 1,
@@ -251,6 +266,25 @@ describe("item categories CRUD", () => {
     const res = await request(testApp).get("/api/item-categories");
     expect(res.status).toBe(200);
     expect(res.body[0].name).toBe("كهرباء");
+  });
+
+  it("reports each category's supplier count, rolled up from its children", async () => {
+    listRows = [
+      { id: 1, name: "كهرباء", code: "electrical", isActive: true, sortOrder: 30, parentId: null },
+      { id: 2, name: "كابلات", code: null, isActive: true, sortOrder: 31, parentId: 1 },
+      { id: 3, name: "عدد", code: null, isActive: true, sortOrder: 32, parentId: null },
+    ];
+    supplierLinkRows = [
+      { categoryId: 2, suppliers: 4 },
+      { categoryId: 1, suppliers: 1 },
+    ];
+    const res = await request(testApp).get("/api/item-categories");
+    expect(res.status).toBe(200);
+    const byName = Object.fromEntries(res.body.map((c: any) => [c.name, c.supplierCount]));
+    expect(byName["كابلات"]).toBe(4);
+    // parent = its own 1 + the child's 4, so the domain shows the whole subtree
+    expect(byName["كهرباء"]).toBe(5);
+    expect(byName["عدد"]).toBe(0);
   });
 
   it("returns ONLY active functional domains — subcategories are hidden", async () => {
