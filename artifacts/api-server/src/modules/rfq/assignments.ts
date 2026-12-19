@@ -33,6 +33,7 @@ import {
   responsibleForRfqItem,
 } from "./customer-assignment";
 import { guardFor } from "../../shared/permissions";
+import { loadCategoryPaths } from "../../shared/category-path";
 
 const router = Router();
 router.use("/rfq", guardFor("/rfq"));
@@ -115,6 +116,7 @@ router.get("/rfq/:id/assignments", requireAuth, async (req, res): Promise<void> 
     .leftJoin(itemCategoriesTable, eq(rfqItemAssignmentsTable.categoryId, itemCategoriesTable.id))
     .where(inArray(rfqItemAssignmentsTable.rfqItemId, itemIds));
   const byItem = new Map(assignmentRows.map((a) => [a.rfqItemId, a]));
+  const categoryPath = await loadCategoryPaths();
 
   res.json(
     items.map((it) => {
@@ -127,6 +129,7 @@ router.get("/rfq/:id/assignments", requireAuth, async (req, res): Promise<void> 
         description: it.description,
         categoryId,
         categoryName: a?.categoryName ?? null,
+        categoryPath: categoryId != null ? (categoryPath.get(categoryId) ?? null) : null,
         employeeId: a?.employeeId ?? null,
         employeeName: a?.employeeName ?? null,
         source: a?.source ?? null,
@@ -245,6 +248,7 @@ router.get("/customer-rfq/:id/assignments", requireAuth, async (req, res): Promi
       ),
     );
   const byItem = new Map(assignmentRows.map((a) => [a.customerRfqItemId, a]));
+  const categoryPath = await loadCategoryPaths();
 
   res.json(
     items.map((it) => {
@@ -265,6 +269,7 @@ router.get("/customer-rfq/:id/assignments", requireAuth, async (req, res): Promi
         description: it.description,
         categoryId,
         categoryName: a?.categoryName ?? null,
+        categoryPath: categoryId != null ? (categoryPath.get(categoryId) ?? null) : null,
         employeeId,
         employeeName: a?.employeeName ?? null,
         source: a?.source ?? null,

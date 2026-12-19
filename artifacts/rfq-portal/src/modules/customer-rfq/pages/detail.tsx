@@ -122,6 +122,8 @@ export default function CustomerRfqDetailPage() {
     customerRfqItemId: number;
     categoryId: number | null;
     categoryName: string | null;
+    /** «القطاع / العيلة / الفرع» — the whole path, from the API. */
+    categoryPath?: string | null;
     employeeId: number | null;
     employeeName: string | null;
     source: string | null;
@@ -849,7 +851,16 @@ export default function CustomerRfqDetailPage() {
                                       غير مصنّف
                                     </span>
                                   );
-                                return <span className="text-foreground">{name}</span>;
+                                // The cell shows the last two levels so it stays
+                                // readable; the whole path is in the tooltip.
+                                const path = a?.categoryPath ?? null;
+                                const parts = path ? path.split(" / ") : [];
+                                const short = parts.length > 2 ? parts.slice(-2).join(" / ") : name;
+                                return (
+                                  <span className="text-foreground" title={path ?? name}>
+                                    {short}
+                                  </span>
+                                );
                               })()}
                             </td>
                             <td className="px-4 py-2.5 text-xs">

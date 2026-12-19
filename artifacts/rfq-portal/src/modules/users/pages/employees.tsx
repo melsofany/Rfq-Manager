@@ -91,6 +91,7 @@ export default function EmployeesPage() {
       name: string;
       isActive: boolean;
       parentId: number | null;
+      kind?: string;
       supplierCount?: number;
     }>
   >([]);
@@ -135,14 +136,25 @@ export default function EmployeesPage() {
     const q = catSearch.trim().toLowerCase();
     if (!q) return 0;
     const visible = new Set<number>();
-    for (const parent of allCats.filter((c) => c.parentId == null)) {
-      const kids = allCats.filter((c) => c.parentId === parent.id);
-      const visibleKids = kids.filter((k) => k.name.toLowerCase().includes(q));
-      const parentMatches = parent.name.toLowerCase().includes(q);
-      if (!parentMatches && visibleKids.length === 0) continue;
-      visible.add(parent.id);
-      const open = !!expandedCats[parent.id] || visibleKids.length > 0;
-      if (open) for (const kid of visibleKids) visible.add(kid.id);
+    for (const segment of allCats.filter((c) => c.parentId == null)) {
+      const families = allCats.filter((c) => c.parentId === segment.id);
+      const matchingFamilies = families.filter(
+        (f) =>
+          f.name.toLowerCase().includes(q) ||
+          allCats.some((b) => b.parentId === f.id && b.name.toLowerCase().includes(q)),
+      );
+      const segmentMatches = segment.name.toLowerCase().includes(q);
+      if (!segmentMatches && matchingFamilies.length === 0) continue;
+      visible.add(segment.id);
+      const segmentOpen = !!expandedCats[segment.id] || (!!q && matchingFamilies.length > 0);
+      if (!segmentOpen) continue;
+      for (const family of matchingFamilies) {
+        visible.add(family.id);
+        const branches = allCats.filter((b) => b.parentId === family.id);
+        const matchingBranches = branches.filter((b) => b.name.toLowerCase().includes(q));
+        const familyOpen = !!expandedCats[family.id] || (!!q && matchingBranches.length > 0);
+        if (familyOpen) for (const branch of matchingBranches) visible.add(branch.id);
+      }
     }
     return empCats.filter((e) => !visible.has(e.categoryId)).length;
   })();
@@ -154,10 +166,62 @@ export default function EmployeesPage() {
     setCatsLoading(true);
     try {
       const [catRes, ownRes] = await Promise.all([
-        fetch("/api/item-categories", { credentials: "include" }),
+        fetch("/api/item-categories/tree", { credentials: "include" }),
         fetch(`/api/employees/${emp.id}/categories`, { credentials: "include" }),
       ]);
-      if (catRes.ok) setAllCats((await catRes.json()) as typeof allCats);
+      if (catRes.ok) {
+        // Segment → family → branch, flattened with parentId so one shape drives
+        // the whole tree.
+        const { segments } = (await catRes.json()) as {
+          segments: Array<{
+            id: number;
+            name: string;
+            families: Array<{
+              id: number;
+              name: string;
+              isActive: boolean;
+              supplierCount: number;
+              branches: Array<{
+                id: number;
+                name: string;
+                isActive: boolean;
+                supplierCount: number;
+              }>;
+            }>;
+          }>;
+        };
+        const flat: typeof allCats = [];
+        for (const seg of segments) {
+          flat.push({
+            id: seg.id,
+            name: seg.name,
+            isActive: true,
+            parentId: null,
+            kind: "segment",
+          });
+          for (const fam of seg.families) {
+            flat.push({
+              id: fam.id,
+              name: fam.name,
+              isActive: fam.isActive,
+              parentId: seg.id,
+              kind: "functional",
+              supplierCount: fam.supplierCount,
+            });
+            for (const br of fam.branches) {
+              flat.push({
+                id: br.id,
+                name: br.name,
+                isActive: br.isActive,
+                parentId: fam.id,
+                kind: "subcategory",
+                supplierCount: br.supplierCount,
+              });
+            }
+          }
+        }
+        setAllCats(flat);
+      }
       if (ownRes.ok) {
         const rows = (await ownRes.json()) as Array<{
           categoryId: number;
@@ -899,7 +963,7 @@ export default function EmployeesPage() {
                     setEmpCats((prev) =>
                       prev.map((e) => ({ ...e, isPrimary: e.categoryId === id })),
                     );
-                  const parents = allCats
+                  const segments = allCats
                     .filter((c) => c.parentId == null)
                     .sort((a, b) => a.name.localeCompare(b.name, "ar"));
                   const childrenOf = (id: number) =>
@@ -908,116 +972,140 @@ export default function EmployeesPage() {
                       .sort((a, b) => a.name.localeCompare(b.name, "ar"));
                   const matches = (name: string) => !q || name.toLowerCase().includes(q);
 
+                  const primaryButton = (id: number) =>
+                    isSelected(id) ? (
+                      <button
+                        type="button"
+                        onClick={() => setPrimary(id)}
+                        className={`shrink-0 text-xs px-2 py-0.5 rounded ${
+                          empCats.find((e) => e.categoryId === id)?.isPrimary
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {empCats.find((e) => e.categoryId === id)?.isPrimary
+                          ? "أساسي"
+                          : "تعيين أساسي"}
+                      </button>
+                    ) : null;
+
+                  const supplierBadge = (count: number | undefined) =>
+                    (count ?? 0) > 0 ? (
+                      <span className="shrink-0 text-[10px] rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                        {count} مورد
+                      </span>
+                    ) : null;
+
                   const rows: ReactNode[] = [];
-                  for (const parent of parents) {
-                    const kids = childrenOf(parent.id);
-                    const visibleKids = kids.filter((k) => matches(k.name));
-                    const parentMatches = matches(parent.name);
-                    // A search shows a parent only when it or one of its children matches.
-                    if (q && !parentMatches && visibleKids.length === 0) continue;
-                    const open = !!expandedCats[parent.id] || (!!q && visibleKids.length > 0);
-                    const selectedKids = kids.filter((k) => isSelected(k.id)).length;
+                  for (const segment of segments) {
+                    const families = childrenOf(segment.id);
+                    // A segment is a grouping, never a responsibility: it has no
+                    // checkbox, and a search shows it only when something under
+                    // it matches.
+                    const matchingFamilies = families.filter(
+                      (f) => matches(f.name) || childrenOf(f.id).some((b) => matches(b.name)),
+                    );
+                    if (q && !matches(segment.name) && matchingFamilies.length === 0) continue;
+                    const segmentOpen =
+                      !!expandedCats[segment.id] || (!!q && matchingFamilies.length > 0);
 
                     rows.push(
                       <div
-                        key={`p-${parent.id}`}
-                        className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40"
+                        key={`s-${segment.id}`}
+                        className="flex items-center gap-1 rounded-md px-2 py-1.5 bg-muted/40 mt-2"
                       >
-                        <div className="flex items-center gap-1 min-w-0">
-                          <button
-                            type="button"
-                            aria-label={open ? "طيّ" : "فتح"}
-                            onClick={() =>
-                              setExpandedCats((prev) => ({ ...prev, [parent.id]: !open }))
-                            }
-                            className={`shrink-0 text-muted-foreground ${kids.length === 0 ? "invisible" : ""}`}
-                          >
-                            {open ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}
-                          </button>
-                          <input
-                            type="checkbox"
-                            aria-label={`إسناد ${parent.name} بكل فروعه`}
-                            checked={isSelected(parent.id)}
-                            ref={(el) => {
-                              // A family is ONE assignment row that its children
-                              // inherit. Half-filled means some child was given
-                              // its own owner while the family has none.
-                              if (el) el.indeterminate = !isSelected(parent.id) && selectedKids > 0;
-                            }}
-                            onChange={() => toggleOne(parent.id)}
-                          />
-                          <span className="text-sm font-medium text-foreground truncate">
-                            {parent.name}
-                          </span>
-                          {kids.length > 0 && (
-                            <span className="shrink-0 text-[10px] text-muted-foreground">
-                              يشمل فروعه
-                            </span>
-                          )}
-                          {(parent.supplierCount ?? 0) > 0 && (
-                            <span className="shrink-0 text-[10px] rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-                              {parent.supplierCount} مورد
-                            </span>
-                          )}
-                        </div>
-                        {isSelected(parent.id) && (
-                          <button
-                            type="button"
-                            onClick={() => setPrimary(parent.id)}
-                            className={`shrink-0 text-xs px-2 py-0.5 rounded ${
-                              empCats.find((e) => e.categoryId === parent.id)?.isPrimary
-                                ? "bg-primary text-primary-foreground"
-                                : "bg-muted text-muted-foreground"
-                            }`}
-                          >
-                            {empCats.find((e) => e.categoryId === parent.id)?.isPrimary
-                              ? "أساسي"
-                              : "تعيين أساسي"}
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          aria-label={segmentOpen ? "طيّ" : "فتح"}
+                          onClick={() =>
+                            setExpandedCats((prev) => ({ ...prev, [segment.id]: !segmentOpen }))
+                          }
+                          className={`shrink-0 text-muted-foreground ${families.length === 0 ? "invisible" : ""}`}
+                        >
+                          {segmentOpen ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}
+                        </button>
+                        <span className="text-[13px] font-semibold text-foreground truncate">
+                          {segment.name}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-muted-foreground">
+                          {families.length} عيلة
+                        </span>
                       </div>,
                     );
 
-                    if (!open) continue;
-                    for (const kid of visibleKids) {
+                    if (!segmentOpen) continue;
+                    for (const family of matchingFamilies) {
+                      const branches = childrenOf(family.id);
+                      const matchingBranches = branches.filter((b) => matches(b.name));
+                      const familyOpen =
+                        !!expandedCats[family.id] || (!!q && matchingBranches.length > 0);
+                      const selectedBranches = branches.filter((b) => isSelected(b.id)).length;
+
                       rows.push(
                         <div
-                          key={`c-${kid.id}`}
-                          className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 ms-6 hover:bg-muted/40"
+                          key={`f-${family.id}`}
+                          className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 ms-4 hover:bg-muted/40"
                         >
-                          <label className="flex items-center gap-2 text-sm cursor-pointer min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={isSelected(kid.id)}
-                              onChange={() => toggleOne(kid.id)}
-                            />
-                            <span className="text-foreground truncate">{kid.name}</span>
-                            {!kid.isActive && (
-                              <span className="text-[10px] text-muted-foreground">(موقوف)</span>
-                            )}
-                            {(kid.supplierCount ?? 0) > 0 && (
-                              <span className="shrink-0 text-[10px] rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-                                {kid.supplierCount} مورد
-                              </span>
-                            )}
-                          </label>
-                          {isSelected(kid.id) && (
+                          <div className="flex items-center gap-1 min-w-0">
                             <button
                               type="button"
-                              onClick={() => setPrimary(kid.id)}
-                              className={`shrink-0 text-xs px-2 py-0.5 rounded ${
-                                empCats.find((e) => e.categoryId === kid.id)?.isPrimary
-                                  ? "bg-primary text-primary-foreground"
-                                  : "bg-muted text-muted-foreground"
-                              }`}
+                              aria-label={familyOpen ? "طيّ" : "فتح"}
+                              onClick={() =>
+                                setExpandedCats((prev) => ({ ...prev, [family.id]: !familyOpen }))
+                              }
+                              className={`shrink-0 text-muted-foreground ${branches.length === 0 ? "invisible" : ""}`}
                             >
-                              {empCats.find((e) => e.categoryId === kid.id)?.isPrimary
-                                ? "أساسي"
-                                : "تعيين أساسي"}
+                              {familyOpen ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}
                             </button>
-                          )}
+                            <input
+                              type="checkbox"
+                              aria-label={`إسناد ${family.name} بكل فروعه`}
+                              checked={isSelected(family.id)}
+                              ref={(el) => {
+                                // Half-filled: some branches carry their own owner
+                                // while the family itself has none.
+                                if (el)
+                                  el.indeterminate = !isSelected(family.id) && selectedBranches > 0;
+                              }}
+                              onChange={() => toggleOne(family.id)}
+                            />
+                            <span className="text-sm font-medium text-foreground truncate">
+                              {family.name}
+                            </span>
+                            {branches.length > 0 && (
+                              <span className="shrink-0 text-[10px] text-muted-foreground">
+                                يشمل فروعه
+                              </span>
+                            )}
+                            {supplierBadge(family.supplierCount)}
+                          </div>
+                          {primaryButton(family.id)}
                         </div>,
                       );
+
+                      if (!familyOpen) continue;
+                      for (const branch of matchingBranches) {
+                        rows.push(
+                          <div
+                            key={`b-${branch.id}`}
+                            className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 ms-12 hover:bg-muted/40"
+                          >
+                            <label className="flex items-center gap-2 text-sm cursor-pointer min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isSelected(branch.id)}
+                                onChange={() => toggleOne(branch.id)}
+                              />
+                              <span className="text-foreground truncate">{branch.name}</span>
+                              {!branch.isActive && (
+                                <span className="text-[10px] text-muted-foreground">(موقوف)</span>
+                              )}
+                              {supplierBadge(branch.supplierCount)}
+                            </label>
+                            {primaryButton(branch.id)}
+                          </div>,
+                        );
+                      }
                     }
                   }
                   if (rows.length === 0) {

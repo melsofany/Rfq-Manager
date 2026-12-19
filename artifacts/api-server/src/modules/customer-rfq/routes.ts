@@ -58,6 +58,7 @@ import { generateQuotationPdf } from "./quotation-pdf";
 import { computeValidityDate } from "./quotation-validity";
 import { sendQuotationEmail } from "../../shared/email";
 import { sendQuotationWhatsApp, isWhatsAppConfigured } from "../communications/service";
+import { loadCategoryPaths } from "../../shared/category-path";
 
 /**
  * The trade-category ids in the only shape a SQL predicate can take: a real
@@ -1180,6 +1181,7 @@ const SHEET_FILTER_COLUMNS: { param: string; field: keyof EnrichedSheetRow }[] =
   { param: "poQty", field: "poQty" },
   { param: "poUnitPrice", field: "poUnitPrice" },
   { param: "categoryName", field: "categoryName" },
+  { param: "categoryPath", field: "categoryPath" },
   // flagReason is a computed column (rejection reason + cost overrun), not a
   // raw DB field — see computeFlagReason. Registered so the facets endpoint
   // lists its distinct values and the per-column filter applies to it.
@@ -1218,6 +1220,8 @@ interface SheetRow {
   poFinalActualCost: string | null;
   poReferencePrice: string | null;
   categoryName: string | null;
+  /** «القطاع / العيلة / الفرع» — the full path of the primary category. */
+  categoryPath: string | null;
   // Every category attached to the item (primary + extras from the junction),
   // each with the responsible employee. Drives the manager's category editor and
   // the multi-category coverage. Empty when unclassified.
@@ -1227,6 +1231,8 @@ interface SheetRow {
 interface SheetCategory {
   categoryId: number;
   categoryName: string | null;
+  /** «القطاع / العيلة / الفرع» for this category. */
+  categoryPath?: string | null;
   employeeId: number | null;
   employeeName: string | null;
   isPrimary: boolean;
@@ -1432,6 +1438,9 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
         .where(inArray(itemCategoriesTable.id, categoryIds))
     : [];
   const categoryNameById = new Map(categoryRows.map((c) => [c.id, c.name]));
+  // «القطاع / العيلة / الفرع» for the same ids — the export and the column show
+  // the whole path, never a bare leaf name.
+  const categoryPaths = await loadCategoryPaths();
 
   // Extra categories per item (the multi-category junction) + their owners. Two
   // batched queries keyed by item id — never one per row.
@@ -1580,6 +1589,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       poFinalActualCost: cost?.finalActualCost ?? null,
       poReferencePrice: cost?.referencePrice ?? null,
       categoryName: i.categoryId != null ? (categoryNameById.get(i.categoryId) ?? null) : null,
+      categoryPath: i.categoryId != null ? (categoryPaths.get(i.categoryId) ?? null) : null,
       categories: buildCategories(i),
     };
   };
@@ -1658,6 +1668,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       poFinalActualCost: null,
       poReferencePrice: null,
       categoryName: null,
+      categoryPath: null,
       categories: [],
     });
   }
@@ -1692,6 +1703,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       poFinalActualCost: cost?.finalActualCost ?? null,
       poReferencePrice: cost?.referencePrice ?? null,
       categoryName: null,
+      categoryPath: null,
       categories: [],
     });
   }
@@ -1950,6 +1962,7 @@ router.get(
           .where(inArray(itemCategoriesTable.id, catIds))
       : [];
     const catName = new Map(cats.map((c) => [c.id, c.name]));
+    const categoryPath = await loadCategoryPaths();
     const catKind = new Map(cats.map((c) => [c.id, c.kind ?? "functional"]));
 
     // The PRIMARY category carries no junction row, so its owner is read from
@@ -1987,6 +2000,7 @@ router.get(
       categories.push({
         categoryId: item.categoryId,
         categoryName: catName.get(item.categoryId) ?? null,
+        categoryPath: categoryPath.get(item.categoryId) ?? null,
         employeeId: ownerId,
         employeeName: ownerId != null ? (ownerName.get(ownerId) ?? null) : null,
         isPrimary: true,
@@ -1998,6 +2012,7 @@ router.get(
       categories.push({
         categoryId: e.categoryId,
         categoryName: catName.get(e.categoryId) ?? null,
+        categoryPath: categoryPath.get(e.categoryId) ?? null,
         employeeId: ownerId,
         employeeName: ownerId != null ? (ownerName.get(ownerId) ?? null) : null,
         isPrimary: false,
@@ -2374,6 +2389,7 @@ router.get("/customer-rfq/item-categories", requireAuth, async (req, res): Promi
         .where(inArray(itemCategoriesTable.id, categoryIds))
     : [];
   const catName = new Map(cats.map((c) => [c.id, c.name]));
+  const categoryPath = await loadCategoryPaths();
 
   // Resolve each category's responsible employee so the list can show who owns
   // the category even for the PRIMARY category (which carries no junction row).
@@ -2434,6 +2450,7 @@ router.get("/customer-rfq/item-categories", requireAuth, async (req, res): Promi
       categories.push({
         categoryId: r.categoryId,
         categoryName: catName.get(r.categoryId) ?? null,
+        categoryPath: categoryPath.get(r.categoryId) ?? null,
         employeeId: ownerId,
         employeeName: ownerId != null ? (ownerName.get(ownerId) ?? null) : null,
         isPrimary: true,
@@ -2444,6 +2461,7 @@ router.get("/customer-rfq/item-categories", requireAuth, async (req, res): Promi
       categories.push({
         categoryId: e.categoryId,
         categoryName: catName.get(e.categoryId) ?? null,
+        categoryPath: categoryPath.get(e.categoryId) ?? null,
         employeeId: ownerId,
         employeeName: ownerId != null ? (ownerName.get(ownerId) ?? null) : null,
         isPrimary: false,
