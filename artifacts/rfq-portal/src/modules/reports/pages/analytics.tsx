@@ -175,6 +175,7 @@ import {
   StatusDistCard,
 } from "./analytics-sections/shared";
 import { ItemKpiSection } from "./analytics-sections/item-kpi-section";
+import { KpiMonthlySection } from "./analytics-sections/kpi-monthly-section";
 import { AttributionAchievementSection } from "./analytics-sections/attribution-section";
 import { ProcurementPerformanceSection } from "./analytics-sections/procurement-section";
 import { DataEntryPerformanceSection } from "./analytics-sections/data-entry-section";
@@ -310,6 +311,7 @@ export default function AnalyticsPage() {
                     ["suppliers", "الموردون"],
                     ["overview", "نظرة شاملة"],
                     ["item-kpi", "أداء البنود"],
+                    ["kpi-monthly", "عدادات الموظفين"],
                     ["attribution", "الإسناد"],
                     ["procurement", "المشتريات"],
                     ["data-entry", "إدخال البيانات"],
@@ -1443,6 +1445,11 @@ export default function AnalyticsPage() {
                 <section id="analytics-item-kpi">
                   {/* ══════════════ ITEM-LEVEL RESPONSIBILITY KPIs ══════════════ */}
                   <ItemKpiSection />
+                </section>
+
+                <section id="analytics-kpi-monthly">
+                  {/* ══════════ MONTHLY EMPLOYEE COUNTERS (per category) ══════════ */}
+                  <KpiMonthlySection />
                 </section>
 
                 <section id="analytics-attribution">
