@@ -914,6 +914,13 @@ router.get("/rfq/closing-soon", requireAuth, async (req, res): Promise<void> => 
 router.get("/rfq/:id", requireAuth, async (req, res): Promise<void> => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(raw, 10);
+  // A bad id is the caller's mistake, not a server fault: without this guard
+  // the NaN went straight into "where rfq.id = $1" and Postgres rejected it,
+  // so any client sending a non-numeric id got a 500.
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid RFQ id — expected a number" });
+    return;
+  }
 
   const [row] = await db
     .select({ rfq: rfqTable, employeeName: employeesTable.name })
