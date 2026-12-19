@@ -4,12 +4,30 @@ import { db, customersTable } from "@workspace/db";
 import { eq, ilike, or, and, ne, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { isForeignKeyViolation } from "../../shared/pg-errors";
+import { validateEgyptianPhone } from "../../shared/phone";
 
 const router = Router();
 router.use("/customers", guardFor("/customers"));
 router.use("/customers", guardFor("/customers"));
 
 // ─── Routes ────────────────────────────────────────────────────────────────
+
+/**
+ * A customer already holding this number, whatever spelling it was stored in.
+ * Same three spellings as the supplier check: +2010…, 010…, 10….
+ */
+async function findCustomerByPhone(phone: string, exceptId?: number) {
+  const e164 = phone.replace(/\D/g, "");
+  const local = e164.replace(/^20/, "0");
+  const national = e164.replace(/^20/, "");
+  const rows = await db
+    .select({ id: customersTable.id, name: customersTable.name })
+    .from(customersTable)
+    .where(
+      sql`regexp_replace(coalesce(${customersTable.phone}, ''), '[^0-9]', '', 'g') IN (${e164}, ${local}, ${national})`,
+    );
+  return rows.find((r) => r.id !== exceptId);
+}
 
 // GET /customers — قائمة العملاء مع بحث اختياري
 router.get("/customers", requireAuth, async (req, res): Promise<void> => {
@@ -59,6 +77,14 @@ router.post("/customers", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
+  // The customer form carries the same phone rule as the supplier form, so the
+  // two screens cannot disagree about what a real number is.
+  const phoneCheck = validateEgyptianPhone(phone, "رقم الهاتف");
+  if (!phoneCheck.ok) {
+    res.status(400).json({ error: phoneCheck.error, field: "phone" });
+    return;
+  }
+
   if (email && email.trim()) {
     const [existing] = await db
       .select()
@@ -71,15 +97,13 @@ router.post("/customers", requireAuth, async (req, res): Promise<void> => {
     }
   }
 
-  if (phone && phone.trim()) {
-    const cleaned = phone.trim().replace(/\s+/g, "");
-    const [existing] = await db
-      .select()
-      .from(customersTable)
-      .where(sql`replace(${customersTable.phone}, ' ', '') = ${cleaned}`)
-      .limit(1);
+  if (phoneCheck.value) {
+    const existing = await findCustomerByPhone(phoneCheck.value);
     if (existing) {
-      res.status(409).json({ error: `رقم الهاتف مسجل بالفعل للعميل: ${existing.name}` });
+      res.status(409).json({
+        error: `رقم الهاتف مسجل بالفعل للعميل: ${existing.name}`,
+        field: "phone",
+      });
       return;
     }
   }
@@ -92,7 +116,7 @@ router.post("/customers", requireAuth, async (req, res): Promise<void> => {
       nickname,
       contactPerson,
       email,
-      phone,
+      phone: phoneCheck.value,
       address,
       taxId,
       notes,
@@ -135,18 +159,22 @@ router.patch("/customers/:id", requireAuth, async (req, res): Promise<void> => {
     }
   }
 
-  if (updates.phone && String(updates.phone).trim()) {
-    const cleaned = String(updates.phone).trim().replace(/\s+/g, "");
-    const [existing] = await db
-      .select()
-      .from(customersTable)
-      .where(
-        and(sql`replace(${customersTable.phone}, ' ', '') = ${cleaned}`, ne(customersTable.id, id)),
-      )
-      .limit(1);
-    if (existing) {
-      res.status(409).json({ error: `رقم الهاتف مسجل بالفعل للعميل: ${existing.name}` });
+  if (updates.phone !== undefined) {
+    const check = validateEgyptianPhone(updates.phone, "رقم الهاتف");
+    if (!check.ok) {
+      res.status(400).json({ error: check.error, field: "phone" });
       return;
+    }
+    updates.phone = check.value || null;
+    if (check.value) {
+      const existing = await findCustomerByPhone(check.value, id);
+      if (existing) {
+        res.status(409).json({
+          error: `رقم الهاتف مسجل بالفعل للعميل: ${existing.name}`,
+          field: "phone",
+        });
+        return;
+      }
     }
   }
 

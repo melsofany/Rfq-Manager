@@ -32,6 +32,7 @@ import {
   nonLeafCategoryNames,
 } from "../../shared/supplier-category-links";
 import { descendantIds } from "../../shared/category-tree";
+import { validateEgyptianPhone } from "../../shared/phone";
 import { sweepReviewQueues } from "../../shared/category-placeholder";
 import {
   saveSupplierItemCategoryLinks,
@@ -61,6 +62,34 @@ function toStored(cats: string | string[]): string {
       .filter(Boolean)
       .join(",");
   return String(cats).trim();
+}
+
+/**
+ * A supplier already holding this number, whatever spelling it was stored in.
+ *
+ * Rows written before the WhatsApp-number rule hold the number as the operator
+ * typed it (010…, with a plus, with spaces), so an exact string match would let
+ * the same number through twice. The three spellings of one Egyptian number are
+ * the E.164 form (+2010…), the local form (010…) and the bare national form
+ * (10…); comparing those digit strings catches all of them in one query.
+ */
+async function findSupplierByPhone(phone: string, exceptId?: number) {
+  const e164 = phone.replace(/\D/g, "");
+  const local = e164.replace(/^20/, "0");
+  const national = e164.replace(/^20/, "");
+  const rows = await db
+    .select({
+      id: suppliersTable.id,
+      name: suppliersTable.name,
+      phone: suppliersTable.phone,
+      phone2: suppliersTable.phone2,
+    })
+    .from(suppliersTable)
+    .where(
+      sql`regexp_replace(coalesce(${suppliersTable.phone}, ''), '[^0-9]', '', 'g') IN (${e164}, ${local}, ${national})
+       OR regexp_replace(coalesce(${suppliersTable.phone2}, ''), '[^0-9]', '', 'g') IN (${e164}, ${local}, ${national})`,
+    );
+  return rows.find((r) => r.id !== exceptId);
 }
 
 // بيانات السجل التجاري والضريبي والبنكية للمورد — تُعاد كاملة في كل استجابة
@@ -637,7 +666,15 @@ router.post("/suppliers/bulk", requireAuth, async (req, res): Promise<void> => {
     }
 
     const email = row.email ? String(row.email).trim() : null;
-    const phone = row.phone ? String(row.phone).trim() : null;
+    // Same rule as the single form, reported PER ROW: one bad cell must not
+    // abort the import, and it must not land a number that cannot exist either.
+    const phoneCheck = validateEgyptianPhone(row.phone, "رقم الهاتف");
+    if (!phoneCheck.ok) {
+      errors++;
+      details.push({ row: i + 1, name, status: "error", reason: phoneCheck.error });
+      continue;
+    }
+    const phone = phoneCheck.value || null;
 
     // Check duplicate email
     if (email) {
@@ -660,12 +697,7 @@ router.post("/suppliers/bulk", requireAuth, async (req, res): Promise<void> => {
 
     // Check duplicate phone
     if (phone) {
-      const cleaned = phone.replace(/\s+/g, "");
-      const [existingPhone] = await db
-        .select()
-        .from(suppliersTable)
-        .where(sql`replace(${suppliersTable.phone}, ' ', '') = ${cleaned}`)
-        .limit(1);
+      const existingPhone = await findSupplierByPhone(phone);
       if (existingPhone) {
         skipped++;
         details.push({
@@ -988,7 +1020,7 @@ router.get("/suppliers/scores", requireAuth, async (req, res): Promise<void> => 
 
 // Any authenticated employee can add a supplier
 router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
-  const { supplierId, name, contactPerson, email, phone, address } = req.body as Record<
+  const { supplierId, name, contactPerson, email, phone, phone2, address } = req.body as Record<
     string,
     string
   >;
@@ -1000,6 +1032,20 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
 
   if (!name || !category) {
     res.status(400).json({ error: "Name and category required" });
+    return;
+  }
+
+  // «رقم واتساب» / «رقم هاتف إضافي»: cleaned of the spaces, dashes, dots and
+  // parentheses operators paste in, then judged as an Egyptian number. The
+  // error names the field and the defect — the form shows it beside the input.
+  const phoneCheck = validateEgyptianPhone(phone, "رقم واتساب");
+  if (!phoneCheck.ok) {
+    res.status(400).json({ error: phoneCheck.error, field: "phone" });
+    return;
+  }
+  const phone2Check = validateEgyptianPhone(phone2, "رقم الهاتف الإضافي");
+  if (!phone2Check.ok) {
+    res.status(400).json({ error: phone2Check.error, field: "phone2" });
     return;
   }
 
@@ -1028,15 +1074,23 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
     }
   }
 
-  if (phone && phone.trim()) {
-    const cleaned = phone.trim().replace(/\s+/g, "");
-    const [existing] = await db
-      .select()
-      .from(suppliersTable)
-      .where(sql`replace(${suppliersTable.phone}, ' ', '') = ${cleaned}`)
-      .limit(1);
+  if (phoneCheck.value) {
+    const existing = await findSupplierByPhone(phoneCheck.value);
     if (existing) {
-      res.status(409).json({ error: `رقم الهاتف مسجل بالفعل للمورد: ${existing.name}` });
+      res.status(409).json({
+        error: `رقم الواتساب مسجل بالفعل للمورد: ${existing.name}`,
+        field: "phone",
+      });
+      return;
+    }
+  }
+  if (phone2Check.value) {
+    const existing = await findSupplierByPhone(phone2Check.value);
+    if (existing) {
+      res.status(409).json({
+        error: `رقم الهاتف الإضافي مسجل بالفعل للمورد: ${existing.name}`,
+        field: "phone2",
+      });
       return;
     }
   }
@@ -1048,7 +1102,8 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
       name,
       contactPerson,
       email,
-      phone,
+      phone: phoneCheck.value || null,
+      phone2: phone2Check.value || null,
       address,
       ...registration,
       category,
@@ -1121,6 +1176,7 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
     "contactPerson",
     "email",
     "phone",
+    "phone2",
     "address",
     "isActive",
     "invoiceHasVat",
@@ -1159,18 +1215,23 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
     }
   }
 
-  if (updates.phone && String(updates.phone).trim()) {
-    const cleaned = String(updates.phone).trim().replace(/\s+/g, "");
-    const [existing] = await db
-      .select()
-      .from(suppliersTable)
-      .where(
-        and(sql`replace(${suppliersTable.phone}, ' ', '') = ${cleaned}`, ne(suppliersTable.id, id)),
-      )
-      .limit(1);
-    if (existing) {
-      res.status(409).json({ error: `رقم الهاتف مسجل بالفعل للمورد: ${existing.name}` });
+  // Same cleaning and same rule as create: a number the form refuses cannot
+  // slip in through the edit form, and an edit cannot duplicate one either.
+  for (const field of ["phone", "phone2"] as const) {
+    if (updates[field] === undefined) continue;
+    const label = field === "phone" ? "رقم واتساب" : "رقم الهاتف الإضافي";
+    const check = validateEgyptianPhone(updates[field], label);
+    if (!check.ok) {
+      res.status(400).json({ error: check.error, field });
       return;
+    }
+    updates[field] = check.value || null;
+    if (check.value) {
+      const existing = await findSupplierByPhone(check.value, id);
+      if (existing) {
+        res.status(409).json({ error: `${label} مسجل بالفعل للمورد: ${existing.name}`, field });
+        return;
+      }
     }
   }
 
