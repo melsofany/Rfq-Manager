@@ -68,25 +68,92 @@ export async function saveSupplierCategoryLinks(
 ): Promise<SupplierCategoryRef[]> {
   const wanted = normalizeCategoryNames(names);
 
-  // Ensure every named category exists so the FK can resolve. `ON CONFLICT DO
-  // NOTHING` tolerates the concurrent-create race.
+  // Resolve every named category against the catalogue BEFORE writing anything.
+  //
+  // `name` is declared unique in the schema, but the live table predates that
+  // index, so `ON CONFLICT DO NOTHING` has nothing to conflict with: a name
+  // that already exists as a tree node was inserted AGAIN as a root-level twin.
+  // Every bulk import therefore left one orphan copy per category, and the
+  // supplier's link could land on the copy instead of the node it was filed
+  // under. Matching by `categoryKey` — the same rule the rest of the catalogue
+  // uses (trim, collapse spaces, fold Arabic spelling) — finds the existing row
+  // whatever spelling the caller sends, and does not depend on an index being
+  // present.
+  const resolved = new Map<string, { id: number; name: string }>();
   if (wanted.length > 0) {
-    await db
-      .insert(supplierCategoriesTable)
-      .values(wanted.map((name) => ({ name })))
-      .onConflictDoNothing();
-  }
+    const catalogue = await db
+      .select({
+        id: supplierCategoriesTable.id,
+        name: supplierCategoriesTable.name,
+        parentId: supplierCategoriesTable.parentId,
+        isActive: supplierCategoriesTable.isActive,
+        deletedAt: supplierCategoriesTable.deletedAt,
+      })
+      .from(supplierCategoriesTable);
 
-  const rows = wanted.length
-    ? await db
+    // `is_active` is NOT NULL DEFAULT true in the schema, so a missing value
+    // means live, not retired: reading it as retired would send a plain row
+    // down the restore branch.
+    const isRetired = (c: { isActive: boolean | null; deletedAt: Date | null }): boolean =>
+      c.deletedAt != null || c.isActive === false;
+    const live = catalogue.filter((c) => !isRetired(c));
+    const retired = catalogue.filter(isRetired);
+    // Several live rows can already share a key (twins from this defect, or a
+    // hand-typed variant). Prefer the node that sits in the tree over a root
+    // copy, then the oldest id, so the same input always resolves to the same
+    // row and a re-save stays a no-op.
+    const rank = (c: { parentId: number | null; id: number }): number =>
+      (c.parentId == null ? 1 : 0) * 1e9 + c.id;
+    const byKey = new Map<string, { id: number; name: string }>();
+    for (const c of [...live].sort((a, b) => rank(a) - rank(b))) {
+      const key = categoryKey(c.name);
+      if (!byKey.has(key)) byKey.set(key, c);
+    }
+
+    const missing: string[] = [];
+    for (const name of wanted) {
+      const key = categoryKey(name);
+      const hit = byKey.get(key);
+      if (hit) {
+        resolved.set(key, { id: hit.id, name: hit.name });
+        continue;
+      }
+      // A retired row with this name is the SAME trade: restoring it keeps its
+      // links, keywords and history attached. Inserting a live copy beside it
+      // would split them and re-create the twin this fix removes.
+      const dead = retired.find((c) => categoryKey(c.name) === key);
+      if (dead) {
+        await db
+          .update(supplierCategoriesTable)
+          .set({ isActive: true, deletedAt: null })
+          .where(eq(supplierCategoriesTable.id, dead.id));
+        resolved.set(key, { id: dead.id, name: dead.name });
+        continue;
+      }
+      missing.push(name);
+    }
+
+    // Only genuinely unknown names are created; the read-back covers a
+    // concurrent create so two importers cannot fork one category.
+    if (missing.length > 0) {
+      await db
+        .insert(supplierCategoriesTable)
+        .values(missing.map((name) => ({ name })))
+        .onConflictDoNothing();
+      const created = await db
         .select({ id: supplierCategoriesTable.id, name: supplierCategoriesTable.name })
         .from(supplierCategoriesTable)
-        .where(inArray(supplierCategoriesTable.name, wanted))
-    : [];
+        .where(inArray(supplierCategoriesTable.name, missing));
+      for (const row of created) {
+        const key = categoryKey(row.name);
+        if (!resolved.has(key)) resolved.set(key, row);
+      }
+    }
+  }
+
   // Preserve the caller's order (the select has no defined order).
-  const byName = new Map(rows.map((r) => [r.name.toLowerCase(), r]));
   const refs = wanted
-    .map((n) => byName.get(n.toLowerCase()))
+    .map((n) => resolved.get(categoryKey(n)))
     .filter(Boolean) as SupplierCategoryRef[];
   const wantedIds = refs.map((r) => r.id);
 
