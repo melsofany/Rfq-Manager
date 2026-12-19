@@ -7,6 +7,7 @@ import { logger } from "./shared/logger";
 import { runFullSync } from "./shared/sheet-sync";
 import { verifyMirrorSheetAccess } from "./shared/google-sheets";
 import { initDb } from "./shared/init-db";
+import { BOOT_INCOMPLETE_MESSAGE, markBootComplete, markBootFailed } from "./shared/boot-state";
 import { initItemMasterSchema } from "./shared/init-item-master";
 import { retryUnconfirmedWelcomes } from "./shared/supplier-welcome";
 import {
@@ -53,6 +54,13 @@ process.on("unhandledRejection", (reason) => {
 initDb()
   .then(async () => {
     logger.info("DB initialized successfully");
+    // The migrations are IN. Set the flag here, not at the end of this chain:
+    // the flag answers "did the migration chain run", and a later step that
+    // throws (a sender-identity check with no SMTP configured, for instance)
+    // must not make a migrated database report itself as an unmigrated one.
+    // `/api/healthz` answers 503 until this line runs.
+    markBootComplete();
+    logger.info("Boot chain complete: migrations applied");
     // Item master + UNSPSC tables: every statement is IF NOT EXISTS, so this is
     // a no-op on a database that already has them.
     await initItemMasterSchema();
@@ -151,6 +159,11 @@ initDb()
     // whole multi-statement block). Log at error level so it is visible in the
     // Render logs instead of silently leaving a column in the wrong shape.
     logger.error({ err }, "DB init FAILED — a migration did not apply");
+    markBootFailed(err);
+    // One sentence, at error level, that cannot be mistaken for a transient
+    // warning: the server is up and will serve, but nothing after the failed
+    // statement ran. `/api/healthz` answers 503 from now on.
+    logger.error(BOOT_INCOMPLETE_MESSAGE);
   })
   .finally(() => {
     const server = app.listen(port, () => {

@@ -1,6 +1,12 @@
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import express from "express";
 import request from "supertest";
+import {
+  BOOT_INCOMPLETE_MESSAGE,
+  markBootComplete,
+  markBootFailed,
+  resetBootState,
+} from "../../shared/boot-state";
 
 // ── Mock side-effectful modules before any import of the router ───────────
 vi.mock("../../shared/email", () => ({
@@ -25,15 +31,45 @@ beforeAll(async () => {
 });
 
 describe("GET /api/healthz", () => {
-  it("responds 200 with { status: 'ok' }", async () => {
+  beforeEach(() => {
+    resetBootState();
+    markBootComplete(new Date("2026-12-19T19:05:00.000Z"));
+  });
+
+  it("responds 200 with { status: 'ok' } once the boot chain finished", async () => {
     const res = await request(testApp).get("/api/healthz");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: "ok" });
+    expect(res.body).toMatchObject({ status: "ok", boot_complete: true });
+    expect(res.body.boot_completed_at).toBe("2026-12-19T19:05:00.000Z");
   });
 
   it("returns JSON content-type", async () => {
     const res = await request(testApp).get("/api/healthz");
     expect(res.headers["content-type"]).toMatch(/application\/json/);
+  });
+
+  // The 2026-12-19 outage: initDb threw, the chain was abandoned, and the server
+  // listened anyway. A health check that says 200 through that is worse than no
+  // health check at all, so an unfinished boot must answer 503 and say why.
+  it("answers 503 with the boot-incomplete sentence while initDb has not finished", async () => {
+    resetBootState();
+    const res = await request(testApp).get("/api/healthz");
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({
+      status: "boot_incomplete",
+      boot_complete: false,
+      boot_failed: false,
+      error: BOOT_INCOMPLETE_MESSAGE,
+    });
+  });
+
+  it("answers 503 and carries the failure reason when initDb threw", async () => {
+    resetBootState();
+    markBootFailed(new Error("more than one row returned by a subquery used as an expression"));
+    const res = await request(testApp).get("/api/healthz");
+    expect(res.status).toBe(503);
+    expect(res.body.boot_failed).toBe(true);
+    expect(res.body.boot_error).toContain("more than one row");
   });
 });
 

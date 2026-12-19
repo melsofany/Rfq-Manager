@@ -289,11 +289,50 @@ router.post("/item-categories", async (req, res): Promise<void> => {
   }
   // Compare by the normalised key, not the exact text: «كهرباء» and «كهرباء »
   // or an alef/yaa spelling variant are the same category.
+  // A name is unique only among LIVE rows (the unique index is partial), so a
+  // create that matches a soft-deleted row is not a clash: it is the same
+  // category coming back. Inserting beside it leaves two rows sharing one name
+  // and makes every name-keyed lookup ambiguous, which is exactly how the second
+  // «كهرباء» row appeared and how the 2026-12-19 boot broke. Revive the existing
+  // row instead: its children, links, keywords and audit trail are all still on
+  // it, so nothing has to be re-created and nothing is duplicated.
   const sameKey = await db
-    .select({ id: itemCategoriesTable.id, name: itemCategoriesTable.name })
+    .select({
+      id: itemCategoriesTable.id,
+      name: itemCategoriesTable.name,
+      deletedAt: itemCategoriesTable.deletedAt,
+    })
     .from(itemCategoriesTable);
-  if (findCategoryClash(sameKey, trimmed, undefined, parentId ? Number(parentId) : null)) {
-    res.status(409).json({ error: "التصنيف موجود بالفعل" });
+  const clash = findCategoryClash(sameKey, trimmed, undefined, parentId ? Number(parentId) : null);
+  if (clash) {
+    if (clash.deletedAt == null) {
+      res.status(409).json({ error: "التصنيف موجود بالفعل" });
+      return;
+    }
+    const [revived] = await db
+      .update(itemCategoriesTable)
+      .set({
+        name: trimmed,
+        code: code?.trim() || null,
+        sortOrder: Number.isFinite(sortOrder) ? Number(sortOrder) : 0,
+        kind: kindValue,
+        parentId: kindValue === "subcategory" ? Number(parentId) : null,
+        isActive: true,
+        deletedAt: null,
+      })
+      .where(eq(itemCategoriesTable.id, clash.id))
+      .returning();
+    const revivedAliases = await saveAliases(revived.id, aliases);
+    await db.insert(auditLogTable).values({
+      action: "item_category.revived",
+      entityType: "item_category",
+      entityId: revived.id,
+      employeeId: req.session.employeeId,
+      description: `Item category revived from a soft delete: ${revived.name} (${kindValue})`,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent"),
+    });
+    res.status(200).json(serializeCategory(revived, revivedAliases));
     return;
   }
   const [row] = await db

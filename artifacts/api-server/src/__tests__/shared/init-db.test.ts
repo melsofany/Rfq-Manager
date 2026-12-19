@@ -308,9 +308,28 @@ describe("init-db migrations", () => {
       );
       expect(literal, `${tbl} merge statement must exist`).toBeDefined();
       expect(literal!, `${tbl} merge must COALESCE`).toContain(
-        "COALESCE((SELECT id FROM item_categories WHERE name = 'كهرباء'), category_id)",
+        'COALESCE(${categoryIdByName("كهرباء")}, category_id)',
       );
     }
+  });
+
+  it("resolves a category name to ONE row, so a duplicate name cannot raise 21000", () => {
+    // Two rows can share a name: the unique index is partial (WHERE deleted_at
+    // IS NULL), so a retired row and a live row coexist, and a soft-deleted row
+    // can be re-created beside it. Measured live on 2026-12-19: two rows named
+    // «كهرباء», which made a bare scalar subquery return two rows; Postgres
+    // raised 21000 and the whole boot chain was abandoned. Every name lookup in
+    // this file must be the one-row expression `categoryIdByName`.
+    const nameLookups = sqlLiterals(source).filter((b) =>
+      /\(\s*SELECT\s+(id|p\.id)\s+FROM\s+item_categories[^)]*WHERE\s+(p\.)?name\s*=/.test(b),
+    );
+    expect(nameLookups).toEqual([]);
+    expect(source).toContain(
+      "ORDER BY (ic.deleted_at IS NULL AND ic.is_active) DESC, ic.id ASC LIMIT 1",
+    );
+    // The expression must not be wrapped in a try/catch: a swallowed 21000
+    // leaves the merge half-applied and hides the duplicate that caused it.
+    expect(source).toContain("function categoryIdByName(name: string): string {");
   });
 
   it("rewrites `suppliers.category` free text for the merged spellings", () => {
