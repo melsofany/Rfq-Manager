@@ -28,6 +28,7 @@ import { eq, and, asc, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { isUniqueViolation } from "../../shared/pg-errors";
 import { rewriteSupplierCategoryName } from "../../shared/category-rename";
+import { loadCategoryPaths } from "../../shared/category-path";
 import { mergeItemCategories } from "../../shared/category-merge";
 import { canonicalCategoryName, findCategoryClash } from "../../shared/category-tree";
 import { findActiveTwin } from "../../shared/category-dedupe";
@@ -278,12 +279,80 @@ router.get("/item-categories", requireAuth, async (req, res): Promise<void> => {
     if (child === 0) continue;
     supplierCount.set(c.parentId, (supplierCount.get(c.parentId) ?? 0) + child);
   }
+  // «القطاع / العيلة / الفرع» — the whole path, so a caller never shows a leaf
+  // name without where it sits.
+  const paths = await loadCategoryPaths();
   res.json(
     rows.map((c) => ({
       ...serializeCategory(c, aliases.get(c.id) ?? []),
       supplierCount: supplierCount.get(c.id) ?? 0,
+      path: paths.get(c.id) ?? c.name,
     })),
   );
+});
+
+// GET /item-categories/tree — the three levels in one payload for the picker:
+// segment (grouping only, never assignable) → family (assignable) → branch
+// (assignable, beats its family). Active rows only.
+router.get("/item-categories/tree", requireAuth, async (_req, res): Promise<void> => {
+  const rows = await db
+    .select()
+    .from(itemCategoriesTable)
+    .where(
+      and(
+        eq(itemCategoriesTable.isActive, true),
+        inArray(itemCategoriesTable.kind, ["segment", "functional", "subcategory"]),
+      ),
+    )
+    .orderBy(asc(itemCategoriesTable.sortOrder), asc(itemCategoriesTable.name));
+  const linkCounts = await db
+    .select({
+      categoryId: supplierItemCategoryLinksTable.categoryId,
+      suppliers: sql<number>`count(distinct ${supplierItemCategoryLinksTable.supplierId})::int`,
+    })
+    .from(supplierItemCategoryLinksTable)
+    .groupBy(supplierItemCategoryLinksTable.categoryId);
+  const direct = new Map<number, number>();
+  for (const r of linkCounts) direct.set(r.categoryId, Number(r.suppliers) || 0);
+
+  const byParent = new Map<number | null, typeof rows>();
+  for (const r of rows) {
+    const key = r.parentId ?? null;
+    const list = byParent.get(key);
+    if (list) list.push(r);
+    else byParent.set(key, [r]);
+  }
+  const leafCount = (id: number) =>
+    (byParent.get(id) ?? []).reduce((sum, child) => sum + (direct.get(child.id) ?? 0), 0);
+
+  const segments = rows
+    .filter((r) => (r.kind ?? "functional") === "segment")
+    .map((segment) => ({
+      id: segment.id,
+      name: segment.name,
+      code: segment.code,
+      families: (byParent.get(segment.id) ?? [])
+        .filter((f) => (f.kind ?? "functional") === "functional")
+        .map((family) => ({
+          id: family.id,
+          name: family.name,
+          code: family.code,
+          kind: "functional" as const,
+          isActive: family.isActive,
+          supplierCount: (direct.get(family.id) ?? 0) + leafCount(family.id),
+          branches: (byParent.get(family.id) ?? [])
+            .filter((b) => (b.kind ?? "functional") !== "segment")
+            .map((branch) => ({
+              id: branch.id,
+              name: branch.name,
+              code: branch.code,
+              kind: branch.kind,
+              isActive: branch.isActive,
+              supplierCount: direct.get(branch.id) ?? 0,
+            })),
+        })),
+    }));
+  res.json({ segments });
 });
 
 router.post("/item-categories", async (req, res): Promise<void> => {
