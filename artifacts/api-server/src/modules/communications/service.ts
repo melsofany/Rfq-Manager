@@ -85,6 +85,14 @@ const TEMPLATE_SUPPLIER_GREETING_PRELIMINARY =
 const TEMPLATE_LANG = process.env.WHATSAPP_TEMPLATE_LANG || "ar";
 
 /**
+ * The approved welcome template the create flow sends. Read from config so a
+ * new approved template is a configuration change, not a code change.
+ */
+export function supplierGreetingTemplateName(): string {
+  return TEMPLATE_SUPPLIER_GREETING;
+}
+
+/**
  * Body of `supplier_registration_ar`. Exported so the operator's required
  * wording is directly testable — it must open with «يسرنا بأن نبلغكم…» and close
  * with «حتى يتسنى لنا سداد مستحقاتكم المالية», and it must carry the URL button
