@@ -1085,12 +1085,38 @@ router.get("/rfq/:id/items", requireAuth, async (req, res): Promise<void> => {
       lineItem: i.lineItem,
       partNo: i.partNo,
       description: i.description,
+      notes: i.notes,
       descriptionTranslation: translationByPart.get(normalizePart(i.partNo)) ?? null,
       uom: i.uom,
       qty: i.qty ? parseFloat(i.qty) : null,
       referencePrice: i.referencePrice ? parseFloat(i.referencePrice) : null,
     })),
   );
+});
+
+/**
+ * PATCH /rfq/items/:id/notes — the note the buyer writes against ONE line.
+ * Empty clears it. The note belongs to the line, never to the RFQ.
+ */
+router.patch("/rfq/items/:id/notes", requireAuth, async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = parseInt(raw, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid RFQ item id — expected a number" });
+    return;
+  }
+  const body = req.body as { notes?: unknown };
+  const notes = typeof body.notes === "string" ? body.notes.trim() : "";
+  const [updated] = await db
+    .update(rfqItemsTable)
+    .set({ notes: notes.length ? notes : null })
+    .where(eq(rfqItemsTable.id, id))
+    .returning({ id: rfqItemsTable.id, notes: rfqItemsTable.notes });
+  if (!updated) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.json({ id: updated.id, notes: updated.notes });
 });
 
 router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
