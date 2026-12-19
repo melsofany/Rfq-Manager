@@ -860,13 +860,20 @@ function SheetViewTab() {
                                   : "inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
                               }
                             >
-                              {c.categoryName ?? "غير مصنّف"}
+                              {c.categoryPath
+                                ? c.categoryPath.split(" / ").slice(-2).join(" / ")
+                                : (c.categoryName ?? "غير مصنّف")}
                             </span>
                           ))}
                         </span>
                       ) : r.categoryName ? (
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
-                          {r.categoryName}
+                        <span
+                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
+                          title={r.categoryPath ?? r.categoryName ?? undefined}
+                        >
+                          {r.categoryPath
+                            ? r.categoryPath.split(" / ").slice(-2).join(" / ")
+                            : r.categoryName}
                         </span>
                       ) : (
                         <span className="text-amber-600 dark:text-amber-400">غير مصنّف</span>
