@@ -1049,6 +1049,9 @@ export default function RfqDetailPage() {
                           UOM
                         </th>
                         <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium text-right">
+                          ملاحظة
+                        </th>
+                        <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium text-right">
                           Ref. Price
                         </th>
                       </tr>
@@ -1069,6 +1072,23 @@ export default function RfqDetailPage() {
                                 {item.descriptionTranslation}
                               </div>
                             ) : null}
+                          </td>
+                          <td className="px-4 py-3">
+                            <input
+                              defaultValue={item.notes ?? ""}
+                              placeholder="ملاحظة"
+                              className="w-full min-w-[130px] rounded border border-border bg-background px-1.5 py-1 text-xs"
+                              onBlur={async (e) => {
+                                const notes = e.target.value.trim();
+                                if ((item.notes ?? "") === notes) return;
+                                await fetch(`/api/rfq/items/${item.id}/notes`, {
+                                  method: "PATCH",
+                                  headers: { "Content-Type": "application/json" },
+                                  credentials: "include",
+                                  body: JSON.stringify({ notes }),
+                                });
+                              }}
+                            />
                           </td>
                           <td className="px-4 py-3 text-center text-foreground text-sm">
                             {item.qty ?? "-"}
