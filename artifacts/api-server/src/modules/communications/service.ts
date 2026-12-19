@@ -17,6 +17,7 @@ import {
   ListSection,
   Row,
   Document as WADocument,
+  Image as WAImage,
 } from "whatsapp-api-js/messages";
 import { logger } from "../../shared/logger";
 import { generateRfqPdf } from "../rfq/rfq-pdf";
@@ -29,7 +30,7 @@ import {
   SUPPLIER_GREETING_BODY_PRELIMINARY,
   SUPPLIER_GREETING_BODY_REGISTERED,
 } from "../../shared/supplier-greeting";
-import { loadSupplierGuide } from "../../shared/supplier-guide";
+import { loadSupplierGuide, loadSupplierGuideCover } from "../../shared/supplier-guide";
 
 // ─── Official WhatsApp Business (Meta) Cloud API client ──────────────────────
 // This module is built on top of the open-source "whatsapp-api-js" library
@@ -83,6 +84,27 @@ const TEMPLATE_SUPPLIER_GREETING =
 const TEMPLATE_SUPPLIER_GREETING_PRELIMINARY =
   process.env.WHATSAPP_TEMPLATE_SUPPLIER_GREETING_PRELIMINARY || "supplier_greeting_preliminary_ar";
 const TEMPLATE_LANG = process.env.WHATSAPP_TEMPLATE_LANG || "ar";
+/**
+ * The cover image that follows the greeting, so the supplier sees a picture in
+ * the thread rather than a bare PDF icon. WhatsApp does not preview a PDF: a
+ * document message is a file bubble you have to tap. This template carries the
+ * cover as its IMAGE header, which IS rendered inline.
+ *
+ * It has to be its own template because the customer-service window is closed
+ * until the supplier replies, and outside that window only pre-approved
+ * templates may be sent.
+ */
+const TEMPLATE_SUPPLIER_GREETING_GUIDE_IMAGE =
+  process.env.WHATSAPP_TEMPLATE_SUPPLIER_GREETING_GUIDE_IMAGE || "supplier_greeting_guide_image_ar";
+
+/** Body of the cover template. No variables — one fixed line. */
+export const SUPPLIER_GREETING_GUIDE_IMAGE_BODY =
+  "دي أول صفحة من دليل التسعير — الملف كامل في الرسالة اللي فوق.";
+
+/** The cover template's name, read from config so it can be swapped. */
+export function supplierGuideImageTemplateName(): string {
+  return TEMPLATE_SUPPLIER_GREETING_GUIDE_IMAGE;
+}
 
 /**
  * The approved welcome template the create flow sends. Read from config so a
@@ -515,6 +537,94 @@ async function provisionGreetingTemplate(name: string, body: string): Promise<vo
 /** الترحيب بمورد مسجَّل — carries the pricing guide as its document header. */
 export async function ensureSupplierGreetingTemplate(): Promise<void> {
   await provisionGreetingTemplate(TEMPLATE_SUPPLIER_GREETING, SUPPLIER_GREETING_BODY_REGISTERED);
+}
+
+/**
+ * The cover template: an IMAGE header (the guide's cover) and one fixed line.
+ *
+ * Submitted once, like the other templates — Meta reviews it. Until it is
+ * approved, a send fails with a template error the caller swallows: the greeting
+ * must still go out, and the operator must never see an error for a message he
+ * did not ask for.
+ */
+export async function ensureSupplierGreetingGuideImageTemplate(): Promise<void> {
+  const name = TEMPLATE_SUPPLIER_GREETING_GUIDE_IMAGE;
+  if (!TOKEN || !BUSINESS_ACCOUNT_ID) {
+    logger.warn(
+      { template: name },
+      "WhatsApp guide-cover template skipped: missing token or WABA id",
+    );
+    return;
+  }
+  const base = `https://graph.facebook.com/v22.0/${BUSINESS_ACCOUNT_ID}/message_templates`;
+  const existing = await fetch(`${base}?name=${encodeURIComponent(name)}`, {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+  });
+  if (!existing.ok)
+    throw new Error(`Template lookup failed: ${existing.status} ${await existing.text()}`);
+  const found = (await existing.json()) as { data?: Array<{ name?: string; status?: string }> };
+  if (found.data?.some((t) => t.name === name)) {
+    logger.info({ template: name }, "WhatsApp guide-cover template already exists");
+    return;
+  }
+  const cover = loadSupplierGuideCover();
+  if (!APP_ID || !cover) {
+    logger.warn(
+      { template: name, hasAppId: Boolean(APP_ID), hasCover: Boolean(cover) },
+      "WhatsApp guide-cover template NOT created: an IMAGE header needs WHATSAPP_APP_ID and the bundled supplier-guide-cover.jpg",
+    );
+    return;
+  }
+  const handle = await uploadTemplateHeaderSample(cover, "supplier-guide-cover.jpg");
+  const response = await fetch(base, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name,
+      language: TEMPLATE_LANG,
+      category: "UTILITY",
+      components: [
+        { type: "HEADER", format: "IMAGE", example: { header_handle: [handle] } },
+        { type: "BODY", text: SUPPLIER_GREETING_GUIDE_IMAGE_BODY },
+      ],
+    }),
+  });
+  if (!response.ok)
+    throw new Error(`Template creation failed: ${response.status} ${await response.text()}`);
+  logger.info({ template: name }, "WhatsApp guide-cover template submitted to Meta");
+}
+
+/**
+ * The cover, right after the greeting. Returns the message id, or null when the
+ * template is not approved yet — a null here is not a failure, it is the normal
+ * state until Meta reviews it.
+ */
+export async function sendSupplierGuideImageWhatsApp(opts: {
+  phone: string;
+}): Promise<string | null> {
+  requireConfigured();
+  const to = normalizePhone(opts.phone);
+  const cover = loadSupplierGuideCover();
+  if (!cover) {
+    logger.warn({ to }, "Guide cover: the bundled image is missing, so no cover is sent");
+    return null;
+  }
+  try {
+    const mediaId = await uploadWhatsAppMedia(cover, "supplier-guide-cover.jpg", "image/jpeg");
+    const template = new Template(
+      TEMPLATE_SUPPLIER_GREETING_GUIDE_IMAGE,
+      new Language(TEMPLATE_LANG),
+      new HeaderComponent(new HeaderParameter(new WAImage(mediaId, true))),
+    );
+    const waId = await sendTemplate(to, template, "[دليل التسعير — صورة]");
+    logger.info({ to, waId }, "Guide cover sent after the welcome");
+    return waId || null;
+  } catch (err) {
+    // Not approved yet (132001/132000), or any other provider answer: the
+    // supplier already has the guide as a document, so this is skipped quietly.
+    logger.info({ to, err }, "Guide cover skipped — the image template is not usable yet");
+    return null;
+  }
 }
 
 /** الترحيب بمورد مبدئي — same shape, different wording. */

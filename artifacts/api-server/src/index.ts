@@ -18,6 +18,7 @@ import {
   ensureSupplierReviewTemplates,
   ensureSupplierRegistrationMismatchTemplate,
   ensureSupplierGreetingTemplate,
+  ensureSupplierGreetingGuideImageTemplate,
   ensureSupplierGreetingPreliminaryTemplate,
   ensureQuotationTemplate,
 } from "./modules/communications/service";
@@ -133,6 +134,7 @@ initDb()
       ["supplier_registration_mismatch", ensureSupplierRegistrationMismatchTemplate],
       ["supplier_greeting", ensureSupplierGreetingTemplate],
       ["supplier_greeting_preliminary", ensureSupplierGreetingPreliminaryTemplate],
+      ["supplier_greeting_guide_image", ensureSupplierGreetingGuideImageTemplate],
       ["quotation", ensureQuotationTemplate],
       ["supplier_review", ensureSupplierReviewTemplates],
     ] as const) {
