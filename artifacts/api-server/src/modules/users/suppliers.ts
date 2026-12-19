@@ -6,6 +6,7 @@ import { parseSupplierNoteInput } from "../../shared/supplier-notes";
 import {
   db,
   suppliersTable,
+  supplierWhatsappWelcomesTable,
   sentLogTable,
   offersTable,
   offerItemsTable,
@@ -33,7 +34,12 @@ import {
 } from "../../shared/supplier-category-links";
 import { descendantIds } from "../../shared/category-tree";
 import { validateEgyptianPhone } from "../../shared/phone";
-import { logWelcome, sendSupplierWelcome, type WelcomeResult } from "../../shared/supplier-welcome";
+import {
+  findRecentWelcome,
+  logWelcome,
+  sendSupplierWelcome,
+  type WelcomeResult,
+} from "../../shared/supplier-welcome";
 import { sweepReviewQueues } from "../../shared/category-placeholder";
 import {
   saveSupplierItemCategoryLinks,
@@ -1023,6 +1029,65 @@ router.get("/suppliers/scores", requireAuth, async (req, res): Promise<void> => 
   res.json(scores);
 });
 
+/**
+ * Verify a WhatsApp number the moment it is typed.
+ *
+ * The operator's rule: the check happens before the save, not on it. This sends
+ * the approved welcome (supplier_greeting_ar) to the number and answers with the
+ * provider's verdict:
+ *   verified          the provider accepted the message — the number is on WhatsApp
+ *   not_on_whatsapp   131026 — the only answer that must block the save
+ *   unconfirmed       anything else (network, 429, timeout, template) — the save
+ *                     is allowed, the record says «لسه ما اتأكدش»
+ * One send per distinct number: a number already welcomed in the last 30 minutes
+ * returns that row instead of sending a second welcome.
+ */
+router.post("/suppliers/whatsapp-check", requireAuth, async (req, res): Promise<void> => {
+  const check = validateEgyptianPhone(req.body?.phone, "رقم واتساب");
+  if (!check.ok) {
+    res.status(400).json({ error: check.error, field: "phone" });
+    return;
+  }
+  if (!check.value) {
+    res.status(400).json({ error: "رقم واتساب مطلوب", field: "phone" });
+    return;
+  }
+
+  const recent = await findRecentWelcome(check.value);
+  if (recent) {
+    res.json({
+      phone: check.value,
+      status:
+        recent.status === "delivered" || recent.status === "sent"
+          ? "verified"
+          : recent.status === "not_on_whatsapp"
+            ? "not_on_whatsapp"
+            : "unconfirmed",
+      waMessageId: recent.waMessageId,
+      reused: true,
+    });
+    return;
+  }
+
+  const result = await sendSupplierWelcome({
+    phone: check.value,
+    name: String(req.body?.name ?? "").trim() || "عميلنا العزيز",
+  });
+  await logWelcome({ supplierId: null, phone: check.value, result });
+  res.json({
+    phone: check.value,
+    status:
+      result.status === "sent"
+        ? "verified"
+        : result.status === "not_on_whatsapp"
+          ? "not_on_whatsapp"
+          : "unconfirmed",
+    waMessageId: result.waMessageId,
+    errorCode: result.errorCode,
+    reused: false,
+  });
+});
+
 // Any authenticated employee can add a supplier
 router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
   const { supplierId, name, contactPerson, email, phone, phone2, address } = req.body as Record<
@@ -1105,7 +1170,26 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
   // already saved a row is not a refusal. Any OTHER failure keeps the supplier,
   // marked «لسه ما اتأكدش» — a transient WhatsApp fault must not lose a supplier.
   let welcome: WelcomeResult | null = null;
-  if (phoneCheck.value) {
+  // The form already verified this number (that is what enabled the save), so a
+  // recent welcome for it is linked to the new supplier, never sent twice.
+  const recentWelcome = phoneCheck.value ? await findRecentWelcome(phoneCheck.value) : null;
+  if (recentWelcome) {
+    if (recentWelcome.status === "not_on_whatsapp") {
+      res.status(422).json({
+        error: `الرقم ${phoneCheck.value} مالوش حساب واتساب — صحّح الرقم أو اكتب رقم تاني، والمورد ما اتسجلش.`,
+        field: "phone",
+        whatsapp: "not_on_whatsapp",
+      });
+      return;
+    }
+    welcome = {
+      status: recentWelcome.status === "delivered" ? "delivered" : "sent",
+      waMessageId: recentWelcome.waMessageId,
+      errorCode: null,
+      errorDetail: null,
+      templateName: recentWelcome.templateName,
+    };
+  } else if (phoneCheck.value) {
     welcome = await sendSupplierWelcome({
       phone: phoneCheck.value,
       name: contactPerson?.trim() || name,
@@ -1140,7 +1224,14 @@ router.post("/suppliers", requireAuth, async (req, res): Promise<void> => {
   // One row per welcome: the provider's message id and its state, so the record
   // can say whether the number is really on WhatsApp.
   if (welcome && phoneCheck.value) {
-    await logWelcome({ supplierId: supplier.id, phone: phoneCheck.value, result: welcome });
+    if (recentWelcome) {
+      await db
+        .update(supplierWhatsappWelcomesTable)
+        .set({ supplierId: supplier.id })
+        .where(eq(supplierWhatsappWelcomesTable.id, recentWelcome.id));
+    } else {
+      await logWelcome({ supplierId: supplier.id, phone: phoneCheck.value, result: welcome });
+    }
   }
 
   // Seed the LINK table from the categories just stored.
