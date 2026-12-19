@@ -24,6 +24,8 @@ interface ItemRow {
   lineItem: string;
   partNo: string;
   description: string;
+  /** Stored Arabic translation, drawn under the description; never replaces it. */
+  descriptionTranslation?: string | null;
   uom: string;
   qty: string;
   referencePrice: string;
@@ -250,6 +252,8 @@ export default function NewRfqPage() {
           lineItem: String(item.lineItem ?? ""),
           partNo: String(item.partNo ?? ""),
           description: String(item.description ?? ""),
+          descriptionTranslation:
+            item.descriptionTranslation != null ? String(item.descriptionTranslation) : null,
           uom: String(item.uom ?? ""),
           qty: item.qty != null ? String(item.qty) : "",
           referencePrice: item.referencePrice != null ? String(item.referencePrice) : "",
@@ -495,7 +499,17 @@ export default function NewRfqPage() {
                           <td className="px-3 py-2 text-muted-foreground">{idx + 1}</td>
                           <td className="px-3 py-2 font-mono">{item.lineItem || "-"}</td>
                           <td className="px-3 py-2 font-mono">{item.partNo || "-"}</td>
-                          <td className="px-3 py-2 text-foreground">{item.description}</td>
+                          <td className="px-3 py-2 text-foreground">
+                            <div>{item.description}</div>
+                            {item.descriptionTranslation && (
+                              <div
+                                className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
+                                dir="auto"
+                              >
+                                {item.descriptionTranslation}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-3 py-2 text-muted-foreground">{item.uom || "-"}</td>
                           <td className="px-3 py-2 text-right">{item.qty || "-"}</td>
                           <td className="px-3 py-2 text-right">{item.referencePrice || "-"}</td>
