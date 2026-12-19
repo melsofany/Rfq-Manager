@@ -25,6 +25,19 @@ export interface CategoryNode {
   parentId?: number | null;
 }
 
+/** The placeholder a grouping category's unresolved suppliers sit in. */
+export const REVIEW_PLACEHOLDER_NAME = "يحتاج للمراجعة";
+
+/**
+ * True for the «يحتاج للمراجعة» placeholder. It is a working state, never a
+ * trade: it must not be offered as a leaf's child, and it must not make its
+ * host a grouping category. Defined HERE, with the tree rules, so the tree
+ * helpers and the placeholder module cannot drift apart.
+ */
+export function isReviewPlaceholder(name: string | null | undefined): boolean {
+  return categoryKey(name) === categoryKey(REVIEW_PLACEHOLDER_NAME);
+}
+
 /** Arabic spelling folds: hamza/alef, taa marbuta, yaa, harakat, tatweel. */
 const ARABIC_FOLD: Array<[RegExp, string]> = [
   [/[\u0622\u0623\u0625\u0671]/g, "\u0627"], // آ أ إ ٱ → ا
@@ -180,7 +193,16 @@ export function categoryPath(nodes: CategoryNode[], id: number): string[] {
  */
 export function isLeaf(nodes: CategoryNode[], id: number, liveIds?: Set<number>): boolean {
   return !nodes.some(
-    (n) => n.parentId === id && (liveIds == null || (liveIds.has(n.id) && n.id !== id)),
+    (n) =>
+      n.parentId === id &&
+      (liveIds == null || (liveIds.has(n.id) && n.id !== id)) &&
+      // A «يحتاج للمراجعة» placeholder is a WORKING STATE, not a sub-trade: it
+      // must not turn the category it hangs under into a grouping category.
+      // Without this the live catalogue looped: a placeholder under a leaf made
+      // that leaf look like a parent, the sweep moved the leaf's suppliers into
+      // the placeholder, and the placeholder could never empty — so every boot
+      // re-filed suppliers that had just been placed.
+      !isReviewPlaceholder(n.name),
   );
 }
 

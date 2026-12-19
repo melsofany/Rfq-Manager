@@ -22,17 +22,15 @@ import {
   suppliersTable,
 } from "@workspace/db";
 import {
+  REVIEW_PLACEHOLDER_NAME,
   categoryKey,
+  isReviewPlaceholder,
   nonLeafHolders,
   redundantParentLinks,
   type CategoryNode,
 } from "./category-tree";
 
-export const REVIEW_PLACEHOLDER_NAME = "يحتاج للمراجعة";
-
-export function isReviewPlaceholder(name: string | null | undefined): boolean {
-  return categoryKey(name) === categoryKey(REVIEW_PLACEHOLDER_NAME);
-}
+export { REVIEW_PLACEHOLDER_NAME, isReviewPlaceholder } from "./category-tree";
 
 /**
  * The ACTIVE placeholder leaves that hold no supplier. These are the ones that
