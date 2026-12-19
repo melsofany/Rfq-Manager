@@ -8,8 +8,9 @@ import {
   suppliersTable,
   offersTable,
   offerItemsTable,
+  itemMasterTable,
 } from "@workspace/db";
-import { eq, ilike, or, inArray, sql } from "drizzle-orm";
+import { and, eq, ilike, or, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { guardFor } from "../../shared/permissions";
 
@@ -83,6 +84,38 @@ router.get("/items/search", requireAuth, async (req, res): Promise<void> => {
           .innerJoin(suppliersTable, eq(offersTable.supplierId, suppliersTable.id))
           .where(inArray(offerItemsTable.rfqItemId, rfqItemIds))
       : [];
+
+  // The Arabic translation of each line's description, taken from the item
+  // master row the line's part number points at. `item_master.part_no` is
+  // stored normalised (lower-case alphanumerics), so the same normalisation is
+  // applied here — this is an identity link on the part number, never a match
+  // on wording. A line whose part number has no item master row simply has no
+  // translation and renders as it does today.
+  const normalizePart = (v: string | null | undefined) =>
+    (v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const wantedParts = [
+    ...new Set(matchingItems.map((r) => normalizePart(r.item.partNo)).filter((v) => v.length >= 3)),
+  ];
+  const translationByPart = new Map<string, string>();
+  if (wantedParts.length) {
+    try {
+      const trRows = await db
+        .select({
+          partNo: itemMasterTable.partNo,
+          t: itemMasterTable.descriptionTranslation,
+        })
+        .from(itemMasterTable)
+        .where(
+          and(eq(itemMasterTable.status, "active"), inArray(itemMasterTable.partNo, wantedParts)),
+        );
+      for (const row of trRows) {
+        const t = (row.t ?? "").trim();
+        if (t && row.partNo) translationByPart.set(row.partNo, t);
+      }
+    } catch {
+      // Best-effort: the register must render even if this lookup fails.
+    }
+  }
 
   // Build lookup maps
   // sentLogByRfqId: rfqId -> sentLog[]
@@ -194,6 +227,7 @@ router.get("/items/search", requireAuth, async (req, res): Promise<void> => {
       lineItem: r.item.lineItem ?? null,
       partNo: r.item.partNo ?? null,
       description: r.item.description,
+      descriptionTranslation: translationByPart.get(normalizePart(r.item.partNo)) ?? null,
       uom: r.item.uom ?? null,
       qty: r.item.qty != null ? parseFloat(r.item.qty) : null,
       referencePrice: r.item.referencePrice != null ? parseFloat(r.item.referencePrice) : null,
