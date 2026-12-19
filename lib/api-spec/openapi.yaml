@@ -2061,6 +2061,11 @@ components:
           type: ["string", "null"]
         phone2:
           type: ["string", "null"]
+        whatsappVerified:
+          type: ["string", "null"]
+          description: verified | unconfirmed | not_on_whatsapp — the WhatsApp check on phone
+        whatsappVerifiedAt:
+          type: ["string", "null"]
         address:
           type: ["string", "null"]
         commercialRegister:
