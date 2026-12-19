@@ -59,7 +59,11 @@ interface CategoryRow {
   parentId: number | null;
 }
 
-function serialize(row: typeof supplierCategoriesTable.$inferSelect, supplierCount = 0) {
+function serialize(
+  row: typeof supplierCategoriesTable.$inferSelect,
+  supplierCount = 0,
+  isBrand = false,
+) {
   return {
     id: row.id,
     name: row.name,
@@ -68,7 +72,26 @@ function serialize(row: typeof supplierCategoriesTable.$inferSelect, supplierCou
     deletedAt: row.deletedAt ?? null,
     sortOrder: row.sortOrder,
     supplierCount,
+    // A manufacturer, not a trade. Declared on the ITEM side (see
+    // `loadBrandKeys`), so a picker can mark it without a second request.
+    isBrand,
   };
+}
+
+/**
+ * The categories the ITEM tree declares a brand (`item_categories.kind =
+ * 'brand'`), as `categoryKey`s.
+ *
+ * `supplier_categories` has no `kind` column, and the two trees are mirrors
+ * with the same names, so a name match by `categoryKey` is the honest join. A
+ * category the item side does not call a brand is a trade.
+ */
+async function loadBrandKeys(): Promise<Set<string>> {
+  const rows = await db
+    .select({ name: itemCategoriesTable.name })
+    .from(itemCategoriesTable)
+    .where(and(eq(itemCategoriesTable.kind, "brand"), eq(itemCategoriesTable.isActive, true)));
+  return new Set(rows.map((r) => categoryKey(r.name)));
 }
 
 /** Supplier counts per category, batched (one query, no N+1). */
@@ -91,7 +114,10 @@ router.get("/categories", requireAuth, async (req, res): Promise<void> => {
     .where(includeDeleted ? undefined : eq(supplierCategoriesTable.isActive, true))
     .orderBy(asc(supplierCategoriesTable.sortOrder), asc(supplierCategoriesTable.name));
   const counts = await loadSupplierCounts();
-  res.json(rows.map((r) => serialize(r, counts.get(r.id) ?? 0)));
+  const brandKeys = await loadBrandKeys();
+  res.json(
+    rows.map((r) => serialize(r, counts.get(r.id) ?? 0, brandKeys.has(categoryKey(r.name)))),
+  );
 });
 
 /**
@@ -273,11 +299,7 @@ router.get("/categories/supplier-tree", requireAuth, async (_req, res): Promise<
   // supplier tree has no kind column, and the two trees are mirrors with the
   // same names. Matching by `categoryKey` is the honest join; a leaf the item
   // side does not call a brand is shown as a trade.
-  const brandRows = await db
-    .select({ name: itemCategoriesTable.name })
-    .from(itemCategoriesTable)
-    .where(and(eq(itemCategoriesTable.kind, "brand"), eq(itemCategoriesTable.isActive, true)));
-  const brandKeys = new Set(brandRows.map((r) => categoryKey(r.name)));
+  const brandKeys = await loadBrandKeys();
 
   res.json(
     buildSupplierTree({
