@@ -967,6 +967,7 @@ router.get("/items/analysis/search", requireAuth, async (req, res): Promise<void
       partNos: c.partNos,
       lineItems: c.lineItems,
       description: c.description,
+      descriptionTranslation: translationFor(c.partNos, trByPart),
       uom: c.uom,
       categoryName: c.categoryId != null ? (categories.get(c.categoryId) ?? null) : null,
       requestCount: c.requestCount,
@@ -977,6 +978,8 @@ router.get("/items/analysis/search", requireAuth, async (req, res): Promise<void
       poIssuedCount: new Set(pointsForCluster(c, prices).flatMap((p) => p.poNos)).size,
       ...(statsByKey.get(c.key) ?? computePriceStats([])),
     }));
+
+  const trByPart = await loadTranslationsByPart(clusters.flatMap((c) => c.partNos));
 
   res.json({
     query: q,
@@ -1062,11 +1065,14 @@ router.get("/items/analysis/item", requireAuth, async (req, res): Promise<void> 
     }))
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
 
+  const trByPart = await loadTranslationsByPart(cluster.partNos);
+
   res.json({
     key: cluster.key,
     partNos: cluster.partNos,
     lineItems: cluster.lineItems,
     description: cluster.description,
+    descriptionTranslation: translationFor(cluster.partNos, trByPart),
     uom: cluster.uom,
     categoryName: cluster.categoryId != null ? (categories.get(cluster.categoryId) ?? null) : null,
     requestCount: cluster.requestCount,
