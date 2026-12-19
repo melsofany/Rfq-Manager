@@ -13,6 +13,35 @@ import {
   type CategoryRow,
 } from "./category-dedupe";
 
+/**
+ * ONE row for a category NAME, as a scalar SQL expression.
+ *
+ * Every statement in the ELEC / «إضاءة» unification resolves a category by name,
+ * and a name is NOT unique in `item_categories`. The unique index is partial
+ * (`WHERE deleted_at IS NULL`), so a retired row and a live row can carry the
+ * same name, and a soft-deleted row can be re-created beside it. Measured live on
+ * 2026-12-19: two rows named «كهرباء» (5702, retired 18:33; 5724, created and
+ * retired by the 18:25 tree rebuild). A scalar subquery keyed on that name then
+ * returns two rows, Postgres raises 21000 («more than one row returned by a
+ * subquery used as an expression»), and `initDb` aborts. That is how the 20:40
+ * boot stopped every migration after it, and the WhatsApp template provisioning
+ * with them.
+ *
+ * This expression is ONE row by construction:
+ *   - a live, active row wins, so a merge never re-points live data at a retired
+ *     category;
+ *   - otherwise the oldest row, the canonical spelling of the name;
+ *   - `LIMIT 1`, so a duplicate name can never raise 21000 again.
+ *
+ * It is deliberately NOT `min(id)` on its own: that picks the retired row even
+ * when a live one exists, and quietly re-parents live categories onto it. It is
+ * deliberately not a try/catch around the statement: a swallowed 21000 leaves
+ * the merge half-applied and hides the duplicate that caused it.
+ */
+function categoryIdByName(name: string): string {
+  return `(SELECT ic.id FROM item_categories ic WHERE ic.name = '${name}' ORDER BY (ic.deleted_at IS NULL AND ic.is_active) DESC, ic.id ASC LIMIT 1)`;
+}
+
 export async function initDb(): Promise<void> {
   logger.info("initDb: connecting to database...");
   const client = await pool.connect();
@@ -2267,6 +2296,14 @@ export async function initDb(): Promise<void> {
     //    specialisation is excluded: it is not a trade category, and registering
     //    it would make step 2's test see it on the supplier side and refuse to
     //    demote it.
+    // The name lookups below read `deleted_at`, which an older database only
+    // gains further down this file. On a FRESH database the column would not
+    // exist yet and the lookup would abort the whole chain with 42703 — found by
+    // the Field Ops E2E, not by production, where the column has existed for
+    // months. IF NOT EXISTS, so this is a no-op everywhere else.
+    await client.query(
+      `ALTER TABLE item_categories ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`,
+    );
     await client.query(`
       INSERT INTO supplier_categories (name)
       SELECT ic.name FROM item_categories ic
@@ -2299,7 +2336,7 @@ export async function initDb(): Promise<void> {
     await client.query(`
       UPDATE item_categories child
       SET kind = 'subcategory',
-          parent_id = COALESCE(child.parent_id, (SELECT p.id FROM item_categories p WHERE p.name = 'كهرباء'))
+          parent_id = COALESCE(child.parent_id, ${categoryIdByName("كهرباء")})
       WHERE child.name IN ('قواطع', 'كونتاكتورات', 'كابلات', 'لوحات كهربائية',
                            'Automation', 'PLC', 'Encoders', 'Control Systems',
                            'Electrical Instruments')
@@ -2396,35 +2433,35 @@ export async function initDb(): Promise<void> {
     // Every statement is its OWN client.query: a sibling failure must not roll
     // one of these data migrations back silently.
     await client.query(`
-      UPDATE customer_rfq_items SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'كهرباء'), category_id)
+      UPDATE customer_rfq_items SET category_id = COALESCE(${categoryIdByName("كهرباء")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'كهرباء' AND lower(trim(name)) IN ('elec','electrical','electric')
       );
     `);
     await client.query(`
-      UPDATE rfq_items SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'كهرباء'), category_id)
+      UPDATE rfq_items SET category_id = COALESCE(${categoryIdByName("كهرباء")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'كهرباء' AND lower(trim(name)) IN ('elec','electrical','electric')
       );
     `);
     await client.query(`
-      UPDATE purchase_order_items SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'كهرباء'), category_id)
+      UPDATE purchase_order_items SET category_id = COALESCE(${categoryIdByName("كهرباء")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'كهرباء' AND lower(trim(name)) IN ('elec','electrical','electric')
       );
     `);
     await client.query(`
-      UPDATE customer_rfq_item_assignments SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'كهرباء'), category_id)
+      UPDATE customer_rfq_item_assignments SET category_id = COALESCE(${categoryIdByName("كهرباء")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'كهرباء' AND lower(trim(name)) IN ('elec','electrical','electric')
       );
     `);
     await client.query(`
-      UPDATE rfq_item_assignments SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'كهرباء'), category_id)
+      UPDATE rfq_item_assignments SET category_id = COALESCE(${categoryIdByName("كهرباء")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'كهرباء' AND lower(trim(name)) IN ('elec','electrical','electric')
@@ -2433,7 +2470,7 @@ export async function initDb(): Promise<void> {
     // Junction rows: add the canonical row first, then drop the duplicate.
     await client.query(`
       INSERT INTO customer_rfq_item_categories (customer_rfq_item_id, category_id, employee_id, added_by, created_at)
-      SELECT customer_rfq_item_id, (SELECT id FROM item_categories WHERE name = 'كهرباء'), employee_id, added_by, created_at
+      SELECT customer_rfq_item_id, ${categoryIdByName("كهرباء")}, employee_id, added_by, created_at
       FROM customer_rfq_item_categories
       WHERE category_id IN (
         SELECT id FROM item_categories
@@ -2455,7 +2492,7 @@ export async function initDb(): Promise<void> {
     // constraint is never violated.
     await client.query(`
       INSERT INTO employee_categories (employee_id, category_id, is_primary)
-      SELECT employee_id, (SELECT id FROM item_categories WHERE name = 'كهرباء'), false
+      SELECT employee_id, ${categoryIdByName("كهرباء")}, false
       FROM employee_categories
       WHERE category_id IN (
         SELECT id FROM item_categories
@@ -2465,15 +2502,15 @@ export async function initDb(): Promise<void> {
     `);
     await client.query(`
       UPDATE employee_categories SET is_primary = true
-      WHERE category_id = (SELECT id FROM item_categories WHERE name = 'كهرباء')
+      WHERE category_id = ${categoryIdByName("كهرباء")}
         AND is_primary = false
         AND NOT EXISTS (
           SELECT 1 FROM employee_categories ec2
-          WHERE ec2.category_id = (SELECT id FROM item_categories WHERE name = 'كهرباء') AND ec2.is_primary
+          WHERE ec2.category_id = ${categoryIdByName("كهرباء")} AND ec2.is_primary
         )
         AND employee_id = (
           SELECT min(employee_id) FROM employee_categories
-          WHERE category_id = (SELECT id FROM item_categories WHERE name = 'كهرباء')
+          WHERE category_id = ${categoryIdByName("كهرباء")}
         );
     `);
     await client.query(`
@@ -2486,7 +2523,7 @@ export async function initDb(): Promise<void> {
     // Classifier keywords: merge them onto the canonical category.
     await client.query(`
       INSERT INTO item_category_keywords (category_id, keyword, weight, language, enabled)
-      SELECT (SELECT id FROM item_categories WHERE name = 'كهرباء'), keyword, weight, language, enabled
+      SELECT ${categoryIdByName("كهرباء")}, keyword, weight, language, enabled
       FROM item_category_keywords
       WHERE category_id IN (
         SELECT id FROM item_categories
@@ -2505,7 +2542,7 @@ export async function initDb(): Promise<void> {
     // another spelling. Stored normalised (lowercase for Latin) and idempotent.
     await client.query(`
       INSERT INTO item_category_aliases (category_id, alias)
-      SELECT (SELECT id FROM item_categories WHERE name = 'كهرباء'), a.alias
+      SELECT ${categoryIdByName("كهرباء")}, a.alias
       FROM (VALUES ('elec'), ('electrical'), ('electric'), ('كهرباء')) AS a(alias)
       WHERE EXISTS (SELECT 1 FROM item_categories WHERE name = 'كهرباء')
       ON CONFLICT (alias) DO NOTHING;
@@ -2550,28 +2587,28 @@ export async function initDb(): Promise<void> {
     // because the canonical lighting vocabulary is seeded in code and carrying a
     // stray term (e.g. a generic word) could mis-classify.
     await client.query(`
-      UPDATE customer_rfq_items SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'إضاءة'), category_id)
+      UPDATE customer_rfq_items SET category_id = COALESCE(${categoryIdByName("إضاءة")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'إضاءة' AND lower(trim(name)) IN ('اضاءة','اضاءه','lighting','light')
       );
     `);
     await client.query(`
-      UPDATE rfq_items SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'إضاءة'), category_id)
+      UPDATE rfq_items SET category_id = COALESCE(${categoryIdByName("إضاءة")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'إضاءة' AND lower(trim(name)) IN ('اضاءة','اضاءه','lighting','light')
       );
     `);
     await client.query(`
-      UPDATE purchase_order_items SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'إضاءة'), category_id)
+      UPDATE purchase_order_items SET category_id = COALESCE(${categoryIdByName("إضاءة")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'إضاءة' AND lower(trim(name)) IN ('اضاءة','اضاءه','lighting','light')
       );
     `);
     await client.query(`
-      UPDATE customer_rfq_item_assignments SET category_id = COALESCE((SELECT id FROM item_categories WHERE name = 'إضاءة'), category_id)
+      UPDATE customer_rfq_item_assignments SET category_id = COALESCE(${categoryIdByName("إضاءة")}, category_id)
       WHERE category_id IN (
         SELECT id FROM item_categories
         WHERE name <> 'إضاءة' AND lower(trim(name)) IN ('اضاءة','اضاءه','lighting','light')
