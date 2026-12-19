@@ -1070,6 +1070,12 @@ export interface RfqItem {
   /** @nullable */
   partNo?: string | null;
   description: string;
+  /**
+   * Stored Arabic translation of `description`, drawn as a second line in the
+   * same cell. The original is never changed.
+   * @nullable
+   */
+  descriptionTranslation?: string | null;
   /** @nullable */
   uom?: string | null;
   /** @nullable */
