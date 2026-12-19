@@ -1,5 +1,4 @@
-import { leafCategoryIds, orderCategoryTree } from "@/lib/category-tree";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,6 +15,7 @@ import { BankCombobox } from "@/components/BankCombobox";
 import { ArrowLeft, AlertCircle, Landmark, FileText } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { validateEgyptianPhone } from "@/lib/phone";
+import { TradeCategoryPicker } from "./TradeCategoryPicker";
 
 export default function NewSupplierPage() {
   const { t } = useLanguage();
@@ -50,8 +50,6 @@ export default function NewSupplierPage() {
   // defect (length, prefix, stray characters) so the operator can fix it there.
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [phone2Error, setPhone2Error] = useState<string | null>(null);
-  // Categories that may hold a supplier (a grouping category may not).
-  const leaves = useMemo(() => leafCategoryIds(categories), [categories]);
 
   const createMutation = useCreateSupplier({
     mutation: {
@@ -320,7 +318,9 @@ export default function NewSupplierPage() {
             </div>
           </div>
 
-          {/* Multi-category checkboxes */}
+          {/* Trade categories — the same tree the Categories screen shows.
+              It used to be a flat cloud of ~50 pills, every branch stamped
+              «Group», with no structure and no search. */}
           <div className="space-y-2">
             <Label>
               {t("supF.categories")} *{" "}
@@ -331,37 +331,11 @@ export default function NewSupplierPage() {
             {categories.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t("supF.noCategories")}</p>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                {orderCategoryTree(categories).map((c) => {
-                  const active = selectedCats.has(c.name);
-                  // A grouping category cannot hold a supplier (the server
-                  // refuses it), so the checkbox is disabled and labelled.
-                  const isLeaf = leaves.has(c.id);
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      disabled={!isLeaf}
-                      title={isLeaf ? undefined : t("sup.pick.parentDisabled")}
-                      onClick={() => isLeaf && toggleCat(c.name)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors capitalize ${
-                        active
-                          ? "bg-primary text-primary-foreground border-primary"
-                          : "bg-muted text-muted-foreground border-border hover:border-primary/50 hover:text-foreground"
-                      } ${!isLeaf ? "cursor-not-allowed opacity-50 hover:border-border hover:text-muted-foreground" : ""}`}
-                    >
-                      {c.depth > 0 ? "↳ " : ""}
-                      {c.name}
-                      {!isLeaf ? ` · ${t("sup.pick.parentBadge")}` : ""}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {selectedCats.size > 0 && (
-              <p className="text-xs text-muted-foreground">
-                {t("supF.selected")} {Array.from(selectedCats).join(", ")}
-              </p>
+              <TradeCategoryPicker
+                options={categories}
+                selected={Array.from(selectedCats)}
+                onToggle={toggleCat}
+              />
             )}
           </div>
 
