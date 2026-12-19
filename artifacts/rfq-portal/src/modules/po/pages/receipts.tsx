@@ -46,6 +46,8 @@ interface PoItemRow {
   lineItem: string | null;
   partNo: string | null;
   description: string;
+  /** Stored Arabic translation, drawn under the description; never replaces it. */
+  descriptionTranslation?: string | null;
   uom: string | null;
   qty: number | null;
   referencePrice: number | null;
@@ -576,6 +578,11 @@ function ReceiptItemRow({
       <tr className="border-b border-border last:border-0">
         <td className="px-4 py-3">
           <div className="font-medium text-foreground text-xs">{item.description}</div>
+          {item.descriptionTranslation && (
+            <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground" dir="auto">
+              {item.descriptionTranslation}
+            </div>
+          )}
           {item.lineItem && (
             <div className="text-muted-foreground text-xs font-mono">{item.lineItem}</div>
           )}
