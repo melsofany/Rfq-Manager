@@ -3,6 +3,7 @@ import { db, suppliersTable, supplierWhatsappWelcomesTable } from "@workspace/db
 import { logger } from "./logger";
 import {
   sendSupplierGreetingWhatsApp,
+  sendSupplierGuideImageWhatsApp,
   supplierGreetingTemplateName,
   supplierGuideImageTemplateName,
 } from "../modules/communications/service";
@@ -72,6 +73,12 @@ export async function sendSupplierWelcome(input: {
       tier: "registered",
       guideAttached: true,
     });
+    // The cover, right after the greeting is accepted. WhatsApp renders an
+    // image inside the thread and a document only as a file bubble, so this is
+    // what makes the guide visible at all. It never changes the greeting's
+    // outcome: while the image template is unusable the send returns null and
+    // the supplier keeps the document exactly as before.
+    await sendGuideCoverOnce(input.phone);
     return { status: "sent", waMessageId, errorCode: null, errorDetail: null, templateName };
   } catch (err) {
     const code = whatsappErrorCode(err);
@@ -84,6 +91,45 @@ export async function sendSupplierWelcome(input: {
         : "Supplier welcome could not be sent — the supplier is kept as unconfirmed",
     );
     return { status, waMessageId: null, errorCode: code, errorDetail: detail, templateName };
+  }
+}
+
+/**
+ * The guide's cover, sent once per number.
+ *
+ * «Once» is checked against the log itself: a cover row for this phone means it
+ * already went out, so a retry of the welcome does not repeat the picture. The
+ * row lives in the same table as the greeting so the two are read together, and
+ * `findRecentWelcome` skips it by template name.
+ */
+async function sendGuideCoverOnce(phone: string): Promise<void> {
+  try {
+    const [existing] = await db
+      .select({ id: supplierWhatsappWelcomesTable.id })
+      .from(supplierWhatsappWelcomesTable)
+      .where(
+        and(
+          eq(supplierWhatsappWelcomesTable.phone, phone),
+          eq(supplierWhatsappWelcomesTable.templateName, supplierGuideImageTemplateName()),
+        ),
+      )
+      .limit(1);
+    if (existing) return;
+    const waMessageId = await sendSupplierGuideImageWhatsApp({ phone });
+    if (!waMessageId) return;
+    await db.insert(supplierWhatsappWelcomesTable).values({
+      supplierId: null,
+      phone,
+      templateName: supplierGuideImageTemplateName(),
+      waMessageId,
+      status: "sent",
+      errorCode: null,
+      errorDetail: null,
+    });
+    logger.info({ phone, waMessageId }, "Supplier guide cover sent after the welcome");
+  } catch (err) {
+    // The greeting is already delivered; a missing cover must not undo it.
+    logger.info({ err, phone }, "Supplier guide cover skipped — the welcome stands");
   }
 }
 
