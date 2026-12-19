@@ -1073,6 +1073,12 @@ export default function RfqDetailPage() {
                               </div>
                             ) : null}
                           </td>
+                          <td className="px-4 py-3 text-center text-foreground text-sm">
+                            {item.qty ?? "-"}
+                          </td>
+                          <td className="px-4 py-3 text-center text-foreground text-xs">
+                            {item.uom ?? "-"}
+                          </td>
                           <td className="px-4 py-3">
                             <input
                               defaultValue={item.notes ?? ""}
@@ -1089,12 +1095,6 @@ export default function RfqDetailPage() {
                                 });
                               }}
                             />
-                          </td>
-                          <td className="px-4 py-3 text-center text-foreground text-sm">
-                            {item.qty ?? "-"}
-                          </td>
-                          <td className="px-4 py-3 text-center text-foreground text-xs">
-                            {item.uom ?? "-"}
                           </td>
                           <td className="px-4 py-3 text-right font-mono text-xs text-muted-foreground">
                             {item.referencePrice != null
