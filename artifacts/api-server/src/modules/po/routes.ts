@@ -2127,27 +2127,31 @@ router.get("/po/:id/items", requireAuth, async (req, res): Promise<void> => {
   // PO line -> customer PO line -> RFQ line -> item master, because the stored
   // translation lives on the item, never on the line.
   const translationByPoItemId = new Map<number, string>();
-  if (itemIds.length) {
-    const trRows = await db
-      .select({
-        poItemId: purchaseOrderItemsTable.id,
-        t: itemMasterTable.descriptionTranslation,
-      })
-      .from(purchaseOrderItemsTable)
-      .innerJoin(
-        customerPoItemsTable,
-        eq(customerPoItemsTable.id, purchaseOrderItemsTable.customerPoItemId),
-      )
-      .innerJoin(
-        customerRfqItemsTable,
-        eq(customerRfqItemsTable.id, customerPoItemsTable.customerRfqItemId),
-      )
-      .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
-      .where(inArray(purchaseOrderItemsTable.id, itemIds));
-    for (const r of trRows) {
-      const t = (r.t ?? "").trim();
-      if (t) translationByPoItemId.set(r.poItemId, t);
+  try {
+    if (itemIds.length) {
+      const trRows = await db
+        .select({
+          poItemId: purchaseOrderItemsTable.id,
+          t: itemMasterTable.descriptionTranslation,
+        })
+        .from(purchaseOrderItemsTable)
+        .innerJoin(
+          customerPoItemsTable,
+          eq(customerPoItemsTable.id, purchaseOrderItemsTable.customerPoItemId),
+        )
+        .innerJoin(
+          customerRfqItemsTable,
+          eq(customerRfqItemsTable.id, customerPoItemsTable.customerRfqItemId),
+        )
+        .innerJoin(itemMasterTable, eq(itemMasterTable.id, customerRfqItemsTable.itemMasterId))
+        .where(inArray(purchaseOrderItemsTable.id, itemIds));
+      for (const r of trRows) {
+        const t = (r.t ?? "").trim();
+        if (t) translationByPoItemId.set(r.poItemId, t);
+      }
     }
+  } catch {
+    // Best-effort: a missing translation must never fail the item list.
   }
 
   res.json(
