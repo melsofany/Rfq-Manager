@@ -1011,12 +1011,7 @@ export default function ItemsPage() {
 
   return (
     <Layout>
-      <div
-        className={cn(
-          "p-4 sm:p-6 space-y-5 mx-auto",
-          tab === "search" ? "max-w-5xl" : "max-w-[1400px]",
-        )}
-      >
+      <div className={cn("p-4 sm:p-6 space-y-5 mx-auto", "w-full")}>
         {/* Page header */}
         <div>
           <h1 className="text-xl font-bold text-foreground flex items-center gap-2">
