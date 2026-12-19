@@ -17,6 +17,7 @@ import { ArrowLeft, Plus, Trash2, ChevronDown, AlertTriangle, AlertCircle } from
 import { getApiErrorMessage } from "@/lib/api-error";
 import { useDataEntrySession } from "@/hooks/use-data-entry-session";
 import { useCustomerRfqNoAvailability } from "../hooks/use-customer-rfq-no-availability";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 interface ItemRow {
   partNo: string;
@@ -251,7 +252,7 @@ export default function NewCustomerRfqPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 max-w-4xl space-y-5">
+      <div className={PAGE_CLASS}>
         <div className="flex items-center gap-3">
           <Link href="/customer-rfq">
             <a className="text-muted-foreground hover:text-foreground">
