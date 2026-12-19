@@ -39,6 +39,10 @@ import { requireAuth } from "../../middlewares/auth";
 import { vatOnNet, round2 } from "./tax";
 import { postJournalEntry, insertWithDocNo } from "./posting";
 import { generateSalesInvoicePdf } from "./sales-invoice-pdf";
+import {
+  loadDescriptionTranslationsByPart,
+  translationForPart,
+} from "../../shared/item-description-translation";
 import { num as toNum, formatNum, loadTaxSettings } from "./helpers";
 
 const router = Router();
@@ -510,6 +514,9 @@ router.get("/accounts/sales-invoices/:id/pdf", requireAuth, async (req, res): Pr
     .from(salesInvoiceItemsTable)
     .where(eq(salesInvoiceItemsTable.invoiceId, id))
     .orderBy(salesInvoiceItemsTable.id);
+  // The Arabic second line, resolved by part number against the item master.
+  // Never by matching descriptions: the stored description is printed as it is.
+  const translations = await loadDescriptionTranslationsByPart(items.map((it) => it.partNo));
   const pdfBuffer = await generateSalesInvoicePdf({
     invoiceNo: inv.invoiceNo,
     invoiceDate: inv.invoiceDate,
@@ -520,6 +527,7 @@ router.get("/accounts/sales-invoices/:id/pdf", requireAuth, async (req, res): Pr
       lineItem: it.lineItem,
       partNo: it.partNo,
       description: it.description,
+      descriptionTranslation: translationForPart(translations, it.partNo),
       qty: it.qty,
       uom: it.uom,
       unitPrice: it.unitPrice,

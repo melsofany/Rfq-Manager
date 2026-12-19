@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { pickSendablePhone } from "../../shared/phone";
 import {
+  loadDescriptionTranslationsByPart,
+  translationForPart,
+} from "../../shared/item-description-translation";
+import {
   db,
   rfqTable,
   rfqItemsTable,
@@ -1753,6 +1757,8 @@ router.get("/rfq/:id/offers", requireAuth, async (req, res): Promise<void> => {
 
   // Price analysis per rfq item — all min/avg/max calculations use VAT-inclusive prices
   const rfqItems = await db.select().from(rfqItemsTable).where(eq(rfqItemsTable.rfqId, rfqId));
+  // The Arabic second line for the comparison screen and its printed export.
+  const translations = await loadDescriptionTranslationsByPart(rfqItems.map((i) => i.partNo));
   const itemAnalysis = rfqItems.map((rfqItem) => {
     const vatPrices: number[] = [];
     const offerDetails: Array<{
@@ -1828,6 +1834,7 @@ router.get("/rfq/:id/offers", requireAuth, async (req, res): Promise<void> => {
       return {
         rfqItemId: rfqItem.id,
         description: rfqItem.description,
+        descriptionTranslation: translationForPart(translations, rfqItem.partNo),
         partNo: rfqItem.partNo,
         qty: rfqItem.qty ? parseFloat(rfqItem.qty) : null,
         uom: rfqItem.uom,
@@ -1843,6 +1850,7 @@ router.get("/rfq/:id/offers", requireAuth, async (req, res): Promise<void> => {
     return {
       rfqItemId: rfqItem.id,
       description: rfqItem.description,
+      descriptionTranslation: translationForPart(translations, rfqItem.partNo),
       partNo: rfqItem.partNo,
       qty: rfqItem.qty ? parseFloat(rfqItem.qty) : null,
       uom: rfqItem.uom,
@@ -2011,6 +2019,7 @@ router.get("/rfq/:id/offers/pdf", requireAuth, async (req, res): Promise<void> =
     }
 
     const rfqItems = await db.select().from(rfqItemsTable).where(eq(rfqItemsTable.rfqId, rfqId));
+    const translations = await loadDescriptionTranslationsByPart(rfqItems.map((i) => i.partNo));
     const offers = await db
       .select({ offer: offersTable, supplierName: suppliersTable.name })
       .from(offersTable)
@@ -2103,6 +2112,7 @@ router.get("/rfq/:id/offers/pdf", requireAuth, async (req, res): Promise<void> =
       return {
         rfqItemId: rfqItem.id,
         description: rfqItem.description,
+        descriptionTranslation: translationForPart(translations, rfqItem.partNo),
         partNo: rfqItem.partNo,
         qty: rfqItem.qty ? parseFloat(rfqItem.qty) : null,
         uom: rfqItem.uom,
