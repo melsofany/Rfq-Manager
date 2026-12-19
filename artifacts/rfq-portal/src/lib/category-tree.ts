@@ -84,3 +84,46 @@ export function leafCategoryIds(cats: CategoryNode[]): Set<number> {
   for (const c of cats) if (!hasChild.has(c.id)) out.add(c.id);
   return out;
 }
+
+/** A leaf as the searches see it: its own name, the branch above it, and
+ * whether the item tree declares it a manufacturer. */
+export interface RankableLeaf {
+  id: number;
+  name: string;
+  parentName?: string | null;
+  isBrand?: boolean;
+}
+
+/**
+ * Rank category matches for a search box. ONE rule, used by every picker, so
+ * the move search and the supplier form cannot drift apart:
+ *
+ *   0. the LEAF's own name matches the term — the row the operator is looking
+ *      for («عدد» finds «عدد وأدوات», not every leaf under it);
+ *   1. only the PARENT's name matches — a fallback, always below tier 0;
+ *   2. a BRAND is dropped unless its own name matches, and always sorts after
+ *      the trades that matched at the same tier: a manufacturer is not a trade,
+ *      and a general supplier should not be filed on «Dewalt».
+ *
+ * With no term every leaf is returned, brands last, each tier alphabetical in
+ * Arabic collation. The caller decides how many rows to show.
+ */
+export function rankCategoryMatches<T extends RankableLeaf>(leaves: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  const scored = leaves
+    .map((leaf) => {
+      const name = leaf.name.toLowerCase();
+      const parent = (leaf.parentName ?? "").toLowerCase();
+      const ownName = q === "" || name.includes(q);
+      const tier = q === "" || ownName ? 0 : parent.includes(q) ? 1 : -1;
+      return { leaf, tier, ownName };
+    })
+    .filter((x) => x.tier >= 0 && (!x.leaf.isBrand || x.ownName));
+  scored.sort(
+    (a, b) =>
+      a.tier - b.tier ||
+      Number(a.leaf.isBrand) - Number(b.leaf.isBrand) ||
+      a.leaf.name.localeCompare(b.leaf.name, "ar"),
+  );
+  return scored.map((x) => x.leaf);
+}

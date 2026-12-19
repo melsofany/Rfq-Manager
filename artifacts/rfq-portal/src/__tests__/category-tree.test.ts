@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { orderCategoryTree, categoryPathLabel, leafCategoryIds } from "@/lib/category-tree";
+import {
+  orderCategoryTree,
+  categoryPathLabel,
+  leafCategoryIds,
+  rankCategoryMatches,
+} from "@/lib/category-tree";
 
 const cats = [
   { id: 1, name: "كهرباء", parentId: null },
@@ -68,5 +73,37 @@ describe("leafCategoryIds", () => {
     expect(leaves.has(5)).toBe(true);
     expect(leaves.has(6)).toBe(true);
     expect(leaves.has(8)).toBe(true);
+  });
+});
+
+describe("rankCategoryMatches — one ranking for every category search", () => {
+  const leaves = [
+    { id: 1, name: "كابلات", parentName: "كهرباء", isBrand: false },
+    { id: 2, name: "عدد وأدوات", parentName: "كهرباء", isBrand: false },
+    { id: 3, name: "بطاريات UPS", parentName: "كهرباء", isBrand: false },
+    { id: 4, name: "Dewalt", parentName: "كهرباء", isBrand: true },
+  ];
+
+  it("puts a leaf whose own name matches above a leaf that only matches its parent", () => {
+    const ranked = rankCategoryMatches(leaves, "عدد");
+    expect(ranked.map((l) => l.name)).toEqual(["عدد وأدوات"]);
+  });
+
+  it("falls back to the parent name, below the own-name matches", () => {
+    const withOwn = [{ id: 9, name: "كهرباء صناعية", parentName: "متنوع" }, ...leaves];
+    const ranked = rankCategoryMatches(withOwn, "كهرباء");
+    expect(ranked[0].name).toBe("كهرباء صناعية");
+    expect(ranked.map((l) => l.name)).not.toContain("Dewalt");
+  });
+
+  it("drops a brand unless its own name matches", () => {
+    expect(rankCategoryMatches(leaves, "كهرباء").map((l) => l.name)).not.toContain("Dewalt");
+    expect(rankCategoryMatches(leaves, "dew").map((l) => l.name)).toEqual(["Dewalt"]);
+  });
+
+  it("returns everything with no term, brands last", () => {
+    const ranked = rankCategoryMatches(leaves, "");
+    expect(ranked).toHaveLength(4);
+    expect(ranked[ranked.length - 1].name).toBe("Dewalt");
   });
 });

@@ -115,6 +115,8 @@ export interface SupplierCategory {
   name: string;
   /** @nullable */
   parentId?: number | null;
+  /** A manufacturer rather than a trade, as the item tree declares it. */
+  isBrand?: boolean;
 }
 
 export interface CategoryInput {
