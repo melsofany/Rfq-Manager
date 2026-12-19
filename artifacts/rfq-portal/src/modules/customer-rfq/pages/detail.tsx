@@ -127,6 +127,9 @@ export default function CustomerRfqDetailPage() {
     status: "unclassified" | "classified_unassigned" | "assigned" | "needs_review";
   }
   const [assignments, setAssignments] = useState<Record<number, ItemAssignment>>({});
+  // Notes the operator just saved, so the field shows the write without a full
+  // refetch (a refetch would drop unsaved price inputs on the same page).
+  const [savedNotes, setSavedNotes] = useState<Record<number, string>>({});
 
   const loadAssignments = useCallback(async () => {
     if (!Number.isFinite(id)) return;
@@ -675,6 +678,9 @@ export default function CustomerRfqDetailPage() {
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
                         التوصيف
                       </th>
+                      <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
+                        ملاحظة
+                      </th>
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">UOM</th>
                       <th className="px-4 py-2.5 text-muted-foreground text-xs font-medium">
                         الكمية
@@ -700,7 +706,7 @@ export default function CustomerRfqDetailPage() {
                     {(rfq.items ?? []).length === 0 ? (
                       <tr>
                         <td
-                          colSpan={12}
+                          colSpan={13}
                           className="px-4 py-6 text-center text-muted-foreground text-sm"
                         >
                           لا توجد بنود
@@ -740,6 +746,41 @@ export default function CustomerRfqDetailPage() {
                                 >
                                   {it.descriptionTranslation}
                                 </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              {canFullEdit ? (
+                                <input
+                                  key={`note-${it.id}-${it.id != null ? (savedNotes[it.id] ?? "") : ""}`}
+                                  defaultValue={
+                                    it.id != null && it.id in savedNotes
+                                      ? savedNotes[it.id]
+                                      : (it.notes ?? "")
+                                  }
+                                  placeholder="ملاحظة"
+                                  className="w-full min-w-[130px] rounded border border-border bg-background px-1.5 py-1 text-xs"
+                                  onBlur={async (e) => {
+                                    if (it.id == null) return;
+                                    const notes = e.target.value.trim();
+                                    const current =
+                                      it.id in savedNotes ? savedNotes[it.id] : (it.notes ?? "");
+                                    if (current === notes) return;
+                                    const res = await fetch(
+                                      `/api/customer-rfq/items/${it.id}/notes`,
+                                      {
+                                        method: "PATCH",
+                                        headers: { "Content-Type": "application/json" },
+                                        credentials: "include",
+                                        body: JSON.stringify({ notes }),
+                                      },
+                                    );
+                                    if (res.ok) {
+                                      setSavedNotes((prev) => ({ ...prev, [it.id!]: notes }));
+                                    }
+                                  }}
+                                />
+                              ) : (
+                                <span className="text-xs">{it.notes || "—"}</span>
                               )}
                             </td>
                             <td className="px-4 py-2.5 text-xs">{it.uom ?? "—"}</td>
