@@ -131,10 +131,29 @@ function MoveToLeaf({
 
   const results = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = q
-      ? leaves.filter((l) => l.name.toLowerCase().includes(q) || l.path.toLowerCase().includes(q))
-      : leaves;
-    return list.slice(0, q ? 12 : 6);
+    // The operator types the trade they know («عدد»), not the branch it hangs
+    // under. Ranking, in order:
+    //   0. the LEAF's own name matches — the row he is looking for;
+    //   1. only the PARENT name matches — a fallback, never mixed in above it;
+    //   brands last, and a brand is dropped unless the term matches the brand
+    //   itself: a manufacturer is not a trade, and it must not sit in the same
+    //   list as one when a general supplier is being filed.
+    const scored = leaves
+      .map((leaf) => {
+        const name = leaf.name.toLowerCase();
+        const parent = (leaf.parentName ?? "").toLowerCase();
+        const ownName = q === "" || name.includes(q);
+        const tier = q === "" || ownName ? 0 : parent.includes(q) ? 1 : -1;
+        return { leaf, tier, ownName };
+      })
+      .filter((x) => x.tier >= 0 && (!x.leaf.isBrand || x.ownName));
+    scored.sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        Number(a.leaf.isBrand) - Number(b.leaf.isBrand) ||
+        a.leaf.name.localeCompare(b.leaf.name, "ar"),
+    );
+    return scored.slice(0, q ? 12 : 6).map((x) => x.leaf);
   }, [leaves, search]);
 
   const move = async (leaf: LeafIndexEntry) => {
@@ -214,7 +233,14 @@ function MoveToLeaf({
               onClick={() => void move(leaf)}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-xs hover:bg-muted disabled:opacity-50"
             >
-              <span className="min-w-0 flex-1 truncate text-foreground">{leaf.path}</span>
+              {/* The LEAF first, the branch second: the leaf is what he is
+                  choosing, the parent is only context. */}
+              <span className="min-w-0 flex-1 truncate text-foreground">{leaf.name}</span>
+              {leaf.parentName && (
+                <span className="shrink-0 truncate text-[10px] text-muted-foreground">
+                  {leaf.parentName}
+                </span>
+              )}
               {leaf.isBrand && (
                 <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                   {t("sup.tree.brand")}
