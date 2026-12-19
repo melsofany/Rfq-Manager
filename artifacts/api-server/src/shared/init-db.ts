@@ -527,6 +527,7 @@ export async function initDb(): Promise<void> {
 
     // بيانات السجل التجاري والتسجيل الضريبي والبيانات البنكية للمورد
     await client.query(`
+      ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS phone2 TEXT;
       ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS commercial_register TEXT;
       ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS tax_registration TEXT;
       ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS bank_name TEXT;
