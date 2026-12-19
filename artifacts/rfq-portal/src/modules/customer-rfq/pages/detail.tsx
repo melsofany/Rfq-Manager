@@ -1,3 +1,4 @@
+import { CategoryPathCell } from "@/components/CategoryPath";
 import { DocumentChain } from "@/components/DocumentChain";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useEffect, useState, useCallback } from "react";
@@ -473,7 +474,17 @@ export default function CustomerRfqDetailPage() {
                 </Button>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1000px] text-sm">
+                <table className="w-full min-w-[820px] table-fixed text-sm">
+                  <colgroup>
+                    {/* نفس قواعد جدول العرض: أوزان صريحة، والتوصيف واخد الباقي */}
+                    <col style={{ width: 36 }} />
+                    <col style={{ width: 150 }} />
+                    <col style={{ width: 175 }} />
+                    <col />
+                    <col style={{ width: 80 }} />
+                    <col style={{ width: 100 }} />
+                    <col style={{ width: 36 }} />
+                  </colgroup>
                   <thead>
                     <tr className="bg-muted/30 border-b border-border text-right">
                       <th className="px-3 py-2 text-muted-foreground text-xs font-medium w-8">#</th>
@@ -506,7 +517,7 @@ export default function CustomerRfqDetailPage() {
                           <Input
                             value={row.partNo}
                             onChange={(e) => updateItem(i, "partNo", e.target.value)}
-                            className="h-7 text-xs"
+                            className="h-7 w-full min-w-0 text-xs"
                             dir="ltr"
                           />
                         </td>
@@ -514,7 +525,7 @@ export default function CustomerRfqDetailPage() {
                           <Input
                             value={row.lineItem}
                             onChange={(e) => updateItem(i, "lineItem", e.target.value)}
-                            className="h-7 text-xs"
+                            className="h-7 w-full min-w-0 text-xs"
                             dir="ltr"
                           />
                         </td>
@@ -522,7 +533,7 @@ export default function CustomerRfqDetailPage() {
                           <Input
                             value={row.description}
                             onChange={(e) => updateItem(i, "description", e.target.value)}
-                            className="h-7 text-xs"
+                            className="h-7 w-full min-w-0 text-xs"
                             placeholder="توصيف البند"
                           />
                         </td>
@@ -530,7 +541,7 @@ export default function CustomerRfqDetailPage() {
                           <Input
                             value={row.uom}
                             onChange={(e) => updateItem(i, "uom", e.target.value)}
-                            className="h-7 text-xs"
+                            className="h-7 w-full min-w-0 text-xs"
                             dir="ltr"
                           />
                         </td>
@@ -538,7 +549,7 @@ export default function CustomerRfqDetailPage() {
                           <Input
                             value={row.qty}
                             onChange={(e) => updateItem(i, "qty", e.target.value)}
-                            className="h-7 text-xs"
+                            className="h-7 w-full min-w-0 text-xs"
                             type="number"
                             dir="ltr"
                           />
@@ -672,7 +683,7 @@ export default function CustomerRfqDetailPage() {
                 </h2>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1700px] table-fixed text-sm">
+                <table className="w-full min-w-[1900px] table-fixed text-sm">
                   <colgroup>
                     {/* الأوزان صريحة: التوصيف واخد الباقي (≥ 400px على أي شاشة)،
                         والأعمدة القصيرة أوزان ثابتة صغيرة. */}
@@ -681,12 +692,12 @@ export default function CustomerRfqDetailPage() {
                     <col style={{ width: 100 }} />
                     <col style={{ width: 110 }} />
                     <col />
-                    <col style={{ width: 100 }} />
-                    <col style={{ width: 60 }} />
-                    <col style={{ width: 80 }} />
+                    <col style={{ width: 110 }} />
+                    <col style={{ width: 70 }} />
                     <col style={{ width: 90 }} />
                     <col style={{ width: 90 }} />
-                    <col style={{ width: 80 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 70 }} />
                     <col style={{ width: 200 }} />
                     <col style={{ width: 120 }} />
                   </colgroup>
@@ -760,14 +771,20 @@ export default function CustomerRfqDetailPage() {
                             >
                               {it.itemCode ?? "—"}
                             </td>
-                            <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
+                            <td
+                              className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"
+                              dir="ltr"
+                            >
                               {it.partNo ?? "—"}
                             </td>
-                            <td className="px-4 py-2.5 font-mono text-xs" dir="ltr">
+                            <td
+                              className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"
+                              dir="ltr"
+                            >
                               {it.lineItem ?? "—"}
                             </td>
                             <td className="px-4 py-2.5 text-xs">
-                              <div>{it.description ?? "—"}</div>
+                              <div className="break-words">{it.description ?? "—"}</div>
                               {it.descriptionTranslation && (
                                 <div
                                   className="mt-0.5 text-[11px] leading-snug text-muted-foreground"
@@ -787,7 +804,7 @@ export default function CustomerRfqDetailPage() {
                                       : (it.notes ?? "")
                                   }
                                   placeholder="ملاحظة"
-                                  className="w-full min-w-[130px] rounded border border-border bg-background px-1.5 py-1 text-xs"
+                                  className="w-full min-w-0 rounded border border-border bg-background px-1.5 py-1 text-xs"
                                   onBlur={async (e) => {
                                     if (it.id == null) return;
                                     const notes = e.target.value.trim();
@@ -862,48 +879,20 @@ export default function CustomerRfqDetailPage() {
                                 // responsible employee is «بلا مسؤول», never
                                 // «غير مصنّف».
                                 const name = a?.categoryName ?? it.categoryName ?? null;
-                                if (!name)
+                                if (!name && !a?.categoryPath)
                                   return (
                                     <span className="text-amber-600 dark:text-amber-400">
                                       غير مصنّف
                                     </span>
                                   );
-                                // The cell shows the last two levels so it stays
-                                // readable; the whole path is in the tooltip.
-                                const path = a?.categoryPath ?? null;
-                                const parts = path ? path.split(" / ") : [];
-                                const short = parts.length > 2 ? parts.slice(-2).join(" / ") : name;
+                                // خلية التصنيف الموحّدة: آخر مستويين بالعربي،
+                                // والمسار الكامل بالإنجليزي في الـtooltip.
                                 return (
-                                  <span
-                                    className="block max-w-[240px] truncate text-foreground"
-                                    title={path ?? name}
-                                  >
-                                    {short}
-                                  </span>
-                                );
-                              })()}
-                            </td>
-                            <td className="px-4 py-2.5 text-xs">
-                              {(() => {
-                                const a = it.id != null ? assignments[it.id] : undefined;
-                                if (!a || !a.employeeName)
-                                  return (
-                                    <span className="text-amber-600 dark:text-amber-400">
-                                      بلا مسؤول
-                                    </span>
-                                  );
-                                return (
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <span className="text-foreground">{a.employeeName}</span>
-                                    {a.status === "needs_review" && (
-                                      <span
-                                        title="تصنيف آلي بثقة منخفضة — يُستحسن المراجعة"
-                                        className="text-[10px] px-1 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
-                                      >
-                                        مراجعة
-                                      </span>
-                                    )}
-                                  </span>
+                                  <CategoryPathCell
+                                    path={a?.categoryPath}
+                                    fallback={name}
+                                    maxWidth={200}
+                                  />
                                 );
                               })()}
                             </td>
