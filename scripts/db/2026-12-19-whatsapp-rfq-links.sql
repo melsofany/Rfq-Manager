@@ -166,3 +166,5 @@ SELECT
      HAVING NOT bool_or(w.supplier_id IS NOT NULL) AND v.supplier_id IS NULL
         AND coalesce(max(l.status), '') <> 'dismissed'
    ) u) AS numbers_unlinked;
+
+-- Re-run note: safe to execute again; every statement only touches rows with no link / no supplier yet.
