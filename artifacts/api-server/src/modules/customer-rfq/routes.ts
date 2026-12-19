@@ -1668,6 +1668,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       poFinalActualCost: null,
       poReferencePrice: null,
       categoryName: null,
+      categoryPath: null,
       categories: [],
     });
   }
@@ -1702,6 +1703,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       poFinalActualCost: cost?.finalActualCost ?? null,
       poReferencePrice: cost?.referencePrice ?? null,
       categoryName: null,
+      categoryPath: null,
       categories: [],
     });
   }
