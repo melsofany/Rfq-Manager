@@ -9,6 +9,8 @@ export const suppliersTable = pgTable("suppliers", {
   contactPerson: text("contact_person"),
   email: text("email"),
   phone: text("phone"),
+  // «رقم هاتف إضافي» — a second number, kept apart from the WhatsApp number.
+  phone2: text("phone2"),
   address: text("address"),
   // بيانات السجل التجاري والتسجيل الضريبي
   commercialRegister: text("commercial_register"),
