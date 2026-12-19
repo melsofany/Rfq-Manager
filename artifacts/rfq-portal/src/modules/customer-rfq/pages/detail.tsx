@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   UserCog,
   Printer,
+  FileText,
 } from "lucide-react";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { useAuth } from "@/contexts/AuthContext";
@@ -371,11 +372,20 @@ export default function CustomerRfqDetailPage() {
             </h1>
             <p className="text-muted-foreground text-sm">{rfq.customerName}</p>
           </div>
-          <Link href={`/customer-rfq/${rfq.id}/print`}>
-            <a className="mr-auto inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">
-              <Printer size={14} /> طباعة الطلب
-            </a>
-          </Link>
+          <div className="mr-auto flex items-center gap-2">
+            {rfq.status === "sent" && (
+              <Link href={`/customer-rfq/${rfq.id}/print?view=sent`}>
+                <a className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">
+                  <FileText size={14} /> عرض عرض السعر المُرسل
+                </a>
+              </Link>
+            )}
+            <Link href={`/customer-rfq/${rfq.id}/print`}>
+              <a className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">
+                <Printer size={14} /> طباعة الطلب
+              </a>
+            </Link>
+          </div>
         </div>
 
         {showAutoNumberWarning && (
