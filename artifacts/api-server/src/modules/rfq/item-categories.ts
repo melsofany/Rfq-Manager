@@ -22,6 +22,7 @@ import {
   itemCategoryKeywordsTable,
   auditLogTable,
   supplierCategoriesTable,
+  supplierItemCategoryLinksTable,
 } from "@workspace/db";
 import { eq, and, asc, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
@@ -257,7 +258,32 @@ router.get("/item-categories", requireAuth, async (req, res): Promise<void> => {
     .where(and(...conditions))
     .orderBy(asc(itemCategoriesTable.sortOrder), asc(itemCategoriesTable.name));
   const aliases = await loadAliases();
-  res.json(rows.map((c) => serializeCategory(c, aliases.get(c.id) ?? [])));
+  // How many suppliers are registered against each category — the operator's
+  // importance signal when picking responsibilities (a category with 40
+  // suppliers matters more than one with none). Direct links per category, then
+  // rolled up into the parent so a domain shows its whole subtree.
+  const linkCounts = await db
+    .select({
+      categoryId: supplierItemCategoryLinksTable.categoryId,
+      suppliers: sql<number>`count(distinct ${supplierItemCategoryLinksTable.supplierId})::int`,
+    })
+    .from(supplierItemCategoryLinksTable)
+    .groupBy(supplierItemCategoryLinksTable.categoryId);
+  const directSuppliers = new Map<number, number>();
+  for (const row of linkCounts) directSuppliers.set(row.categoryId, Number(row.suppliers) || 0);
+  const supplierCount = new Map<number, number>(directSuppliers);
+  for (const c of rows) {
+    if (c.parentId == null) continue;
+    const child = directSuppliers.get(c.id) ?? 0;
+    if (child === 0) continue;
+    supplierCount.set(c.parentId, (supplierCount.get(c.parentId) ?? 0) + child);
+  }
+  res.json(
+    rows.map((c) => ({
+      ...serializeCategory(c, aliases.get(c.id) ?? []),
+      supplierCount: supplierCount.get(c.id) ?? 0,
+    })),
+  );
 });
 
 router.post("/item-categories", async (req, res): Promise<void> => {
