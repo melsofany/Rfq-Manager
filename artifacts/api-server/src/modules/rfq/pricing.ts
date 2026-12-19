@@ -10,6 +10,10 @@ import {
   auditLogTable,
 } from "@workspace/db";
 import { eq, and, inArray, desc } from "drizzle-orm";
+import {
+  loadDescriptionTranslationsByPart,
+  translationForPart,
+} from "../../shared/item-description-translation";
 
 const router = Router();
 
@@ -60,6 +64,9 @@ router.get("/pricing/:token", async (req, res): Promise<void> => {
       ? isDateStringExpired(log.log.closeDate)
       : log.rfq.expiresAt != null && isTimestampExpired(log.rfq.expiresAt);
   const items = await db.select().from(rfqItemsTable).where(eq(rfqItemsTable.rfqId, log.rfq.id));
+  // The Arabic second line the supplier reads under each description. Resolved
+  // by part number against the item master — never by matching descriptions.
+  const translations = await loadDescriptionTranslationsByPart(items.map((i) => i.partNo));
 
   // Check if already submitted
   const [existingOffer] = await db
@@ -91,6 +98,7 @@ router.get("/pricing/:token", async (req, res): Promise<void> => {
         rfqItemId: oi.item.rfqItemId,
         partNo: oi.rfqItem?.partNo ?? null,
         description: oi.rfqItem?.description ?? null,
+        descriptionTranslation: translationForPart(translations, oi.rfqItem?.partNo),
         qty: oi.rfqItem?.qty ? parseFloat(oi.rfqItem.qty) : null,
         uom: oi.rfqItem?.uom ?? null,
         price: parseFloat(oi.item.price),
@@ -112,6 +120,7 @@ router.get("/pricing/:token", async (req, res): Promise<void> => {
       lineItem: i.lineItem,
       partNo: i.partNo,
       description: i.description,
+      descriptionTranslation: translationForPart(translations, i.partNo),
       uom: i.uom,
       qty: i.qty ? parseFloat(i.qty) : null,
       referencePrice: i.referencePrice ? parseFloat(i.referencePrice) : null,
