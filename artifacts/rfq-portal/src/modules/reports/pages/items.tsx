@@ -184,6 +184,11 @@ function ItemCard({ item }: { item: ItemHistory }) {
             )}
           </div>
           <p className="text-sm font-semibold text-foreground leading-snug">{item.description}</p>
+          {item.descriptionTranslation && (
+            <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground" dir="auto">
+              {item.descriptionTranslation}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-muted-foreground">
             {item.qty && (
               <span>
