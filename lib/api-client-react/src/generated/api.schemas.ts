@@ -538,6 +538,8 @@ export interface CustomerRfqLineItem {
   hasPo?: boolean;
   /** The buyer's note against this line. @nullable */
   notes?: string | null;
+  /** The line's own category name, independent of any assignment. @nullable */
+  categoryName?: string | null;
   createdAt: string;
 }
 
