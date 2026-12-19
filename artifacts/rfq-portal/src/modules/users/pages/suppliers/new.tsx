@@ -50,6 +50,9 @@ export default function NewSupplierPage() {
   // defect (length, prefix, stray characters) so the operator can fix it there.
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [phone2Error, setPhone2Error] = useState<string | null>(null);
+  // The number the welcome will be sent to, in E.164, waiting for the operator
+  // to say it is right. Nothing is sent and nothing is saved before that.
+  const [pending, setPending] = useState<{ phone: string; phone2: string } | null>(null);
   // Categories that may hold a supplier (a grouping category may not).
   const leaves = useMemo(() => leafCategoryIds(categories), [categories]);
 
@@ -60,7 +63,16 @@ export default function NewSupplierPage() {
         navigate(`/suppliers/${supplier.id}`);
       },
       onError: (err: unknown) => {
-        const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+        const data = (err as { response?: { data?: { error?: string; field?: string } } })?.response
+          ?.data;
+        const msg = data?.error;
+        // A number the provider says is not on WhatsApp belongs beside the field.
+        if (data?.field === "phone" || data?.field === "phone2") {
+          if (data.field === "phone") setPhoneError(msg ?? t("supNew.saveError"));
+          else setPhone2Error(msg ?? t("supNew.saveError"));
+          setPending(null);
+          return;
+        }
         setServerError(msg ?? t("supNew.saveError"));
       },
     },
@@ -99,12 +111,19 @@ export default function NewSupplierPage() {
     }
     setPhoneError(null);
     setPhone2Error(null);
+    // Show the number the welcome will go to, in international format, and wait
+    // for a yes. A mistyped number must never send a welcome to a stranger.
+    setPending({ phone: phoneCheck.value, phone2: phone2Check.value });
+  };
+
+  const confirmAndSave = () => {
+    if (!pending) return;
     const category = Array.from(selectedCats).join(",");
     createMutation.mutate({
       data: {
         ...form,
-        phone: phoneCheck.value,
-        phone2: phone2Check.value,
+        phone: pending.phone,
+        phone2: pending.phone2,
         category,
         invoiceHasVat,
       } as Parameters<typeof createMutation.mutate>[0]["data"],
@@ -369,6 +388,27 @@ export default function NewSupplierPage() {
             <div className="flex items-center gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
               <AlertCircle size={14} />
               <span>{serverError}</span>
+            </div>
+          )}
+
+          {pending && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-2" dir="rtl">
+              <p className="text-sm font-semibold">رقم الواتساب اللي هيتبعت عليه رسالة الترحيب</p>
+              <p className="text-lg font-bold" dir="ltr">
+                {pending.phone}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                الرقم ده صح على واتساب؟ الترحيب بيتبعت مرة واحدة بس عند التسجيل، ومش بيتبعت لرقم مش
+                متأكدين منه — لو فيه غلط ارجع صحّحه الأول.
+              </p>
+              <div className="flex gap-2 pt-1">
+                <Button type="button" onClick={confirmAndSave} disabled={createMutation.isPending}>
+                  أيوه، الرقم صح — ابعت الترحيب وسجّل
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setPending(null)}>
+                  رجوع للتصحيح
+                </Button>
+              </div>
             </div>
           )}
 
