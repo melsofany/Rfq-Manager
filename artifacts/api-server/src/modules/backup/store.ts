@@ -213,6 +213,21 @@ export async function tryAcquireBackupLock(): Promise<(() => Promise<void>) | nu
 }
 
 /**
+ * Did any backup attempt (success, failure or still running) already start
+ * today (UTC)? The boot compensation uses this so a restart never re-runs a
+ * dump that already failed today.
+ */
+export async function hasBackupAttemptToday(now = new Date()): Promise<boolean> {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const [row] = await db
+    .select({ id: dbBackupRunsTable.id })
+    .from(dbBackupRunsTable)
+    .where(sql`${dbBackupRunsTable.startedAt} >= ${start}`)
+    .limit(1);
+  return Boolean(row);
+}
+
+/**
  * Has a SUCCESS run already finished today (UTC)? Used by the boot
  * compensation so a restart never triggers a second backup for the same day.
  */

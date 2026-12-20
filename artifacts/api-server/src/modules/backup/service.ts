@@ -34,6 +34,7 @@ import {
   getBackupCounts,
   getLastBackup,
   getLastSuccessfulBackup,
+  hasBackupAttemptToday,
   hasSuccessfulBackupToday,
   listRecentBackups,
   loadBackupSettings,
@@ -89,6 +90,22 @@ export function isBackupConfigured(): boolean {
   return Boolean(
     process.env.DATABASE_URL && process.env.GOOGLE_ACCOUNT_BASE_64 && backupFolderId(),
   );
+}
+
+/**
+ * Kill switch for the backup job: `BACKUP_ENABLED=false` (also 0/off/no) pauses
+ * both the daily schedule and the boot compensation without touching the Drive
+ * credentials. Unset or true keeps the normal behaviour.
+ *
+ * Paused on 20 Dec 2026: the dump was taking the database down (Postgres went
+ * into recovery and killed the connection initDb was using), so every boot that
+ * retried the backup died half-way. A paused backup is safer than an app that
+ * cannot boot; remove the variable (or set it to true) to bring backups back.
+ */
+export function backupEnabled(): boolean {
+  const raw = (process.env.BACKUP_ENABLED ?? "").trim().toLowerCase();
+  if (!raw) return true;
+  return !["false", "0", "off", "no"].includes(raw);
 }
 
 /** Reasons the backup cannot run, for a precise admin message. */
@@ -283,6 +300,7 @@ export interface BackupResult {
 }
 
 export interface BackupStatus {
+  enabled: boolean;
   configured: boolean;
   configProblems: string[];
   folderId: string;
@@ -495,6 +513,7 @@ export async function getBackupStatus(): Promise<BackupStatus> {
     recent = [];
   }
   return {
+    enabled: backupEnabled(),
     configured: isBackupConfigured(),
     configProblems: backupConfigProblems(),
     folderId: backupFolderId(),
@@ -528,6 +547,12 @@ function msUntilNextRun(hourUtc: number): number {
  * advisory lock so several instances starting together do not all run it.
  */
 export function scheduleDailyBackup(): void {
+  if (!backupEnabled()) {
+    logger.warn(
+      "DB backup disabled by BACKUP_ENABLED=false — daily schedule and boot compensation skipped",
+    );
+    return;
+  }
   if (!isBackupConfigured()) {
     logger.info(
       { problems: backupConfigProblems() },
@@ -543,9 +568,16 @@ export function scheduleDailyBackup(): void {
     });
   };
 
-  // Compensation: only runs when today's backup is genuinely missing.
+  // Compensation: only runs when today's backup is genuinely missing — and
+  // never as a retry of an attempt that already ran today. The dump is heavy
+  // enough to take the database down, so a boot must not repeat it: on 20 Dec
+  // 2026 the retry killed Postgres mid-boot and initDb died with it.
   void (async () => {
     try {
+      if (await hasBackupAttemptToday()) {
+        logger.warn("Skipping the boot compensation backup — a backup attempt already ran today");
+        return;
+      }
       if (await isCompensationNeeded()) {
         logger.warn("No successful backup today — running a compensation backup");
         kickOff("compensation", true);
