@@ -46,8 +46,6 @@ export interface OffersPdfOptions {
   }>;
 }
 
-
-
 // Bundle: dist/assets (copied by build.mjs). Source/tests: src/assets.
 function assetPath(rel: string): string {
   const here = dirname(fileURLToPath(import.meta.url));
