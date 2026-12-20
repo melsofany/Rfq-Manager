@@ -13,6 +13,7 @@
  */
 import { guardFor } from "../../shared/permissions";
 import { Router } from "express";
+import { requireNumericIdParam } from "../../shared/route-params";
 import {
   db,
   itemCategoriesTable,
@@ -34,6 +35,7 @@ import { canonicalCategoryName, findCategoryClash } from "../../shared/category-
 import { findActiveTwin } from "../../shared/category-dedupe";
 
 const router = Router();
+requireNumericIdParam(router);
 router.use("/item-categories", guardFor("/item-categories"));
 router.use("/employees", guardFor("/employees"));
 
