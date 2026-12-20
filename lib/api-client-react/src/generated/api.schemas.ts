@@ -341,6 +341,11 @@ export interface CustomerRfqSheetRow {
   partNo?: string | null;
   /** @nullable */
   description?: string | null;
+  /**
+     * The stored Arabic translation of the description, printed as a second line under it (never instead of it). Resolved through the line's item-master link; a legacy row with no link has none.
+     * @nullable
+     */
+  descriptionTranslation?: string | null;
   /** @nullable */
   uom?: string | null;
   /** @nullable */

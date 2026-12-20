@@ -1,7 +1,7 @@
 import PDFDocument from "pdfkit";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 
 const VAT_RATE = 0.14;
 
@@ -14,6 +14,11 @@ export interface OffersPdfOptions {
   itemAnalysis: Array<{
     rfqItemId: number;
     description: string;
+    /**
+     * The stored Arabic translation of the description, printed as a SECOND
+     * line under the original in the same cell. The original is never changed.
+     */
+    descriptionTranslation?: string | null;
     partNo?: string | null;
     qty?: number | null;
     uom?: string | null;
@@ -41,27 +46,77 @@ export interface OffersPdfOptions {
   }>;
 }
 
-const LOGO_BASE64 =
-  "data:image/png;base64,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";
+// Bundle: dist/assets (copied by build.mjs). Source/tests: src/assets.
+function assetPath(rel: string): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const bundled = resolve(here, rel);
+  if (existsSync(bundled)) return bundled;
+  return resolve(here, "../..", rel);
+}
 
-function getLogoBuffer(): Buffer {
-  const base64 = LOGO_BASE64.replace("data:image/png;base64,", "");
-  return Buffer.from(base64, "base64");
+/**
+ * The logo, read from the asset the other documents use.
+ *
+ * It used to be an inline base64 literal whose bytes no longer matched
+ * `assets/logo.png`; PDFKit decodes a PNG asynchronously, so the bad image threw
+ * outside the `try` around `doc.image()` and the export never produced a file.
+ */
+function getLogoBuffer(): Buffer | null {
+  try {
+    const logoPath = assetPath("assets/logo.png");
+    if (existsSync(logoPath)) return readFileSync(logoPath);
+  } catch {
+    // no logo is better than no document
+  }
+  return null;
 }
 
 function getFontPath(): string | null {
   try {
-    const g = globalThis as Record<string, unknown>;
-    const baseDir: string =
-      typeof g.__dirname === "string"
-        ? (g.__dirname as string)
-        : dirname(fileURLToPath(import.meta.url));
-    const fontPath = resolve(baseDir, "assets/fonts/Amiri-Regular.ttf");
+    const fontPath = assetPath("assets/fonts/Amiri-Regular.ttf");
     if (existsSync(fontPath)) return fontPath;
   } catch {
     // ignore
   }
   return null;
+}
+
+// ─── RTL helper ─────────────────────────────────────────────────────────────
+// fontkit shapes an Arabic word correctly but lays the string out left to
+// right, so the WORD ORDER is reversed to make a line read right to left --
+// the same rule po-pdf.ts, rfq-pdf.ts, quotation-pdf.ts and sales-invoice-pdf.ts
+// use. Checked against a rendered quotation: with the reversal the line reads
+// "قاطع كهربائي مدمج NSX100F ...", without it the same line prints backwards.
+const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+function rtl(text: string): string {
+  if (!text) return text;
+  const trimmed = text.trim();
+  if (!ARABIC_RE.test(trimmed)) return trimmed;
+  const words = trimmed.split(/\s+/);
+  if (words.length <= 1) return trimmed;
+  return words.reverse().join(" ");
+}
+
+/** The minimum height of one comparison row (it held a single line before). */
+export const OFFERS_ROW_MIN_H = 22;
+const ROW_PAD_V = 5;
+const DESC_FONT_SIZE = 7.5;
+const TR_FONT_SIZE = 6.5;
+
+/**
+ * The height one comparison row needs for the text it will print.
+ *
+ * A row was a fixed 22pt with one clipped line of description, so a
+ * translation had nowhere to go. The caller measures the original and the
+ * translation with the exact options it draws them with and passes the heights
+ * here; the row grows to hold both and never shrinks below its old height.
+ */
+export function offersRowHeight(descHeight: number, trHeight: number): number {
+  return Math.max(
+    OFFERS_ROW_MIN_H,
+    ROW_PAD_V + descHeight + (trHeight > 0 ? trHeight + 2 : 0) + ROW_PAD_V,
+  );
 }
 
 function fmt(n: number): string {
@@ -118,10 +173,13 @@ export function generateOffersPdf(opts: OffersPdfOptions): Promise<Buffer> {
       const HEADER_H = 72;
       doc.rect(MARGIN, MARGIN, CONTENT_W, HEADER_H).fill(BLUE);
 
-      try {
-        doc.image(getLogoBuffer(), MARGIN + CONTENT_W - 68, MARGIN + 6, { height: 58 });
-      } catch {
-        /* skip */
+      const logo = getLogoBuffer();
+      if (logo) {
+        try {
+          doc.image(logo, MARGIN + CONTENT_W - 68, MARGIN + 6, { height: 58 });
+        } catch {
+          /* skip */
+        }
       }
 
       doc
@@ -266,7 +324,7 @@ export function generateOffersPdf(opts: OffersPdfOptions): Promise<Buffer> {
 
       const totalTableW = mainW + supGroupW * allSuppliers.length + SUMMARY_W;
       const tableX = MARGIN + Math.max(0, (CONTENT_W - totalTableW) / 2);
-      const ROW_H = 22;
+      const ROW_H = OFFERS_ROW_MIN_H;
       const NOTES_ROW_H = 14;
       const PAGE_H = doc.page.height;
 
@@ -362,25 +420,44 @@ export function generateOffersPdf(opts: OffersPdfOptions): Promise<Buffer> {
       y = drawHeader(y);
 
       opts.itemAnalysis.forEach((item, idx) => {
+        // The description cell carries the original and, under it, its Arabic
+        // second line. Measure both with the options they are drawn with, so
+        // the row height is the height that appears on the page.
+        const descW = mainCols[1].w - 6;
+        const descText = item.description ?? "";
+        const trRaw = (item.descriptionTranslation ?? "").trim();
+        // Arabic needs the Arabic font; without it the line is left out rather
+        // than printed as unreadable boxes.
+        const trText = fontPath && trRaw ? rtl(trRaw) : "";
+        doc.font(FONT).fontSize(DESC_FONT_SIZE);
+        const descH = doc.heightOfString(descText, { width: descW, lineBreak: true });
+        const trH = trText
+          ? doc
+              .font(FONT)
+              .fontSize(TR_FONT_SIZE)
+              .heightOfString(trText, { width: descW, lineBreak: true })
+          : 0;
+        const rowH = offersRowHeight(descH, trH);
+
         // ── check space for item row + potential notes row ────────────────
-        if (y + ROW_H > PAGE_H - MARGIN - 20) {
+        if (y + rowH > PAGE_H - MARGIN - 20) {
           y = addContinuationPage();
           y = drawHeader(y);
         }
 
         const rowBg = idx % 2 === 0 ? "#ffffff" : GREY;
-        doc.rect(tableX, y, totalTableW, ROW_H).fill(rowBg);
+        doc.rect(tableX, y, totalTableW, rowH).fill(rowBg);
 
         let cx = tableX;
         mainCols.forEach((col) => {
-          doc.rect(cx, y, col.w, ROW_H).stroke(BORDER);
+          doc.rect(cx, y, col.w, rowH).stroke(BORDER);
           cx += col.w;
         });
         allSuppliers.forEach(() => {
-          doc.rect(cx, y, supGroupW, ROW_H).stroke(BORDER);
+          doc.rect(cx, y, supGroupW, rowH).stroke(BORDER);
           cx += supGroupW;
         });
-        doc.rect(cx, y, SUMMARY_W, ROW_H).stroke(BORDER);
+        doc.rect(cx, y, SUMMARY_W, rowH).stroke(BORDER);
 
         cx = tableX;
         const textY = y + 7;
@@ -398,9 +475,18 @@ export function generateOffersPdf(opts: OffersPdfOptions): Promise<Buffer> {
 
         doc
           .font(FONT)
-          .fontSize(7.5)
+          .fontSize(DESC_FONT_SIZE)
           .fillColor("#1a1a1a")
-          .text(item.description, cx + 3, textY, { width: mainCols[1].w - 6, lineBreak: false });
+          .text(descText, cx + 3, y + ROW_PAD_V, { width: descW, lineBreak: true });
+        // The translation is a second line in the same cell: the original above
+        // is printed exactly as stored.
+        if (trText) {
+          doc
+            .font(FONT)
+            .fontSize(TR_FONT_SIZE)
+            .fillColor("#5b6b7c")
+            .text(trText, cx + 3, doc.y + 2, { width: descW, lineBreak: true });
+        }
         cx += mainCols[1].w;
 
         doc
@@ -501,7 +587,7 @@ export function generateOffersPdf(opts: OffersPdfOptions): Promise<Buffer> {
             lineBreak: true,
           });
 
-        y += ROW_H;
+        y += rowH;
 
         // ── ITEM DETAILS ROW (delivery days + notes) ─────────────────────
         const DETAILS_ROW_H = 20;

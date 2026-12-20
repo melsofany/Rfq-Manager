@@ -1204,6 +1204,13 @@ interface SheetRow {
   lineItem: string | null;
   partNo: string | null;
   description: string | null;
+  /**
+   * The stored Arabic translation of the description — a SECOND line under it,
+   * never instead of it. Resolved only through the line's item-master link: a
+   * legacy row with no link keeps its data and simply has no translation, and
+   * nothing is ever matched by description text.
+   */
+  descriptionTranslation: string | null;
   uom: string | null;
   rfqQty: string | null;
   rfqUnitPrice: string | null;
@@ -1364,6 +1371,9 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
     .select({
       rfqItemId: customerRfqItemsTable.id,
       itemCode: itemMasterTable.code,
+      // The Arabic second line comes from the linked item master row — the
+      // sheet never guesses a translation from the description text.
+      itemTranslation: itemMasterTable.descriptionTranslation,
       lineItem: customerRfqItemsTable.lineItem,
       partNo: customerRfqItemsTable.partNo,
       description: customerRfqItemsTable.description,
@@ -1573,6 +1583,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       lineItem: i.lineItem,
       partNo: i.partNo,
       description: i.description,
+      descriptionTranslation: (i.itemTranslation ?? "").trim() || null,
       uom: i.uom,
       rfqQty: i.rfqQty,
       rfqUnitPrice: i.rfqUnitPrice,
@@ -1654,6 +1665,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       lineItem: null,
       partNo: null,
       description: null,
+      descriptionTranslation: null,
       uom: null,
       rfqQty: null,
       rfqUnitPrice: null,
@@ -1689,6 +1701,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       lineItem: p.lineItem,
       partNo: p.partNo,
       description: p.description,
+      descriptionTranslation: null,
       uom: p.uom,
       rfqQty: null,
       rfqUnitPrice: null,
@@ -1856,6 +1869,8 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
         lineItem: r.lineItem,
         partNo: r.partNo,
         description: r.description,
+        // The Arabic second line, under the description in the same cell.
+        descriptionTranslation: r.descriptionTranslation ?? null,
         uom: r.uom,
         rfqQty: formatQty(r.rfqQty),
         rfqUnitPrice: formatQty(r.rfqUnitPrice),
