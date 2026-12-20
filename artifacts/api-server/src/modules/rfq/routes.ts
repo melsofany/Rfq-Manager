@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireNumericIdParam } from "../../shared/route-params";
 import { pickSendablePhone } from "../../shared/phone";
 import {
   loadDescriptionTranslationsByPart,
@@ -51,6 +52,9 @@ import {
 } from "../../shared/rfq-identity";
 
 const router = Router();
+// Every `:id` on this router is a row id: a non-numeric segment is a 404, not
+// a NaN that reaches Postgres as a 500.
+requireNumericIdParam(router);
 
 /** Public path of the supplier pricing guide PDF (served from the portal's public/). */
 const SUPPLIER_GUIDE_PATH = "/supplier-pricing-guide.pdf";
