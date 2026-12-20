@@ -81,11 +81,22 @@ function getFontPath(): string | null {
   return null;
 }
 
-// ─── Arabic second line ────────────────────────────────────────────────────
-// The translation is drawn as it is stored. PDFKit's fontkit layout already
-// places an Arabic run right-to-left (checked on the rendered page: a line
-// written ألف باء تاء ثاء جيم prints with ألف on the right), so reversing the
-// words here would print the sentence backwards.
+// ─── RTL helper ─────────────────────────────────────────────────────────────
+// fontkit shapes an Arabic word correctly but lays the string out left to
+// right, so the WORD ORDER is reversed to make a line read right to left --
+// the same rule po-pdf.ts, rfq-pdf.ts, quotation-pdf.ts and sales-invoice-pdf.ts
+// use. Checked against a rendered quotation: with the reversal the line reads
+// "قاطع كهربائي مدمج NSX100F ...", without it the same line prints backwards.
+const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+function rtl(text: string): string {
+  if (!text) return text;
+  const trimmed = text.trim();
+  if (!ARABIC_RE.test(trimmed)) return trimmed;
+  const words = trimmed.split(/\s+/);
+  if (words.length <= 1) return trimmed;
+  return words.reverse().join(" ");
+}
 
 /** The minimum height of one comparison row (it held a single line before). */
 export const OFFERS_ROW_MIN_H = 22;
@@ -417,7 +428,7 @@ export function generateOffersPdf(opts: OffersPdfOptions): Promise<Buffer> {
         const trRaw = (item.descriptionTranslation ?? "").trim();
         // Arabic needs the Arabic font; without it the line is left out rather
         // than printed as unreadable boxes.
-        const trText = fontPath ? trRaw : "";
+        const trText = fontPath && trRaw ? rtl(trRaw) : "";
         doc.font(FONT).fontSize(DESC_FONT_SIZE);
         const descH = doc.heightOfString(descText, { width: descW, lineBreak: true });
         const trH = trText
