@@ -1,5 +1,6 @@
 import { guardFor } from "../../shared/permissions";
 import { Router, type Request } from "express";
+import { requireNumericIdParam } from "../../shared/route-params";
 import { standingOf } from "../../shared/supplier-standing";
 import { otifScoreOf } from "../../shared/supplier-otif";
 import { parseSupplierNoteInput } from "../../shared/supplier-notes";
@@ -52,6 +53,7 @@ import {
 } from "../../shared/supplier-item-category-history";
 
 const router = Router();
+requireNumericIdParam(router);
 router.use("/suppliers", guardFor("/suppliers"));
 
 function toArray(cat: string | null | undefined): string[] {
