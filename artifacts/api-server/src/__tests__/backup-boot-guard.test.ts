@@ -114,7 +114,8 @@ describe("backup kill switch", () => {
   });
 
   it("still compensates a genuinely missed day", async () => {
-    driveFiles.create.mockRejectedValue(Object.assign(new Error("invalid_grant"), { code: 400 }));
+    // The upload never answers, so the run reaches the dump instead of aborting on it.
+    driveFiles.create.mockImplementation(() => new Promise(() => {}));
     scheduleDailyBackup();
     await new Promise((r) => setTimeout(r, 60));
     expect(store.hasBackupAttemptToday).toHaveBeenCalled();
