@@ -13,13 +13,18 @@ import type { Router, Request, Response, NextFunction } from "express";
  * `router.param("id", …)` is the right place for the guard because it runs for
  * EVERY `:id` route of that router, including ones added later, so no handler
  * can forget it. Each handler keeps its own `parseInt`; this only refuses a
- * segment that could never be an id, and answers 404 like any other missing
- * path rather than letting a NaN become a database error.
+ * segment that could never be an id.
+ *
+ * 400, not 404, because that is the decision this codebase already made for the
+ * same input: `GET /api/rfq/:id` answers «Invalid RFQ id — expected a number»
+ * for a word, an empty segment or a negative number, and `rfq-id-guard.test.ts`
+ * locks it. A second convention on the same kind of route would be worse than
+ * either one.
  */
 export function requireNumericIdParam(router: Router): void {
   router.param("id", (_req: Request, res: Response, next: NextFunction, value: string) => {
     if (!/^\d+$/.test(String(value))) {
-      res.status(404).json({ error: "Not found" });
+      res.status(400).json({ error: "Invalid id — expected a number" });
       return;
     }
     next();
