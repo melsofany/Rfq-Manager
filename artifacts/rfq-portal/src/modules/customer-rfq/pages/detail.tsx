@@ -32,10 +32,16 @@ import {
 } from "lucide-react";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { useAuth } from "@/contexts/AuthContext";
-import { canEditCustomerDoc, canPriceCustomerRfq, EDIT_PERM } from "@/lib/permissions";
+import {
+  canEditCustomerDoc,
+  canPriceCustomerRfq,
+  EDIT_PERM,
+  hasPermission,
+} from "@/lib/permissions";
 import { toast } from "sonner";
 import { useCustomerRfqNoAvailability } from "../hooks/use-customer-rfq-no-availability";
 import { ActionErrorBlock } from "../components/ActionErrorBlock";
+import { ItemCodePicker } from "../components/ItemCodePicker";
 
 interface ItemRow {
   id?: number;
@@ -83,6 +89,9 @@ export default function CustomerRfqDetailPage() {
   // enforces the same role gate.
   const canEditSent = rfq?.status === "sent" && isPricingRole;
   const canFullEdit = (isDraft && canEdit) || canEditSent;
+  // Item codes are item-master data: the same permission that edits the item
+  // catalogue (`items:edit`) decides who may assign one. The API enforces it.
+  const canEditItemCodes = hasPermission(employee?.role, employee?.permissions, "items:edit");
   // A sent (finalized) RFQ is re-priced by writing the item prices alone (the
   // header stays untouched), so the manager is never blocked by a missing or
   // long-passed close date. `canPrice` mirrors the same gate.
@@ -480,6 +489,7 @@ export default function CustomerRfqDetailPage() {
                     <col style={{ width: 36 }} />
                     <col style={{ width: 150 }} />
                     <col style={{ width: 175 }} />
+                    <col style={{ width: 130 }} />
                     <col />
                     <col style={{ width: 80 }} />
                     <col style={{ width: 100 }} />
@@ -493,6 +503,9 @@ export default function CustomerRfqDetailPage() {
                       </th>
                       <th className="px-3 py-2 text-muted-foreground text-xs font-medium">
                         Line Item
+                      </th>
+                      <th className="px-3 py-2 text-muted-foreground text-xs font-medium">
+                        كود الصنف
                       </th>
                       <th className="px-3 py-2 text-muted-foreground text-xs font-medium">
                         التوصيف
@@ -528,6 +541,26 @@ export default function CustomerRfqDetailPage() {
                             className="h-7 w-full min-w-0 text-xs"
                             dir="ltr"
                           />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {row.id != null && canEditItemCodes ? (
+                            <ItemCodePicker
+                              itemId={row.id}
+                              currentCode={
+                                rfq?.items?.find((it) => it.id === row.id)?.itemCode ?? null
+                              }
+                              description={row.description}
+                              onSaved={() => {
+                                queryClient.invalidateQueries({
+                                  queryKey: getGetCustomerRfqQueryKey(id),
+                                });
+                              }}
+                            />
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              {row.id == null ? "بعد الحفظ" : "—"}
+                            </span>
+                          )}
                         </td>
                         <td className="px-2 py-1.5">
                           <Input
@@ -769,7 +802,23 @@ export default function CustomerRfqDetailPage() {
                               className="px-4 py-2.5 font-mono text-xs whitespace-nowrap"
                               dir="ltr"
                             >
-                              {it.itemCode ?? "—"}
+                              {canEditItemCodes && it.id != null ? (
+                                <ItemCodePicker
+                                  itemId={it.id}
+                                  currentCode={it.itemCode}
+                                  description={it.description}
+                                  onSaved={() => {
+                                    queryClient.invalidateQueries({
+                                      queryKey: getGetCustomerRfqQueryKey(id),
+                                    });
+                                    queryClient.invalidateQueries({
+                                      queryKey: getListCustomerRfqsQueryKey(),
+                                    });
+                                  }}
+                                />
+                              ) : (
+                                (it.itemCode ?? "—")
+                              )}
                             </td>
                             <td
                               className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"

@@ -8,11 +8,14 @@
  * Routes mounted:
  *   GET/POST   /customer-rfq
  *   GET/PATCH/DELETE /customer-rfq/:id
+ *   GET/PATCH      /customer-rfq/items/:itemId/item-code (كود الصنف)
  */
 import { Router, type IRouter } from "express";
 import customerRfqRouter from "./routes";
+import itemCodeRouter from "./item-code";
 
 const router: IRouter = Router();
 router.use(customerRfqRouter);
+router.use(itemCodeRouter);
 
 export default router;
