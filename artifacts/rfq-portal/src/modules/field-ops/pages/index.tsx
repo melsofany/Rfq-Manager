@@ -37,6 +37,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -200,7 +201,7 @@ export default function FieldOpsPage() {
 
   return (
     <Layout>
-      <div className="p-4 md:p-6 space-y-6">
+      <div className={PAGE_CLASS}>
         <div className="flex items-center gap-3">
           <Smartphone className="h-7 w-7 text-primary" />
           <div>
@@ -1355,7 +1356,7 @@ function SettingsTab() {
   ];
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="w-full space-y-6">
       <ErrorLine error={error} />
       <section className="space-y-4 rounded-lg border bg-card p-4">
         <div className="grid gap-4 md:grid-cols-2">
