@@ -41,6 +41,7 @@ import {
   Search,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 // The supplier API returns the item-category links the supplier can SUPPLY
 // (not part of the generated Supplier type — the endpoints are outside the
@@ -573,7 +574,7 @@ export default function SupplierDetailPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 max-w-4xl space-y-5">
+      <div className={PAGE_CLASS}>
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div className="flex items-center gap-3">
