@@ -22,7 +22,6 @@ import {
   AlertTriangle,
   Pencil,
   Lock,
-  ChevronDown,
   Highlighter,
   Eraser,
 } from "lucide-react";
@@ -32,6 +31,7 @@ import { getApiErrorMessage } from "@/lib/api-error";
 import { useCheckNumberAvailability } from "@/hooks/use-check-number-availability";
 import { useAuth } from "@/contexts/AuthContext";
 import { canEditCustomerDoc, EDIT_PERM } from "@/lib/permissions";
+import { RfqCellPicker } from "../components/RfqCellPicker";
 
 // Manual item highlight (admin/accountant/manager only) — tint the row on
 // /items (سجل البنود والطلبات) + show the note in its «السبب» column.
@@ -43,89 +43,6 @@ const HIGHLIGHT_COLORS = [
   { key: "red", label: "أحمر", bg: "bg-red-400" },
   { key: "purple", label: "بنفسجي", bg: "bg-purple-400" },
 ] as const;
-
-// Per-item combobox to pick a customer RFQ by number. Sets customerRfqId on the
-// row (and clears customerRfqItemId, since the specific rfq line link must be
-// re-established against the newly chosen RFQ).
-function RfqCellPicker({
-  rfqs,
-  rfqId,
-  rfqNo,
-  onPick,
-}: {
-  rfqs:
-    { id: number; customerRfqNo: string; internalNo: string; customerName: string }[] | undefined;
-  rfqId: number | null;
-  rfqNo: string;
-  onPick: (rfq: { id: number; customerRfqNo: string } | null) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [filter, setFilter] = useState("");
-
-  const selected = rfqs?.find((r) => r.id === rfqId);
-  const display = selected ? selected.customerRfqNo : rfqNo || filter;
-
-  const filtered = filter
-    ? (rfqs ?? [])
-        .filter(
-          (r) =>
-            r.customerRfqNo.toLowerCase().includes(filter.toLowerCase()) ||
-            r.internalNo.toLowerCase().includes(filter.toLowerCase()),
-        )
-        .slice(0, 50)
-    : (rfqs ?? []).slice(0, 50);
-
-  return (
-    <div className="relative">
-      <div className="flex">
-        <Input
-          value={display}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          placeholder="—"
-          className="h-7 text-xs rounded-l-none"
-          dir="ltr"
-        />
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="border border-r-0 border-border rounded-r-md px-1 bg-muted hover:bg-muted/80 text-muted-foreground"
-        >
-          <ChevronDown size={12} />
-        </button>
-      </div>
-      {open && (
-        <ul className="absolute z-50 mt-1 w-full max-h-48 overflow-y-auto bg-popover border border-border rounded-md shadow-md text-xs">
-          {filtered.length === 0 ? (
-            <li className="px-3 py-2 text-muted-foreground">لا توجد طلبات تسعير</li>
-          ) : (
-            filtered.map((r) => (
-              <li
-                key={r.id}
-                className="px-2 py-1 cursor-pointer hover:bg-accent hover:text-accent-foreground"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onPick({ id: r.id, customerRfqNo: r.customerRfqNo });
-                  setOpen(false);
-                  setFilter("");
-                }}
-              >
-                <div className="font-mono font-medium" dir="ltr">
-                  {r.customerRfqNo}
-                </div>
-                <div className="text-muted-foreground text-[10px]">{r.internalNo}</div>
-              </li>
-            ))
-          )}
-        </ul>
-      )}
-    </div>
-  );
-}
 
 // Strip trailing zeros from a NUMERIC value: "3.0000" → "3", "3.5000" → "3.5".
 function formatQty(qty: unknown): string {
