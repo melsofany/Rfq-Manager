@@ -19,12 +19,16 @@ import type { Router, Request, Response, NextFunction } from "express";
  * same input: `GET /api/rfq/:id` answers «Invalid RFQ id — expected a number»
  * for a word, an empty segment or a negative number, and `rfq-id-guard.test.ts`
  * locks it. A second convention on the same kind of route would be worse than
- * either one.
+ * either one, so the message is a parameter: the RFQ router passes its own
+ * wording, every other router takes the default.
  */
-export function requireNumericIdParam(router: Router): void {
+export function requireNumericIdParam(
+  router: Router,
+  message = "Invalid id — expected a number",
+): void {
   router.param("id", (_req: Request, res: Response, next: NextFunction, value: string) => {
     if (!/^\d+$/.test(String(value))) {
-      res.status(400).json({ error: "Invalid id — expected a number" });
+      res.status(400).json({ error: message });
       return;
     }
     next();
