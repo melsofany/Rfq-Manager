@@ -54,7 +54,7 @@ import {
 const router = Router();
 // Every `:id` on this router is a row id: a non-numeric segment is a 404, not
 // a NaN that reaches Postgres as a 500.
-requireNumericIdParam(router);
+requireNumericIdParam(router, "Invalid RFQ id — expected a number");
 
 /** Public path of the supplier pricing guide PDF (served from the portal's public/). */
 const SUPPLIER_GUIDE_PATH = "/supplier-pricing-guide.pdf";
