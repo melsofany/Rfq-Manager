@@ -22,6 +22,7 @@ import {
   Phone,
 } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -601,7 +602,7 @@ export default function ImportSuppliersTab() {
 
   if (step === "result" && result) {
     return (
-      <div className="p-6 max-w-2xl mx-auto space-y-5">
+      <div className={PAGE_CLASS}>
         <div className="text-center space-y-2">
           <div className="flex justify-center">
             {result.errors === 0 && result.skipped === 0 ? (
@@ -888,7 +889,7 @@ export default function ImportSuppliersTab() {
 
   // Upload step
   return (
-    <div className="p-6 space-y-5 max-w-xl mx-auto">
+    <div className={PAGE_CLASS}>
       <div>
         <h2 className="text-base font-semibold text-foreground">{t("supImp.uploadHeading")}</h2>
         <p className="text-muted-foreground text-xs mt-1">{t("supImp.supported")}</p>
