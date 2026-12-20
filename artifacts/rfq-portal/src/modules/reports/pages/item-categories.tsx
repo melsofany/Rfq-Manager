@@ -766,7 +766,11 @@ function ItemsCategoryList({
                     <td className="px-3 py-2 font-mono whitespace-nowrap" dir="ltr">
                       {r.partNo || "—"}
                     </td>
-                    <td className="px-3 py-2">{r.description || "—"}</td>
+                    <td className="px-3 py-2">
+                      <span className="block truncate" title={r.description ?? undefined}>
+                        {r.description || "—"}
+                      </span>
+                    </td>
                     <td className="px-3 py-2">
                       {r.categories.length > 0 ? (
                         <span className="inline-flex flex-wrap items-center gap-1">
