@@ -774,12 +774,14 @@ export default function CustomerRfqDetailPage() {
                             <td
                               className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"
                               dir="ltr"
+                              title={it.partNo ?? undefined}
                             >
                               {it.partNo ?? "—"}
                             </td>
                             <td
                               className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"
                               dir="ltr"
+                              title={it.lineItem ?? undefined}
                             >
                               {it.lineItem ?? "—"}
                             </td>
