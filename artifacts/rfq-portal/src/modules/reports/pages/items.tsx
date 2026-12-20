@@ -876,6 +876,14 @@ function SheetViewTab() {
                       <span className="block truncate" title={r.description ?? undefined}>
                         {cell(r.description)}
                       </span>
+                      {r.descriptionTranslation && (
+                        <span
+                          className="mt-0.5 block text-[10px] leading-snug text-muted-foreground"
+                          dir="auto"
+                        >
+                          {r.descriptionTranslation}
+                        </span>
+                      )}
                     </td>
                     <td className="px-2 py-1.5">
                       {(() => {
