@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireNumericIdParam } from "../../shared/route-params";
 import {
   db,
   purchaseOrdersTable,
@@ -49,6 +50,9 @@ import { loadFieldOpsSettings } from "../field-ops/service";
 import { isCancelledLine } from "./line-status";
 
 const router = Router();
+// Every `:id` on this router is a row id: a non-numeric segment is a 404, not
+// a NaN that reaches Postgres as a 500.
+requireNumericIdParam(router);
 /**
  * Item Code (كود الصنف) for a set of PO items, resolved the same way the line
  * itself is linked: PO item → customer PO item → customer RFQ line → item master.
