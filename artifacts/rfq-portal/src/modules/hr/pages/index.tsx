@@ -4671,36 +4671,38 @@ function ReportsTab() {
               ) : (
                 <>
                   <h3 className="font-medium">{t("hr.rep.attSummary")}</h3>
-                  <table className="w-full text-sm">
-                    <thead className="text-muted-foreground">
-                      <tr>
-                        <th className="p-2 text-start">{t("hr.col.no")}</th>
-                        <th className="p-2 text-start">{t("hr.col.name")}</th>
-                        <th className="p-2 text-end">{t("hr.rep.attPresentDays")}</th>
-                        <th className="p-2 text-end">{t("hr.rep.attAbsentDays")}</th>
-                        <th className="p-2 text-end">{t("hr.rep.attLeaveDays")}</th>
-                        <th className="p-2 text-end">{t("hr.rep.attMissionDays")}</th>
-                        <th className="p-2 text-end">{t("hr.rep.attLateDays")}</th>
-                        <th className="p-2 text-end">{t("hr.rep.attLateMinutes")}</th>
-                        <th className="p-2 text-end">{t("hr.rep.attIncompleteDays")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {attData.employees.map((s) => (
-                        <tr key={s.employeeId} className="border-t">
-                          <td className="p-2">{s.employeeNo}</td>
-                          <td className="p-2">{s.fullName}</td>
-                          <td className="p-2 text-end">{s.presentDays}</td>
-                          <td className="p-2 text-end">{s.absentDays}</td>
-                          <td className="p-2 text-end">{s.leaveDays}</td>
-                          <td className="p-2 text-end">{s.missionDays}</td>
-                          <td className="p-2 text-end">{s.lateDays}</td>
-                          <td className="p-2 text-end">{s.lateMinutes}</td>
-                          <td className="p-2 text-end">{s.incompleteDays}</td>
+                  <div className="w-full overflow-x-auto">
+                    <table className="w-full min-w-[560px] text-sm">
+                      <thead className="text-muted-foreground">
+                        <tr>
+                          <th className="p-2 text-start">{t("hr.col.no")}</th>
+                          <th className="p-2 text-start">{t("hr.col.name")}</th>
+                          <th className="p-2 text-end">{t("hr.rep.attPresentDays")}</th>
+                          <th className="p-2 text-end">{t("hr.rep.attAbsentDays")}</th>
+                          <th className="p-2 text-end">{t("hr.rep.attLeaveDays")}</th>
+                          <th className="p-2 text-end">{t("hr.rep.attMissionDays")}</th>
+                          <th className="p-2 text-end">{t("hr.rep.attLateDays")}</th>
+                          <th className="p-2 text-end">{t("hr.rep.attLateMinutes")}</th>
+                          <th className="p-2 text-end">{t("hr.rep.attIncompleteDays")}</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {attData.employees.map((s) => (
+                          <tr key={s.employeeId} className="border-t">
+                            <td className="p-2">{s.employeeNo}</td>
+                            <td className="p-2">{s.fullName}</td>
+                            <td className="p-2 text-end">{s.presentDays}</td>
+                            <td className="p-2 text-end">{s.absentDays}</td>
+                            <td className="p-2 text-end">{s.leaveDays}</td>
+                            <td className="p-2 text-end">{s.missionDays}</td>
+                            <td className="p-2 text-end">{s.lateDays}</td>
+                            <td className="p-2 text-end">{s.lateMinutes}</td>
+                            <td className="p-2 text-end">{s.incompleteDays}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
 
                   <h3 className="font-medium">{t("hr.rep.attDetails")}</h3>
                   <div className="max-h-96 overflow-auto">
@@ -4822,26 +4824,28 @@ function ReportsTab() {
                   {t("hr.rep.employees")}: <b>{pay.employees}</b>
                 </div>
               </div>
-              <table className="w-full text-sm">
-                <thead className="text-muted-foreground">
-                  <tr>
-                    <th className="p-2 text-start">{t("hr.col.dept")}</th>
-                    <th className="p-2 text-end">{t("hr.rep.employees")}</th>
-                    <th className="p-2 text-end">{t("hr.pay.gross")}</th>
-                    <th className="p-2 text-end">{t("hr.pay.net")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pay.byDepartment.map((d) => (
-                    <tr key={d.department} className="border-t">
-                      <td className="p-2">{d.department}</td>
-                      <td className="p-2 text-end">{d.count}</td>
-                      <td className="p-2 text-end">{money(d.gross)}</td>
-                      <td className="p-2 text-end">{money(d.net)}</td>
+              <div className="w-full overflow-x-auto">
+                <table className="w-full min-w-[480px] text-sm">
+                  <thead className="text-muted-foreground">
+                    <tr>
+                      <th className="p-2 text-start">{t("hr.col.dept")}</th>
+                      <th className="p-2 text-end">{t("hr.rep.employees")}</th>
+                      <th className="p-2 text-end">{t("hr.pay.gross")}</th>
+                      <th className="p-2 text-end">{t("hr.pay.net")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {pay.byDepartment.map((d) => (
+                      <tr key={d.department} className="border-t">
+                        <td className="p-2">{d.department}</td>
+                        <td className="p-2 text-end">{d.count}</td>
+                        <td className="p-2 text-end">{money(d.gross)}</td>
+                        <td className="p-2 text-end">{money(d.net)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </>
           ) : (
             <p className="text-sm text-muted-foreground">{payMsg ?? t("hr.pay.empty")}</p>
@@ -4861,26 +4865,28 @@ function ReportsTab() {
             />
           </div>
           {leave && (
-            <table className="w-full text-sm">
-              <thead className="text-muted-foreground">
-                <tr>
-                  <th className="p-2 text-start">{t("hr.col.name")}</th>
-                  <th className="p-2 text-end">{t("hr.rep.used")}</th>
-                  <th className="p-2 text-end">{t("hr.rep.remaining")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leave.rows.map((r) => (
-                  <tr key={r.employeeId} className="border-t">
-                    <td className="p-2">{r.name}</td>
-                    <td className="p-2 text-end">{r.used}</td>
-                    <td className="p-2 text-end">
-                      {r.remaining} / {leave.annualDays}
-                    </td>
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[420px] text-sm">
+                <thead className="text-muted-foreground">
+                  <tr>
+                    <th className="p-2 text-start">{t("hr.col.name")}</th>
+                    <th className="p-2 text-end">{t("hr.rep.used")}</th>
+                    <th className="p-2 text-end">{t("hr.rep.remaining")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {leave.rows.map((r) => (
+                    <tr key={r.employeeId} className="border-t">
+                      <td className="p-2">{r.name}</td>
+                      <td className="p-2 text-end">{r.used}</td>
+                      <td className="p-2 text-end">
+                        {r.remaining} / {leave.annualDays}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>
