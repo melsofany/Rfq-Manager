@@ -13,6 +13,7 @@
  */
 import { validateEmployeeNames } from "./employee-names";
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
+import { requireNumericIdParam } from "../../shared/route-params";
 import {
   db,
   employeesTable,
@@ -33,6 +34,9 @@ import { pairDayPunches } from "./punch-pairing";
 import { attendanceState, presentCount } from "./attendance-summary";
 
 const router: IRouter = Router();
+// Every `:id` on this router is a row id: a non-numeric segment is a 404, not
+// a NaN that reaches Postgres as a 500.
+requireNumericIdParam(router);
 
 type Session = { employeeId?: number; role?: string };
 

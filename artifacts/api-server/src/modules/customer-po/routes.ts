@@ -1,5 +1,6 @@
 import { guardFor } from "../../shared/permissions";
 import { Router } from "express";
+import { requireNumericIdParam } from "../../shared/route-params";
 import {
   db,
   customerPosTable,
@@ -17,6 +18,9 @@ import { requireAuth } from "../../middlewares/auth";
 import { lockItemRows } from "../rfq/attribution";
 
 const router = Router();
+// Every `:id` on this router is a row id: a non-numeric segment is a 404, not
+// a NaN that reaches Postgres as a 500.
+requireNumericIdParam(router);
 router.use("/customer-po", guardFor("/customer-po"));
 router.use("/customer-po", guardFor("/customer-po"));
 
