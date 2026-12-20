@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CheckCircle2, Clock, AlertTriangle, Lock, FileText } from "lucide-react";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 /** Row shown in the read-only submitted view */
 interface SubmittedRow {
@@ -218,7 +219,7 @@ export default function PricingPage() {
   /* ── Shared header component ──────────────────────────────────────────── */
   const PageHeader = () => (
     <div className="bg-[hsl(221,83%,20%)] text-white px-4 sm:px-6 py-4 sm:py-5 shadow-sm">
-      <div className="max-w-5xl mx-auto flex items-start gap-3 sm:gap-4">
+      <div className="w-full flex items-start gap-3 sm:gap-4">
         <img
           src="/logo.png"
           alt="Cortoba Supplies"
@@ -267,7 +268,7 @@ export default function PricingPage() {
       <div className="min-h-screen bg-background" dir="rtl">
         <PageHeader />
 
-        <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-4 sm:space-y-5">
+        <div className={PAGE_CLASS}>
           {/* Expired banner */}
           <div className="flex items-start gap-3 bg-muted border border-border rounded-lg px-4 sm:px-5 py-3 sm:py-4">
             <Lock size={18} className="text-muted-foreground flex-shrink-0 mt-0.5" />
@@ -442,7 +443,7 @@ export default function PricingPage() {
       <div className="min-h-screen bg-background" dir="rtl">
         <PageHeader />
 
-        <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-4 sm:space-y-5">
+        <div className={PAGE_CLASS}>
           {/* ── Banner: changes based on expired or not ── */}
           {isClientExpired ? (
             /* Expired + submitted → locked read-only notice */
@@ -677,7 +678,7 @@ export default function PricingPage() {
     <div className="min-h-screen bg-background" dir="rtl">
       <PageHeader />
 
-      <div className="max-w-5xl mx-auto p-4 sm:p-6">
+      <div className="w-full p-3 sm:p-5">
         <p className="text-muted-foreground text-sm mb-4 sm:mb-5">
           يرجى إدخال أفضل أسعاركم للبنود التي تستطيعون توريدها ثم إرسال العرض — يمكنكم تسعير بعض
           البنود فقط. هذا الرابط مخصص لشركتكم فقط — لا تشاركه مع أي جهة أخرى.
