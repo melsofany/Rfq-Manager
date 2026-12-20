@@ -435,8 +435,8 @@ function PendingReviewPanel({
             : "التصنيف الآلي لا يدخل الـ KPI قبل اعتماد المدير. افتح الطلب لاعتماد كل بند أو تعديله، أو اعتمد كل بنود الطلب مرة واحدة."}
         </p>
       </div>
-      <div className="bg-card border border-border rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
+      <div className="bg-card border border-border rounded-lg overflow-x-auto">
+        <table className="w-full min-w-[760px] text-sm">
           <thead>
             <tr className="bg-muted/60 border-b border-border text-right">
               <th className="px-3 py-2 text-xs font-medium text-muted-foreground">طلب العميل</th>
