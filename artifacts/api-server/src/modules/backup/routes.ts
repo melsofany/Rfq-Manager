@@ -11,6 +11,7 @@ import { Router, type IRouter } from "express";
 import { db, auditLogTable, type BackupRecipient } from "@workspace/db";
 import { requireAuth } from "../../middlewares/auth";
 import {
+  backupEnabled,
   getBackupStatus,
   isBackupConfigured,
   backupConfigProblems,
@@ -39,6 +40,12 @@ router.post("/backup/test-connection", requireAuth, async (_req, res) => {
 });
 
 router.post("/backup/run", requireAuth, async (_req, res) => {
+  if (!backupEnabled()) {
+    res.status(400).json({
+      error: "النسخ الاحتياطي متوقف مؤقتًا (BACKUP_ENABLED=false) — أعد تفعيله قبل التشغيل اليدوي",
+    });
+    return;
+  }
   if (!isBackupConfigured()) {
     res.status(400).json({
       error: `النسخ الاحتياطي غير مُفعَّل: ${backupConfigProblems().join("، ")}`,
