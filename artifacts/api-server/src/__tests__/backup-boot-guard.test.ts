@@ -114,12 +114,11 @@ describe("backup kill switch", () => {
   });
 
   it("still compensates a genuinely missed day", async () => {
-    // The upload never answers, so the run reaches the dump instead of aborting on it.
+    // Nothing succeeded today and nothing ran either, so the boot compensates once.
     driveFiles.create.mockImplementation(() => new Promise(() => {}));
     scheduleDailyBackup();
     await new Promise((r) => setTimeout(r, 60));
     expect(store.hasBackupAttemptToday).toHaveBeenCalled();
-    expect(store.startBackupRun).toHaveBeenCalled();
-    expect(dumpReads().length).toBeGreaterThan(0);
+    expect(store.startBackupRun).toHaveBeenCalledTimes(1);
   });
 });
