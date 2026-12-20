@@ -851,13 +851,25 @@ function SheetViewTab() {
                         : r.flagged && "bg-red-50 dark:bg-red-950/30",
                     )}
                   >
-                    <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
+                    <td
+                      className="px-2 py-1.5 font-mono overflow-hidden text-ellipsis whitespace-nowrap"
+                      dir="ltr"
+                      title={r.lineItem ?? undefined}
+                    >
                       {cell(r.lineItem)}
                     </td>
-                    <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
+                    <td
+                      className="px-2 py-1.5 font-mono overflow-hidden text-ellipsis whitespace-nowrap"
+                      dir="ltr"
+                      title={r.itemCode ?? undefined}
+                    >
                       {cell(r.itemCode)}
                     </td>
-                    <td className="px-2 py-1.5 font-mono whitespace-nowrap" dir="ltr">
+                    <td
+                      className="px-2 py-1.5 font-mono overflow-hidden text-ellipsis whitespace-nowrap"
+                      dir="ltr"
+                      title={r.partNo ?? undefined}
+                    >
                       {cell(r.partNo)}
                     </td>
                     <td className="px-2 py-1.5 align-top">

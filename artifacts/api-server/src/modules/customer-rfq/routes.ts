@@ -1606,6 +1606,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       out.push({
         categoryId: i.categoryId,
         categoryName: categoryNameById.get(i.categoryId) ?? null,
+        categoryPath: categoryPaths.get(i.categoryId) ?? null,
         employeeId: null,
         employeeName: null,
         isPrimary: true,
@@ -1615,6 +1616,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       out.push({
         categoryId: c.categoryId,
         categoryName: categoryNameById.get(c.categoryId) ?? null,
+        categoryPath: categoryPaths.get(c.categoryId) ?? null,
         employeeId: c.employeeId,
         employeeName: c.employeeId != null ? (employeeNameById.get(c.employeeId) ?? null) : null,
         isPrimary: false,
@@ -1871,6 +1873,11 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
         flagged: flagReason != null,
         flagReason,
         highlightColor: r.highlightColor ?? null,
+        // التصنيف: الاسم والمسار الكامل وكل التصنيفات المرتبطة بالبند. بدون
+        // الحقول دي كانت كل صفوف التقرير تظهر «غير مصنّف» رغم إن البند مصنّف.
+        categoryName: r.categoryName ?? null,
+        categoryPath: r.categoryPath ?? null,
+        categories: r.categories ?? [],
       };
     }),
   });
