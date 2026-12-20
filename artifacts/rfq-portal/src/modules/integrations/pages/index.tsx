@@ -27,6 +27,7 @@ import {
   AlertCircle,
   ExternalLink,
 } from "lucide-react";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -522,7 +523,7 @@ export default function IntegrationsPage() {
 
   return (
     <Layout>
-      <div className="p-6 max-w-5xl mx-auto space-y-8" dir="rtl">
+      <div className={PAGE_CLASS} dir="rtl">
         {/* Header */}
         <div>
           <h1 className="text-2xl font-bold text-gray-900">

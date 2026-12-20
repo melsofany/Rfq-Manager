@@ -184,7 +184,7 @@ export default function SupplierRegistrationPage() {
 
   const renderShell = (children: React.ReactNode) => (
     <div dir="rtl" className="min-h-screen bg-slate-100 py-8 px-3 sm:px-6">
-      <div className="max-w-2xl mx-auto">
+      <div className="w-full p-3 sm:p-5">
         <div className="bg-[#1e3a5f] rounded-t-xl px-6 py-5">
           <h1 className="text-white text-xl font-bold">Cortoba Supplies</h1>
           <p className="text-blue-200 text-sm mt-1">قرطبة للتوريدات — استكمال بيانات المورد</p>

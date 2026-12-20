@@ -16,6 +16,7 @@ import { ArrowLeft, AlertCircle, Landmark, FileText } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cleanPhoneInput, validateEgyptianPhone } from "@/lib/phone";
 import { TradeCategoryPicker } from "./TradeCategoryPicker";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 export default function NewSupplierPage() {
   const { t } = useLanguage();
@@ -185,7 +186,7 @@ export default function NewSupplierPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 max-w-2xl space-y-5">
+      <div className={PAGE_CLASS}>
         <div className="flex items-center gap-3">
           <Link href="/suppliers">
             <a className="text-muted-foreground hover:text-foreground">

@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ArrowLeft, AlertCircle } from "lucide-react";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { validateEgyptianPhone } from "@/lib/phone";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 const empty = {
   customerId: "",
@@ -72,7 +73,7 @@ export default function NewCustomerPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 max-w-2xl space-y-5">
+      <div className={PAGE_CLASS}>
         <div className="flex items-center gap-3">
           <Link href="/customers">
             <a className="text-muted-foreground hover:text-foreground">

@@ -30,6 +30,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { validateEgyptianPhone } from "@/lib/phone";
+import { PAGE_CLASS } from "@/components/PageShell";
 
 export default function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -157,7 +158,7 @@ export default function CustomerDetailPage() {
 
   return (
     <Layout>
-      <div className="p-4 sm:p-6 max-w-4xl space-y-5">
+      <div className={PAGE_CLASS}>
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div className="flex items-center gap-3">
