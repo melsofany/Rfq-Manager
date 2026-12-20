@@ -877,44 +877,30 @@ function SheetViewTab() {
                         {cell(r.description)}
                       </span>
                     </td>
-                    <td className="px-2 py-1.5 whitespace-nowrap">
-                      {r.categories && r.categories.length > 0 ? (
-                        <span className="inline-flex flex-wrap items-center gap-1">
-                          {r.categories.map((c) => (
-                            <span
-                              key={c.categoryId}
-                              title={[
-                                c.isPrimary ? "التصنيف الأساسي" : "تصنيف إضافي",
-                                c.categoryPath ? officialPath(c.categoryPath) : null,
-                                c.employeeName ? `المسؤول: ${c.employeeName}` : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" — ")}
-                              className={
-                                c.isPrimary
-                                  ? "inline-flex items-center px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
-                                  : "inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
-                              }
-                            >
-                              {shortPath(c.categoryPath, 2) ??
-                                (c.categoryName ? arabicPath(c.categoryName) : "غير مصنّف")}
-                            </span>
-                          ))}
-                        </span>
-                      ) : r.categoryName ? (
-                        <span
-                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
-                          title={
-                            [officialPath(r.categoryPath), r.categoryName]
-                              .filter(Boolean)
-                              .join(" — ") || undefined
-                          }
-                        >
-                          {shortPath(r.categoryPath, 2) ?? r.categoryName}
-                        </span>
-                      ) : (
-                        <span className="text-amber-600 dark:text-amber-400">غير مصنّف</span>
-                      )}
+                    <td className="px-2 py-1.5">
+                      {(() => {
+                        const list = r.categories ?? [];
+                        const primary = list.find((c) => c.isPrimary) ?? list[0];
+                        const name = primary?.categoryName ?? r.categoryName ?? null;
+                        const path = primary?.categoryPath ?? r.categoryPath ?? null;
+                        if (!name && !path) {
+                          return (
+                            <span className="text-amber-600 dark:text-amber-400">غير مصنّف</span>
+                          );
+                        }
+                        const title = [
+                          officialPath(path) ?? name,
+                          primary?.employeeName ? `المسؤول: ${primary.employeeName}` : null,
+                          list.length > 1 ? `+${list.length - 1} تصنيف` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" — ");
+                        return (
+                          <span className="block truncate" title={title}>
+                            {shortPath(path, 2) ?? name}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-2 py-1.5 whitespace-nowrap text-center">{cell(r.uom)}</td>
                     <td className="px-2 py-1.5 whitespace-nowrap">
