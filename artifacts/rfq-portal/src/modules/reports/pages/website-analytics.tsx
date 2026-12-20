@@ -41,7 +41,7 @@ function Table({ rows, label, keyName }: { rows: GroupRow[]; label: string; keyN
   const max = Math.max(1, ...rows.map((r) => r.views));
   return (
     <div className="bg-card border border-border rounded-lg overflow-hidden">
-      <table className="w-full text-sm">
+      <table className="w-full min-w-[640px] text-sm">
         <thead className="bg-muted/50 text-muted-foreground">
           <tr>
             <th className="text-start p-3 font-medium">{label}</th>
