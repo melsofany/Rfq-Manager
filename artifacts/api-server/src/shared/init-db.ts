@@ -4432,6 +4432,44 @@ export async function initDb(): Promise<void> {
     logger.error({ err }, "init-db: wa_canon_phone FAILED");
   }
 
+  // The canonical number, stored on the message row and indexed.
+  //
+  // A function call in a join condition cannot use an index: every query that
+  // wrote `v.phone = wa_canon_phone(w.phone)` had to read and rewrite the phone
+  // of all 10k messages before it could compare, and the numbers summary timed
+  // out at 20s on live whenever the database was busy. A generated column is
+  // computed once, at write time, so the same join is an index lookup.
+  //
+  // GENERATED, not a plain column kept up by hand: Postgres refuses any write
+  // whose phone_canon disagrees with phone, so the two can never drift.
+  //
+  // Non-fatal, and with a lock_timeout: the ALTER wants ACCESS EXCLUSIVE on the
+  // busiest table in the console, and boot must not queue behind a long reader.
+  try {
+    await client.query(`SET lock_timeout = '5s';`);
+    await client.query(`
+      ALTER TABLE whatsapp_chats
+        ADD COLUMN IF NOT EXISTS phone_canon TEXT
+        GENERATED ALWAYS AS (wa_canon_phone(phone)) STORED;
+    `);
+    await client.query(`RESET lock_timeout;`);
+  } catch (err) {
+    await client.query(`RESET lock_timeout;`).catch(() => undefined);
+    logger.error({ err }, "init-db: whatsapp_chats.phone_canon FAILED");
+  }
+
+  // CONCURRENTLY so building the index never blocks a write to the messages
+  // table, and its own statement: Postgres refuses CREATE INDEX CONCURRENTLY in
+  // a multi-statement string or inside a transaction block.
+  try {
+    await client.query(`
+      CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wa_chats_phone_canon
+        ON whatsapp_chats (phone_canon);
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: idx_wa_chats_phone_canon FAILED");
+  }
+
   // Which supplier owns which number, read from the supplier's own phone fields.
   // A supplier field may hold several numbers («a / b»), which is exactly the
   // case the old whole-field comparison missed. A number two suppliers share is
@@ -4472,11 +4510,25 @@ export async function initDb(): Promise<void> {
 
   // Rebuild the map whenever a supplier's numbers change. Statement-level: a
   // bulk import of 5,000 suppliers must rebuild it once, not 5,000 times.
+  //
+  // The refresh takes ACCESS EXCLUSIVE on the map, so it is guarded twice: a 2s
+  // lock_timeout means a long reader makes it skip rather than queue every
+  // reader behind it, and a swallowed exception means a cache can never fail the
+  // supplier write that triggered it. A skipped refresh self-heals on the next
+  // phone change or at the next boot.
+  //
+  // REFRESH ... CONCURRENTLY is not an option here: Postgres refuses it inside a
+  // function, so the guard is the timeout, not the concurrent form.
   try {
     await client.query(`
       CREATE OR REPLACE FUNCTION wa_refresh_supplier_numbers() RETURNS trigger AS $wa$
       BEGIN
-        REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;
+        SET LOCAL lock_timeout = '2s';
+        BEGIN
+          REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;
+        EXCEPTION WHEN OTHERS THEN
+          RAISE WARNING 'wa_supplier_numbers refresh skipped: %', SQLERRM;
+        END;
         RETURN NULL;
       END
       $wa$ LANGUAGE plpgsql;
