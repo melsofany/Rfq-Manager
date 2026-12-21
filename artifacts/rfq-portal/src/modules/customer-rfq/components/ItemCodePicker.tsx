@@ -124,10 +124,13 @@ export function ItemCodePicker({
     setRejecting(true);
     setError(null);
     try {
-      const res = await fetch(`/api/customer-rfq/item-code/proposals/${master.id}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
+      const res = await fetch(
+        `/api/customer-rfq/item-code/proposals/${master.id}?lineId=${itemId}`,
+        {
+          method: "DELETE",
+          credentials: "include",
+        },
+      );
       if (!res.ok) {
         setError(await readError(res));
         return;
@@ -140,7 +143,7 @@ export function ItemCodePicker({
     } finally {
       setRejecting(false);
     }
-  }, [data, onSaved]);
+  }, [data, itemId, onSaved]);
 
   // Item-master search (English terms work best: the master is stored in English).
   useEffect(() => {

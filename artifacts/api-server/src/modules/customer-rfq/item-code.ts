@@ -485,17 +485,37 @@ router.delete(
       res.status(409).json({ error: "هذا الصنف له كود أو معتمد — لا يمكن رفضه" });
       return;
     }
+    // `lineId` is the line the operator is standing on. Refusing FROM a line must
+    // work — that is where the button lives — so the line you act from is
+    // detached first, and the proposal is deleted only when nothing ELSE points
+    // at it. Without `lineId` the row must be completely unreferenced.
+    const requestedLineId = req.query.lineId != null ? Number(req.query.lineId) : null;
     const lines = await db
       .select({ id: customerRfqItemsTable.id, customerRfqId: customerRfqItemsTable.customerRfqId })
       .from(customerRfqItemsTable)
       .where(eq(customerRfqItemsTable.itemMasterId, itemMasterId))
-      .limit(5);
-    if (lines.length > 0) {
+      .limit(20);
+    const fromLine =
+      requestedLineId != null && Number.isInteger(requestedLineId)
+        ? (lines.find((l) => l.id === requestedLineId) ?? null)
+        : null;
+    if (requestedLineId != null && !fromLine) {
+      res.status(409).json({ error: "البند غير مرتبط بهذا الاقتراح" });
+      return;
+    }
+    const others = lines.filter((l) => l.id !== fromLine?.id);
+    if (others.length > 0) {
       res.status(409).json({
-        error: "الاقتراح مرتبط ببند طلب — افصل البند أو اعتمد الصنف بدل رفضه",
-        lines: lines.map((l) => ({ itemId: l.id, customerRfqId: l.customerRfqId })),
+        error: "الاقتراح مستخدم في بند آخر — اعتمده أو افصل البنود المرتبطة به أولاً",
+        lines: others.map((l) => ({ itemId: l.id, customerRfqId: l.customerRfqId })),
       });
       return;
+    }
+    if (fromLine) {
+      await db
+        .update(customerRfqItemsTable)
+        .set({ itemMasterId: null })
+        .where(eq(customerRfqItemsTable.id, fromLine.id));
     }
 
     // Aliases cascade with the row (FK ON DELETE CASCADE); the audit entry is
@@ -506,7 +526,9 @@ router.delete(
       entityType: "item_master",
       entityId: itemMasterId,
       employeeId: req.session?.employeeId ?? null,
-      description: `Rejected pending item proposal ${itemMasterId} «${(master.displayDescription ?? "").slice(0, 120)}» (no code, no linked line)`,
+      description: `Rejected pending item proposal ${itemMasterId} «${(master.displayDescription ?? "").slice(0, 120)}» (no code, ${
+        fromLine ? `detached from line ${fromLine.id}` : "no linked line"
+      })`,
       ipAddress: req.ip,
       userAgent: req.get("user-agent"),
     });
