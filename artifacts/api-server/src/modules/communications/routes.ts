@@ -2699,6 +2699,62 @@ router.get("/whatsapp/stats", requireAuth, async (req, res): Promise<void> => {
 // to a request, how it was decided, and how many numbers still belong to nobody.
 router.get("/whatsapp/link-stats", requireAuth, async (_req, res): Promise<void> => {
   try {
+    // One row, one read. The counters are precomputed by `wa_refresh_link_stats`
+    // (init-db) and kept fresh by triggers on the message, link and phone tables,
+    // so this endpoint never touches the supplier map and cannot queue behind a
+    // map refresh — which is what made it take 7-10s under load.
+    const cached = await db.execute(sql`
+      SELECT messages_total, messages_inbound, messages_outbound,
+             linked, linked_inbound, linked_outbound,
+             exact_count, high_count, medium_count, rfqs,
+             numbers_total, numbers_resolved, numbers_unlinked, numbers_dismissed,
+             (refreshed_at < now() - interval '5 seconds') AS stale
+      FROM whatsapp_link_stats
+      WHERE id
+    `);
+    let row = cached.rows[0] as Record<string, number | boolean> | undefined;
+    // A write marked the counters stale: refresh now, once. Normally ~80ms; the
+    // function gives up after 2s rather than hold a reader behind a map refresh.
+    if (row?.stale) {
+      await db.execute(sql`SELECT wa_refresh_link_stats(false)`);
+      const again = await db.execute(sql`
+        SELECT messages_total, messages_inbound, messages_outbound,
+               linked, linked_inbound, linked_outbound,
+               exact_count, high_count, medium_count, rfqs,
+               numbers_total, numbers_resolved, numbers_unlinked, numbers_dismissed
+        FROM whatsapp_link_stats
+        WHERE id
+      `);
+      row = (again.rows[0] as Record<string, number | boolean> | undefined) ?? row;
+    }
+    if (row) {
+      res.json({
+        messages: {
+          total: Number(row.messages_total),
+          inbound: Number(row.messages_inbound),
+          outbound: Number(row.messages_outbound),
+        },
+        links: {
+          linked: Number(row.linked),
+          linkedInbound: Number(row.linked_inbound),
+          linkedOutbound: Number(row.linked_outbound),
+          exact: Number(row.exact_count),
+          high: Number(row.high_count),
+          medium: Number(row.medium_count),
+          rfqs: Number(row.rfqs),
+        },
+        numbers: {
+          total: Number(row.numbers_total),
+          resolved: Number(row.numbers_resolved),
+          unlinked: Number(row.numbers_unlinked),
+          dismissed: Number(row.numbers_dismissed),
+        },
+      });
+      return;
+    }
+
+    // No cache row yet (a boot whose refresh failed): count live rather than
+    // answer with zeros.
     const [messages] = await db
       .select({
         total: sql<number>`COUNT(*)::int`,
