@@ -256,9 +256,9 @@ function CountChip({ value, label, tone }: { value: number; label: string; tone?
 }
 
 /**
- * One node of the tree. A main category expands to its sub-categories; a
- * sub-category expands to the suppliers filed on it. The count on the row is
- * that node's own count — for a main category, the whole subtree.
+ * One node of the tree. A segment expands to its families, a family to its
+ * branches, and a branch to the suppliers filed on it. The count on the row is
+ * that node's own count — for a segment or a family, the whole subtree.
  */
 function TreeNodeRow({
   node,
@@ -324,7 +324,10 @@ function TreeNodeRow({
 
         {hasChildren ? (
           <span className="flex shrink-0 items-center gap-1">
-            <CountChip value={node.children.length} label={t("sup.tree.subCount")} />
+            <CountChip
+              value={node.children.length}
+              label={depth === 0 ? t("sup.tree.familyCount") : t("sup.tree.subCount")}
+            />
             <CountChip value={node.subtreeSupplierCount} label={t("sup.tree.supplierCount")} />
           </span>
         ) : (
@@ -410,6 +413,19 @@ export function CategoriesTab({ canManage }: { canManage: boolean }) {
     );
   }, [data, q]);
 
+  // The tree has three real levels: segment at the top, then family, then
+  // branch. The counts are read off the tree itself, so a level that is empty
+  // simply reads 0 and the labels never describe a shape the tree does not have.
+  const levels = useMemo(() => {
+    const segments = data?.roots ?? [];
+    const families = segments.reduce((n, segment) => n + segment.children.length, 0);
+    const branches = segments.reduce(
+      (n, segment) => n + segment.children.reduce((m, family) => m + family.children.length, 0),
+      0,
+    );
+    return { segments: segments.length, families, branches };
+  }, [data]);
+
   const onMoved = (supplierName: string, categoryName: string) => {
     setFlash(t("sup.tree.moved", { name: supplierName, category: categoryName }));
     setTimeout(() => setFlash(null), 4000);
@@ -437,9 +453,10 @@ export function CategoriesTab({ canManage }: { canManage: boolean }) {
 
       {/* Counts that belong to different things, each on its own. */}
       <div className="flex flex-wrap items-center gap-2">
+        <CountChip value={levels.segments} label={t("sup.tree.segments")} />
+        <CountChip value={levels.families} label={t("sup.tree.families")} />
+        <CountChip value={levels.branches} label={t("sup.tree.branches")} />
         <CountChip value={data.totals.onLeaf} label={t("sup.tree.onLeaf")} />
-        <CountChip value={data.totals.parents} label={t("sup.tree.mainCategories")} />
-        <CountChip value={data.totals.leaves} label={t("sup.tree.subCategories")} />
         {data.totals.brandLeaves > 0 && (
           <CountChip value={data.totals.brandLeaves} label={t("sup.tree.brandCount")} />
         )}
