@@ -1,4 +1,4 @@
-import { guardFor } from "../../shared/permissions";
+import { currentRole, guardFor } from "../../shared/permissions";
 import { Router } from "express";
 import { requireNumericIdParam } from "../../shared/route-params";
 import {
@@ -144,7 +144,7 @@ async function loadPricingPermissions(req: any): Promise<Record<string, boolean>
  * a re-login.
  */
 export async function hasPricingAccess(req: any): Promise<boolean> {
-  const role = req.session?.role;
+  const role = await currentRole(req);
   if (role === "admin") return true;
   return mayPriceCustomerRfq(role, await loadPricingPermissions(req));
 }

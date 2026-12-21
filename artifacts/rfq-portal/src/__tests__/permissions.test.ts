@@ -6,12 +6,14 @@ import {
   ROLE_DEFAULTS,
   EDIT_PERM,
   PRICE_PERM,
+  CATEGORY_OWNERS_PERM,
   resolvePermissions,
   hasPermission,
   canEditCustomerDoc,
   canPriceCustomerRfq,
   canAssignItems,
   canManageItemAssignment,
+  canOwnCategories,
   ASSIGN_PERM,
   EXPLICIT_ONLY_PERMS,
   hasCustomPermissions,
@@ -50,32 +52,73 @@ describe("customer edit permissions catalog", () => {
   });
 });
 
-describe("item categories live under the items page", () => {
-  it("registers items:categories as a tab of the items group", () => {
-    const node = PERMISSION_CATALOG.find((n) => n.key === "items");
-    expect(node?.children?.map((c) => c.key)).toContain("items:categories");
-    expect(node?.children?.map((c) => c.key)).toContain("items:analysis");
-    expect(ALL_PERMISSION_KEYS).toContain("items:categories");
-    expect(ALL_PERMISSION_KEYS).toContain("items:analysis");
+describe("tabs follow their page (no tab-level permissions)", () => {
+  // The tab keys that used to hide a tab from a role whose defaults had drifted.
+  // Every one of them is gone: a page grant is all a tab needs, so a tab can
+  // never disappear from a page the employee may open.
+  const RETIRED_TAB_KEYS = [
+    "items:search",
+    "items:analysis",
+    "items:sheet",
+    "items:categories",
+    "suppliers:list",
+    "suppliers:import",
+    "purchase-orders:orders",
+    "purchase-orders:receipts",
+    "customer-po:orders",
+    "customer-po:deliveries",
+    "accounts:records",
+    "whatsapp:chats",
+    "whatsapp:templates",
+    "whatsapp:broadcast",
+    "whatsapp:settings",
+    "employees:employees",
+    "employees:representatives",
+    "ai-assistant:users",
+    "ai-assistant:settings",
+  ];
+
+  it("no retired tab key is in the catalog or any role default", () => {
+    for (const key of RETIRED_TAB_KEYS) {
+      expect(ALL_PERMISSION_KEYS).not.toContain(key);
+      for (const role of ["manager", "purchasing", "data_entry"] as const) {
+        expect(ROLE_DEFAULTS[role]).not.toContain(key);
+      }
+    }
   });
 
   it("no longer exposes item-categories as a standalone page", () => {
     expect(PAGE_KEYS).not.toContain("item-categories");
     expect(PERMISSION_CATALOG.some((n) => n.href === "/item-categories")).toBe(false);
   });
+});
 
-  it("grants the categories tab to manager + purchasing by default, not data_entry", () => {
-    expect(ROLE_DEFAULTS.manager).toContain("items:categories");
-    expect(ROLE_DEFAULTS.purchasing).toContain("items:categories");
-    expect(ROLE_DEFAULTS.data_entry).not.toContain("items:categories");
+describe("category ownership (items:owners)", () => {
+  it("is an action key under the items page", () => {
+    const node = PERMISSION_CATALOG.find((n) => n.key === "items");
+    expect(node?.children?.map((c) => c.key)).toContain(CATEGORY_OWNERS_PERM);
+    expect(ALL_PERMISSION_KEYS).toContain(CATEGORY_OWNERS_PERM);
   });
 
-  it("grants the whole items tab bar together so navigation is never a dead end", () => {
-    for (const role of ["manager", "purchasing"] as const) {
-      for (const tab of ["items:search", "items:analysis", "items:sheet", "items:categories"]) {
-        expect(ROLE_DEFAULTS[role]).toContain(tab);
-      }
-    }
+  it("is granted to manager by default, not to purchasing or data_entry", () => {
+    expect(ROLE_DEFAULTS.manager).toContain(CATEGORY_OWNERS_PERM);
+    expect(ROLE_DEFAULTS.purchasing).not.toContain(CATEGORY_OWNERS_PERM);
+    expect(ROLE_DEFAULTS.data_entry).not.toContain(CATEGORY_OWNERS_PERM);
+  });
+
+  it("canOwnCategories: admin always, role default, explicit grant/revoke", () => {
+    expect(canOwnCategories("admin", null)).toBe(true);
+    expect(canOwnCategories("manager", null)).toBe(true);
+    expect(canOwnCategories("purchasing", null)).toBe(false);
+    expect(canOwnCategories("data_entry", null)).toBe(false);
+    expect(canOwnCategories("purchasing", { items: true, "items:owners": true })).toBe(true);
+    expect(canOwnCategories("manager", { items: true })).toBe(false);
+  });
+
+  it("is independent of the staff-directory key", () => {
+    // Owning a family used to ride on employees:edit, which also opens the
+    // whole staff directory. The two keys are now separate.
+    expect(canOwnCategories("purchasing", { employees: true, "employees:edit": true })).toBe(false);
   });
 });
 
@@ -144,7 +187,7 @@ describe("canEditCustomerDoc", () => {
   it("a custom map that revokes the edit key forbids editing", () => {
     // Only page access granted, edit key absent from an explicit map → NOT granted
     // (the include model: an explicit map must list the keys it grants).
-    const map = { "customer-po": true, "customer-po:orders": true }; // no :edit
+    const map = { "customer-po": true }; // page access only, no :edit
     expect(hasCustomPermissions(map)).toBe(true);
     expect(canEditCustomerDoc("data_entry", map, EDIT_PERM.customerPo)).toBe(false);
   });

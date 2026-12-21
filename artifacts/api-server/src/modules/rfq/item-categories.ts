@@ -11,7 +11,12 @@
  *   GET    /employees/:id/categories           — categories an employee owns
  *   PUT    /employees/:id/categories           — replace (admin/manager)
  */
-import { guardFor } from "../../shared/permissions";
+import {
+  guardFor,
+  CATEGORY_OWNERS_PERM,
+  hasRole,
+  requirePermission,
+} from "../../shared/permissions";
 import { Router } from "express";
 import { requireNumericIdParam } from "../../shared/route-params";
 import {
@@ -715,8 +720,7 @@ router.post("/item-categories/:id/restore", async (req, res): Promise<void> => {
  * Admin/manager only, exactly like the supplier-category merge.
  */
 router.post("/item-categories/merge", async (req, res): Promise<void> => {
-  const role = req.session.role;
-  if (role !== "admin" && role !== "manager") {
+  if (!(await hasRole(req, "admin", "manager"))) {
     res.status(403).json({ error: "دمج التصنيفات متاح للمدير أو الأدمن فقط" });
     return;
   }
@@ -830,83 +834,87 @@ router.get("/employees/categories", requireAuth, async (_req, res): Promise<void
   res.json(byEmployee);
 });
 
-router.put("/employees/:id/categories", async (req, res): Promise<void> => {
-  const employeeId = parseInt(req.params.id as string, 10);
-  const { categories } = req.body as {
-    categories?: Array<{ categoryId: number; isPrimary?: boolean }>;
-  };
-  if (!Array.isArray(categories)) {
-    res.status(400).json({ error: "categories must be an array" });
-    return;
-  }
-  // Only FUNCTIONAL domains may be owned: an employee's specialisation list
-  // must not contain a subcategory or a brand (a brand never owns work, and a
-  // branch inherits its family's owner — it never carries one of its own).
-  // The picker sends only family ids; this guard is what tells a stale client
-  // (or a hand-built request) why a branch cannot be assigned.
-  if (categories.length > 0) {
-    const ids = [...new Set(categories.map((c) => Number(c.categoryId)).filter(Number.isFinite))];
-    const rows = ids.length
-      ? await db
-          .select({ id: itemCategoriesTable.id, kind: itemCategoriesTable.kind })
-          .from(itemCategoriesTable)
-          .where(inArray(itemCategoriesTable.id, ids))
-      : [];
-    const functional = new Set(
-      rows.filter((r) => (r.kind ?? "functional") === "functional").map((r) => r.id),
-    );
-    if (ids.some((id) => !functional.has(id))) {
-      res.status(400).json({
-        error: "الإسناد بيتسجل على العيلة (المجال الوظيفي) بس — الفروع بتورث مسؤولية عيلتها",
-      });
+router.put(
+  "/employees/:id/categories",
+  requirePermission(CATEGORY_OWNERS_PERM),
+  async (req, res): Promise<void> => {
+    const employeeId = parseInt(req.params.id as string, 10);
+    const { categories } = req.body as {
+      categories?: Array<{ categoryId: number; isPrimary?: boolean }>;
+    };
+    if (!Array.isArray(categories)) {
+      res.status(400).json({ error: "categories must be an array" });
       return;
     }
-  }
-  // At most one primary for this employee's own list. The cross-employee
-  // "one primary per CATEGORY" rule is enforced by the DB index below — this
-  // payload check only catches the obvious in-request case.
-  if (!assertAtMostOnePrimary(categories)) {
-    res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
-    return;
-  }
-
-  try {
-    await db.transaction(async (tx) => {
-      await tx
-        .delete(employeeCategoriesTable)
-        .where(eq(employeeCategoriesTable.employeeId, employeeId));
-      if (categories.length > 0) {
-        await tx.insert(employeeCategoriesTable).values(
-          categories.map((c) => ({
-            employeeId,
-            categoryId: c.categoryId,
-            isPrimary: !!c.isPrimary,
-          })),
-        );
+    // Only FUNCTIONAL domains may be owned: an employee's specialisation list
+    // must not contain a subcategory or a brand (a brand never owns work, and a
+    // branch inherits its family's owner — it never carries one of its own).
+    // The picker sends only family ids; this guard is what tells a stale client
+    // (or a hand-built request) why a branch cannot be assigned.
+    if (categories.length > 0) {
+      const ids = [...new Set(categories.map((c) => Number(c.categoryId)).filter(Number.isFinite))];
+      const rows = ids.length
+        ? await db
+            .select({ id: itemCategoriesTable.id, kind: itemCategoriesTable.kind })
+            .from(itemCategoriesTable)
+            .where(inArray(itemCategoriesTable.id, ids))
+        : [];
+      const functional = new Set(
+        rows.filter((r) => (r.kind ?? "functional") === "functional").map((r) => r.id),
+      );
+      if (ids.some((id) => !functional.has(id))) {
+        res.status(400).json({
+          error: "الإسناد بيتسجل على العيلة (المجال الوظيفي) بس — الفروع بتورث مسؤولية عيلتها",
+        });
+        return;
       }
-    });
-  } catch (err) {
-    // A second primary for a category already owned by another employee is
-    // rejected by the partial unique index — report it as a clear 400 rather
-    // than an opaque 500.
-    if (isUniqueViolation(err)) {
+    }
+    // At most one primary for this employee's own list. The cross-employee
+    // "one primary per CATEGORY" rule is enforced by the DB index below — this
+    // payload check only catches the obvious in-request case.
+    if (!assertAtMostOnePrimary(categories)) {
       res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
       return;
     }
-    throw err;
-  }
 
-  await db.insert(auditLogTable).values({
-    action: "employee.categories_updated",
-    entityType: "employee",
-    entityId: employeeId,
-    employeeId: req.session.employeeId,
-    description: `Employee ${employeeId} categories set to ${categories.map((c) => c.categoryId).join(",") || "(none)"}`,
-    ipAddress: req.ip,
-    userAgent: req.get("user-agent"),
-  });
+    try {
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(employeeCategoriesTable)
+          .where(eq(employeeCategoriesTable.employeeId, employeeId));
+        if (categories.length > 0) {
+          await tx.insert(employeeCategoriesTable).values(
+            categories.map((c) => ({
+              employeeId,
+              categoryId: c.categoryId,
+              isPrimary: !!c.isPrimary,
+            })),
+          );
+        }
+      });
+    } catch (err) {
+      // A second primary for a category already owned by another employee is
+      // rejected by the partial unique index — report it as a clear 400 rather
+      // than an opaque 500.
+      if (isUniqueViolation(err)) {
+        res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
+        return;
+      }
+      throw err;
+    }
 
-  res.json({ ok: true, count: categories.length });
-});
+    await db.insert(auditLogTable).values({
+      action: "employee.categories_updated",
+      entityType: "employee",
+      entityId: employeeId,
+      employeeId: req.session.employeeId,
+      description: `Employee ${employeeId} categories set to ${categories.map((c) => c.categoryId).join(",") || "(none)"}`,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent"),
+    });
+
+    res.json({ ok: true, count: categories.length });
+  },
+);
 
 export default router;

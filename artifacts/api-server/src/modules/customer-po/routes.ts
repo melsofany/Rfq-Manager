@@ -1,4 +1,4 @@
-import { guardFor } from "../../shared/permissions";
+import { guardFor, hasRole } from "../../shared/permissions";
 import { Router } from "express";
 import { requireNumericIdParam } from "../../shared/route-params";
 import {
@@ -782,8 +782,9 @@ router.patch("/customer-po/:id", requireAuth, async (req, res): Promise<void> =>
     return;
   }
   // Admins/managers may fully edit a sent PO (the portal gates the edit UI the
-  // same way); everyone else is restricted to drafts.
-  const canFullEditSent = req.session.role === "admin" || req.session.role === "manager";
+  // same way); everyone else is restricted to drafts. The role comes from the
+  // database, so a demotion applies without a re-login.
+  const canFullEditSent = await hasRole(req, "admin", "manager");
   if (existing.status !== "draft" && !canFullEditSent) {
     res.status(400).json({ error: "لا يمكن تعديل أمر شراء العميل بعد إرساله" });
     return;

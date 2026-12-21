@@ -1,8 +1,6 @@
 import { useState, useEffect } from "react";
 import { Layout } from "@/components/Layout";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { useAuth } from "@/contexts/AuthContext";
-import { hasPermission } from "@/lib/permissions";
 import DashboardTab from "./DashboardTab";
 import FinancialStatementsTab from "./FinancialStatementsTab";
 import JournalsTab from "./JournalsTab";
@@ -23,36 +21,21 @@ import SyncStatusTab from "./SyncStatusTab";
  *   الضرائب · الفواتير والمدفوعات · الإقفال الشهري والهوامش · دليل الحسابات ·
  *   حالة المزامنة
  *
- * Tabs are gated by the three semantic `accounts:*` permissions (records /
- * expenses / posting), NOT by the page-level `accounts` key — a manager holds
- * only the page key, so gating on the page key would hide every tab from them.
- * The selected tab is mirrored to `?tab=` so a link can deep-link into a page.
+ * Tabs follow the page: whoever may open «الحسابات» sees every tab. Actions
+ * inside a tab stay gated by their own keys (`accounts:posting` for posting,
+ * `accounts:expenses` for expenses), and the API enforces them. The selected tab
+ * is mirrored to `?tab=` so a link can deep-link into a page.
  */
 const TABS = [
-  { id: "dashboard", label: "لوحة الحسابات", perm: "accounts:records", Component: DashboardTab },
-  {
-    id: "statements",
-    label: "القوائم المالية",
-    perm: "accounts:posting",
-    Component: FinancialStatementsTab,
-  },
-  { id: "journals", label: "القيود والدفاتر", perm: "accounts:posting", Component: JournalsTab },
-  { id: "aging", label: "أعمار الديون", perm: "accounts:records", Component: AgingTab },
-  { id: "taxes", label: "الضرائب", perm: "accounts:posting", Component: TaxesTab },
-  {
-    id: "invoices",
-    label: "الفواتير والمدفوعات",
-    perm: "accounts:records",
-    Component: InvoicesTab,
-  },
-  {
-    id: "closing",
-    label: "الإقفال الشهري والهوامش",
-    perm: "accounts:expenses",
-    Component: MonthlyClosingTab,
-  },
-  { id: "coa", label: "دليل الحسابات", perm: "accounts:posting", Component: ChartOfAccountsTab },
-  { id: "sync", label: "حالة المزامنة", perm: "accounts:records", Component: SyncStatusTab },
+  { id: "dashboard", label: "لوحة الحسابات", Component: DashboardTab },
+  { id: "statements", label: "القوائم المالية", Component: FinancialStatementsTab },
+  { id: "journals", label: "القيود والدفاتر", Component: JournalsTab },
+  { id: "aging", label: "أعمار الديون", Component: AgingTab },
+  { id: "taxes", label: "الضرائب", Component: TaxesTab },
+  { id: "invoices", label: "الفواتير والمدفوعات", Component: InvoicesTab },
+  { id: "closing", label: "الإقفال الشهري والهوامش", Component: MonthlyClosingTab },
+  { id: "coa", label: "دليل الحسابات", Component: ChartOfAccountsTab },
+  { id: "sync", label: "حالة المزامنة", Component: SyncStatusTab },
 ];
 
 function tabFromUrl(): string {
@@ -61,16 +44,12 @@ function tabFromUrl(): string {
 }
 
 export default function AccountsPage() {
-  const { employee } = useAuth();
   const [tab, setTab] = useState(tabFromUrl);
 
-  // A manager is granted the PAGE key (`accounts`) but none of its children, so
-  // gating purely on the child keys would blank the page for them. A tab is
-  // visible when the page itself is granted, OR the specific child key is.
-  const pageGranted = hasPermission(employee?.role, employee?.permissions, "accounts");
-  const visible = TABS.filter(
-    (t) => pageGranted || hasPermission(employee?.role, employee?.permissions, t.perm),
-  );
+  // Tabs follow the page — no tab-level permission. (This used to filter by the
+  // `accounts:*` child keys, which a manager never held, so the fallback below
+  // was the only thing keeping the page alive.)
+  const visible = TABS;
   const activeId = visible.some((t) => t.id === tab) ? tab : (visible[0]?.id ?? "");
   const Active = visible.find((t) => t.id === activeId)?.Component;
 

@@ -1,9 +1,16 @@
 /**
  * Flexible per-employee permission system.
  *
- * The permission catalog is a tree: each top-level node is a sidebar page
- * (matching Layout navItems hrefs); a page may expose child nodes for its
- * tabs/sub-views so an admin can grant/revoke at the tab level too.
+ * The permission catalog is a flat list: each top-level node is a sidebar page
+ * (matching Layout navItems hrefs), and a page may carry ACTION keys as
+ * children (`customer-rfq:price`, `rfq:assign`, …).
+ *
+ * Tabs are NOT permission nodes. A tab belongs to its page: whoever may open a
+ * page sees all of its tabs. Tab-level gating used to hide the «استيراد» tab
+ * from a buyer who was allowed to import, and the whole tab strip from a page
+ * whose role default had drifted from the catalog — a capability the page
+ * showed and the API refused, or the other way round. Actions inside a tab stay
+ * gated by their own keys.
  *
  * Storage: a JSON map { "<key>": true } on the employee row (column
  * `employees.permissions`). When `permissions` is null, the role default
@@ -12,24 +19,23 @@
 
 export type Role = "admin" | "manager" | "purchasing" | "data_entry";
 
-/** A single permission node (page, or a tab within a page). */
+/** A single permission node (a page, or an action within a page). */
 export interface PermissionNode {
   /** Stable key, unique across the whole tree. */
   key: string;
-  /** Sidebar href for page-level nodes (undefined for tab nodes). */
+  /** Sidebar href for page-level nodes (undefined for action nodes). */
   href?: string;
   /** i18n key resolving to the localized label. */
   labelKey: string;
-  /** Child nodes (tabs within the page). */
+  /** Action keys within the page (never tabs — tabs follow the page). */
   children?: PermissionNode[];
 }
 
 /**
  * The full permission catalog — the single source of truth.
- * Page keys mirror the sidebar hrefs (without the leading slash).
- * Tab keys are `${pageKey}:${tabId}`.
- *
- * Keep this in sync with the tabs rendered in each page module.
+ * Page keys mirror the sidebar hrefs (without the leading slash); the children
+ * of a page are its ACTION keys. Tabs are deliberately absent: a tab follows
+ * its page, so a grant/revoke can never make one disappear.
  */
 export const PERMISSION_CATALOG: PermissionNode[] = [
   { key: "dashboard", href: "/dashboard", labelKey: "nav.dashboard" },
@@ -56,11 +62,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
     key: "customer-po",
     href: "/customer-po",
     labelKey: "nav.customerPo",
-    children: [
-      { key: "customer-po:orders", labelKey: "perm.customerPo.orders" },
-      { key: "customer-po:deliveries", labelKey: "perm.customerPo.deliveries" },
-      { key: "customer-po:edit", labelKey: "perm.customerPo.edit" },
-    ],
+    children: [{ key: "customer-po:edit", labelKey: "perm.customerPo.edit" }],
   },
   {
     key: "rfq",
@@ -75,11 +77,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
     key: "suppliers",
     href: "/suppliers",
     labelKey: "nav.suppliers",
-    children: [
-      { key: "suppliers:edit", labelKey: "perm.pageEdit" },
-      { key: "suppliers:list", labelKey: "perm.suppliers.list" },
-      { key: "suppliers:import", labelKey: "perm.suppliers.import" },
-    ],
+    children: [{ key: "suppliers:edit", labelKey: "perm.pageEdit" }],
   },
   {
     key: "items",
@@ -87,21 +85,14 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
     labelKey: "nav.items",
     children: [
       { key: "items:edit", labelKey: "perm.pageEdit" },
-      { key: "items:search", labelKey: "perm.items.search" },
-      { key: "items:analysis", labelKey: "perm.items.analysis" },
-      { key: "items:sheet", labelKey: "perm.items.sheet" },
-      { key: "items:categories", labelKey: "perm.items.categories" },
+      { key: "items:owners", labelKey: "perm.items.owners" },
     ],
   },
   {
     key: "purchase-orders",
     href: "/purchase-orders",
     labelKey: "nav.purchaseOrders",
-    children: [
-      { key: "purchase-orders:edit", labelKey: "perm.pageEdit" },
-      { key: "purchase-orders:orders", labelKey: "perm.po.orders" },
-      { key: "purchase-orders:receipts", labelKey: "perm.po.receipts" },
-    ],
+    children: [{ key: "purchase-orders:edit", labelKey: "perm.pageEdit" }],
   },
   {
     key: "accounts",
@@ -109,7 +100,6 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
     labelKey: "nav.accounts",
     children: [
       { key: "accounts:edit", labelKey: "perm.pageEdit" },
-      { key: "accounts:records", labelKey: "perm.accounts.records" },
       { key: "accounts:expenses", labelKey: "perm.accounts.expenses" },
       { key: "accounts:posting", labelKey: "perm.accounts.posting" },
     ],
@@ -129,23 +119,13 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
     key: "whatsapp",
     href: "/whatsapp",
     labelKey: "nav.whatsapp",
-    children: [
-      { key: "whatsapp:edit", labelKey: "perm.pageEdit" },
-      { key: "whatsapp:chats", labelKey: "perm.whatsapp.chats" },
-      { key: "whatsapp:templates", labelKey: "perm.whatsapp.templates" },
-      { key: "whatsapp:broadcast", labelKey: "perm.whatsapp.broadcast" },
-      { key: "whatsapp:settings", labelKey: "perm.whatsapp.settings" },
-    ],
+    children: [{ key: "whatsapp:edit", labelKey: "perm.pageEdit" }],
   },
   {
     key: "employees",
     href: "/employees",
     labelKey: "nav.employees",
-    children: [
-      { key: "employees:edit", labelKey: "perm.pageEdit" },
-      { key: "employees:employees", labelKey: "perm.employees.employees" },
-      { key: "employees:representatives", labelKey: "perm.employees.representatives" },
-    ],
+    children: [{ key: "employees:edit", labelKey: "perm.pageEdit" }],
   },
   {
     key: "hr",
@@ -174,11 +154,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
     key: "ai-assistant",
     href: "/ai-assistant",
     labelKey: "nav.aiAssistant",
-    children: [
-      { key: "ai-assistant:edit", labelKey: "perm.pageEdit" },
-      { key: "ai-assistant:users", labelKey: "perm.aiAssistant.users" },
-      { key: "ai-assistant:settings", labelKey: "perm.aiAssistant.settings" },
-    ],
+    children: [{ key: "ai-assistant:edit", labelKey: "perm.pageEdit" }],
   },
   {
     key: "backup",
@@ -191,7 +167,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
   },
 ];
 
-/** All permission keys flattened (pages + tabs). */
+/** All permission keys flattened (pages + actions). */
 export const ALL_PERMISSION_KEYS: string[] = (() => {
   const out: string[] = [];
   for (const node of PERMISSION_CATALOG) {
@@ -205,9 +181,10 @@ export const ALL_PERMISSION_KEYS: string[] = (() => {
 export const PAGE_KEYS: string[] = PERMISSION_CATALOG.map((n) => n.key);
 
 /**
- * Action-permission key that grants assigning/re-assigning an RFQ item to an
- * employee (and confirming its category). Grantable to every non-admin role by
- * default — it is a procurement decision, not a management one.
+ * Action-permission key that grants assigning / re-assigning a line to an
+ * employee. Held by manager and purchasing by default; an admin can grant it to
+ * anyone (a buyer) without making them a manager. The APPROVE of a suggested
+ * classification stays manager/admin — see `canApproveAssignment`.
  *
  * Declared before ROLE_DEFAULTS because that map references it at module load.
  */
@@ -216,12 +193,11 @@ export const ASSIGN_PERM = {
 } as const;
 
 /**
- * Tab keys of the Items page, declared before ROLE_DEFAULTS because that map
- * references it at module load. The roles that own the page get all three tabs
- * so switching between search / sheet / categories is never a dead end — a
- * granted `items:categories` with un-granted siblings would render no tab bar.
+ * Action-permission key that grants changing WHICH EMPLOYEE OWNS a category
+ * (the family ownership that decides who receives a family's lines). It used to
+ * ride on `employees:edit`, which also opens the staff directory.
  */
-const ITEMS_TABS = ["items:search", "items:analysis", "items:sheet", "items:categories"] as const;
+export const CATEGORY_OWNERS_PERM = "items:owners";
 
 /**
  * Pages that are NOT granted to non-admin roles by default. An admin can still
@@ -287,18 +263,17 @@ export const ROLE_DEFAULTS: Record<Exclude<Role, "admin">, string[]> = {
     "customer-rfq:edit",
     "customer-rfq:price",
     "customer-po:edit",
-    ...ITEMS_TABS,
     ASSIGN_PERM.itemAssign,
+    CATEGORY_OWNERS_PERM,
     FINANCE_PERM.select,
     FINANCE_PERM.confirm,
   ],
   purchasing: [
     ...PURCHASING_PAGES,
-    // Accounts writes stay with accountants and managers.
+    // Accounts writes stay with managers.
     ...editKeysOf(PURCHASING_PAGES.filter((k) => k !== "accounts")),
     "customer-rfq:edit",
     "customer-po:edit",
-    ...ITEMS_TABS,
     ASSIGN_PERM.itemAssign,
     // May choose what is to be paid; confirming the transfer is granted
     // explicitly (tick `finance:confirm`), never by default.
@@ -420,20 +395,30 @@ export function canConfirmPayment(role: string | undefined, permissions: Permiss
 }
 
 /**
- * Whether the employee may MANAGE item categorization/ownership — change which
- * category an item belongs to and who is responsible for it.
+ * Whether the employee may MANAGE item classification — change which category
+ * an item belongs to and approve a suggested classification.
  *
- * Admin/manager only, by ROLE. The `rfq:assign` grant deliberately does not
- * open this: assigning an item moves KPI responsibility between employees, and
- * the operator's rule is that only a manager or an admin does that. The editing
- * surface is `/items` → «تصنيفات البنود». Mirrors `hasAssignmentManageAccess`
- * on the backend so the UI never offers a control the API would reject.
+ * Admin/manager by ROLE. This is the classification/approval surface
+ * (`/items` → «تصنيفات البنود»), and approving moves KPI responsibility between
+ * employees; the API gates the approve endpoint on the same roles. Changing WHO
+ * OWNS a family is a separate key — see `canOwnCategories`.
  */
 export function canManageItemAssignment(
   role: string | undefined,
   _permissions: PermissionMap,
 ): boolean {
   return role === "admin" || role === "manager";
+}
+
+/**
+ * Whether the employee may change WHICH EMPLOYEE OWNS a category (the family
+ * ownership that decides who receives a family's lines). Admin is always
+ * privileged; anyone else needs the `items:owners` key. It used to ride on
+ * `employees:edit`, which also opened the whole staff directory.
+ */
+export function canOwnCategories(role: string | undefined, permissions: PermissionMap): boolean {
+  if (role === "admin") return true;
+  return resolvePermissions(role, permissions).has(CATEGORY_OWNERS_PERM);
 }
 
 /** Is a page (sidebar item) visible/accessible? Accepts a path like "/customer-rfq". */
@@ -474,29 +459,6 @@ export function firstAccessiblePath(
     if (node.href && granted.has(node.key)) return node.href;
   }
   return null;
-}
-
-/**
- * Given a page key and its full tab list (as rendered in the page),
- * return only the tabs the employee may see. Tabs without a catalog entry
- * (no `${pageKey}:${tabId}` permission defined) are always shown — only
- * explicitly-modelled tabs can be restricted.
- */
-export function filterTabs<T extends string>(
-  role: string | undefined,
-  permissions: PermissionMap,
-  pageKey: string,
-  tabs: readonly T[],
-): T[] {
-  if (role === "admin") return tabs.slice();
-  const granted = resolvePermissions(role, permissions);
-  return tabs.filter((tabId) => {
-    const key = `${pageKey}:${tabId}`;
-    // If the catalog defines this tab as a permission node, honour it;
-    // otherwise leave the tab visible (not every tab is permission-gated).
-    const isModelled = ALL_PERMISSION_KEYS.includes(key);
-    return !isModelled || granted.has(key);
-  });
 }
 
 /** Build an explicit permissions map from a set of granted keys (for the editor). */

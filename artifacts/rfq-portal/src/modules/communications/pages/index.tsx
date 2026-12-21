@@ -3,7 +3,6 @@ import { Link } from "wouter";
 import { Layout } from "@/components/Layout";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { filterTabs } from "@/lib/permissions";
 import {
   Search,
   Send,
@@ -365,14 +364,9 @@ function MediaMessage({ msg }: { msg: Message }) {
 
 // ─── Main Component ───────────────────────────────────────────────────────
 export default function WhatsAppPage() {
-  const { employee } = useAuth();
-  const allowedTabIds = filterTabs(employee?.role, employee?.permissions, "whatsapp", [
-    "chats",
-    "unlinked",
-    "templates",
-    "broadcast",
-    "settings",
-  ]);
+  // Tabs follow the page: whoever may open WhatsApp sees every tab. Only the
+  // actions inside them are permission-gated.
+  const allowedTabIds = ["chats", "unlinked", "templates", "broadcast", "settings"] as const;
   // «المحادثات» stays the opening tab for every role, as it always was: the
   // unlinked-numbers tab is not permission-gated, so taking the first allowed tab
   // would land a limited role on a list it never used to open.

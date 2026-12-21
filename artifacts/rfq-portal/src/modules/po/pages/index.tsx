@@ -12,7 +12,7 @@ import { Plus, Search, ShoppingCart, Ban, Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { useAuth } from "@/contexts/AuthContext";
-import { filterTabs, hasPermission, FINANCE_PERM } from "@/lib/permissions";
+import { hasPermission, FINANCE_PERM } from "@/lib/permissions";
 import GoodsReceiptPage from "./receipts";
 
 const STATUSES = ["all", "draft", "sent", "cancelled"];
@@ -34,7 +34,7 @@ interface PoFinanceStatus {
 export default function PurchaseOrdersListPage() {
   const [, navigate] = useLocation();
   const { employee } = useAuth();
-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "purchase-orders", PO_TABS);
+  const allowedTabs = PO_TABS;
   const maySelectForPayment = hasPermission(
     employee?.role,
     employee?.permissions,

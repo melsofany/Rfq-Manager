@@ -8,8 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Plus, Search, ShoppingCart } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
-import { filterTabs } from "@/lib/permissions";
 import CustomerDeliveriesPage from "./deliveries";
 
 const CPO_TABS = ["orders", "deliveries"] as const;
@@ -46,8 +44,7 @@ function FulfillmentStatusBadge({ status }: { status?: CustomerPoFulfillmentStat
 
 export default function CustomerPoPage() {
   const [, navigate] = useLocation();
-  const { employee } = useAuth();
-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "customer-po", CPO_TABS);
+  const allowedTabs = CPO_TABS;
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<string>(allowedTabs[0] ?? "orders");
 

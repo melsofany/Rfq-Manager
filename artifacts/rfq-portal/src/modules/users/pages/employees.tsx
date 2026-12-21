@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { filterTabs, hasPermission } from "@/lib/permissions";
+import { canOwnCategories, hasPermission } from "@/lib/permissions";
 import PermissionsEditor, { type PermissionsValue } from "./permissions-editor";
 import {
   Plus,
@@ -59,11 +59,8 @@ export default function EmployeesPage() {
   const canManageEmps = me?.role === "admin";
   // Category ownership is set by an admin OR a manager — a manager assigns a
   // category to themselves or to any team member from here.
-  const canSetCatOwners = me?.role === "admin" || me?.role === "manager";
-  const allowedTabs = filterTabs(me?.role, me?.permissions, "employees", [
-    "employees",
-    "representatives",
-  ] as const);
+  const canSetCatOwners = canOwnCategories(me?.role, me?.permissions);
+  const allowedTabs = ["employees", "representatives"] as const;
   const [activeTab, setActiveTab] = useState<"employees" | "representatives">(
     allowedTabs[0] ?? "employees",
   );

@@ -10,7 +10,6 @@ import { Plus, Search, FileText, Sparkles, CalendarClock, List } from "lucide-re
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { filterTabs } from "@/lib/permissions";
 import { OpenRequestsTab } from "./open-requests";
 
 const CUSTOMER_RFQ_TABS = ["list", "open"] as const;
@@ -18,12 +17,7 @@ type CustomerRfqTab = (typeof CUSTOMER_RFQ_TABS)[number];
 
 export default function CustomerRfqPage() {
   const { employee } = useAuth();
-  const allowedTabs = filterTabs(
-    employee?.role,
-    employee?.permissions,
-    "customer-rfq",
-    CUSTOMER_RFQ_TABS,
-  );
+  const allowedTabs = CUSTOMER_RFQ_TABS;
   const [tab, setTab] = useState<CustomerRfqTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
     const wanted: CustomerRfqTab = q === "open" ? "open" : "list";
