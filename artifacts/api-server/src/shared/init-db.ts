@@ -4490,8 +4490,15 @@ export async function initDb(): Promise<void> {
   }
 
   // One refresh at boot covers rows written before the map existed.
+  //
+  // CONCURRENTLY, and never fatal. During a rolling deploy the OLD instance is
+  // still answering and holds an ACCESS SHARE lock on the map for every read; a
+  // plain REFRESH wants ACCESS EXCLUSIVE, so it queues behind those readers until
+  // the new instance's connection is cut — which is exactly how the first version
+  // of this block failed a boot on live ("Connection terminated unexpectedly").
+  // A cache must never be able to take the service down.
   try {
-    await client.query(`REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;`);
+    await client.query(`REFRESH MATERIALIZED VIEW CONCURRENTLY whatsapp_supplier_numbers_mv;`);
   } catch (err) {
     logger.warn({ err }, "init-db: whatsapp_supplier_numbers initial refresh failed");
   }
