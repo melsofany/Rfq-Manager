@@ -64,11 +64,14 @@ export function ItemCodePicker({
   itemId,
   currentCode,
   description,
+  state,
   onSaved,
 }: {
   itemId: number;
   currentCode?: string | null;
   description?: string | null;
+  /** The server's verdict on this line's code: coded, pending approval, or missing. */
+  state?: "coded" | "pending" | "missing" | null;
   onSaved: (code: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -182,7 +185,16 @@ export function ItemCodePicker({
         dir="ltr"
         title={currentCode ? "تغيير كود الصنف" : "إسناد كود صنف لهذا البند"}
       >
-        {currentCode || <span className="text-muted-foreground">— إسناد كود</span>}
+        {currentCode ||
+          (state === "pending" ? (
+            <span className="text-amber-600 dark:text-amber-400">بانتظار الاعتماد</span>
+          ) : (
+            // A line with no catalogue row is not the same as a dash: it NEEDS a
+            // code, and saying so is the point of this cell.
+            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              يحتاج كود
+            </span>
+          ))}
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>

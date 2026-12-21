@@ -112,7 +112,80 @@ export async function initItemMasterSchema(): Promise<void> {
     `);
   } catch (err) {
     logger.error({ err }, "init: item master schema block FAILED");
+  }
+
+  // ── The arbiter the item-master INSERT asks for ───────────────────────────
+  // `createPending()` upserts with `ON CONFLICT (part_no) WHERE status = 'active'
+  // AND part_no IS NOT NULL`. Postgres refuses that statement outright — before
+  // writing anything — unless a unique index with that predicate exists, and the
+  // error is raised for EVERY new item, not only on a real conflict. This block
+  // is deliberately OUTSIDE the DDL block above: a multi-statement query is one
+  // implicit transaction, so a failure here used to roll the whole schema block
+  // back and take the index with it, every boot, silently. That is exactly how
+  // production ended up with no arbiter and every new RFQ line blank.
+  try {
+    await ensureActivePartNoArbiter(client);
+  } catch (err) {
+    logger.error({ err }, "init: item_master active part_no arbiter FAILED");
   } finally {
     client.release();
   }
+}
+
+// `pool.connect()` hands back a pg PoolClient whose `query` is heavily
+// overloaded; the two calls this module makes are a plain text query with an
+// optional parameter array, so the parameter is typed to that shape.
+type Queryable = {
+  query: (text: string, values?: any[]) => Promise<{ rows: any[] }>;
+};
+
+/**
+ * Create the partial unique index on item_master(part_no) that the item-master
+ * upsert names as its conflict target, and report (then resolve) the duplicate
+ * active part numbers that would make the CREATE fail.
+ *
+ * Idempotent: `IF NOT EXISTS` plus a no-op when the data is already clean. It
+ * never lets the migration die on dirty data — it clears `part_no` on the losing
+ * duplicates (keeping the row that already carries a code), logs every one, and
+ * then creates the index.
+ */
+async function ensureActivePartNoArbiter(client: Queryable): Promise<void> {
+  const dupes = await client.query(
+    `SELECT part_no, count(*)::int AS n FROM item_master
+      WHERE status = 'active' AND part_no IS NOT NULL
+      GROUP BY part_no HAVING count(*) > 1`,
+  );
+  if (dupes.rows.length > 0) {
+    let cleared = 0;
+    for (const row of dupes.rows) {
+      const partNo = String(row.part_no);
+      const holders = await client.query(
+        `SELECT id, code FROM item_master
+          WHERE status = 'active' AND part_no = $1
+          ORDER BY (code IS NULL), id`,
+        [partNo],
+      );
+      const keep = holders.rows[0];
+      const drop = holders.rows.slice(1).map((r) => Number(r.id));
+      if (drop.length === 0) continue;
+      await client.query(
+        `UPDATE item_master SET part_no = NULL, updated_at = NOW() WHERE id = ANY($1::int[])`,
+        [drop],
+      );
+      cleared += drop.length;
+      logger.warn(
+        { partNo, keptId: keep ? Number(keep.id) : null, clearedIds: drop },
+        "init: duplicate active part numbers — kept one row, cleared part_no on the rest",
+      );
+    }
+    logger.warn(
+      { duplicatePartNumbers: dupes.rows.length, clearedRows: cleared },
+      "init: item_master duplicate active part numbers resolved before the unique index",
+    );
+  }
+  await client.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS item_master_part_no_active_key
+       ON item_master (part_no)
+       WHERE status = 'active' AND part_no IS NOT NULL`,
+  );
 }

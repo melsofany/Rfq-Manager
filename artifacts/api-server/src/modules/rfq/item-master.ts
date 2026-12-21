@@ -38,7 +38,7 @@ import {
   unspscCodeSeqTable,
   customerRfqItemsTable,
 } from "@workspace/db";
-import { and, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { normalizeText } from "./classification";
 import { PART_NUMBER_PLACEHOLDERS } from "./item-identity";
 import { matchItemWithModel, type MatchCandidate } from "./item-match-model";
@@ -214,7 +214,7 @@ export interface Proposal {
   status: "pending" | "active";
   proposedUnspscCode: string | null;
   shortlist: ShortlistEntry[];
-  matchedBy: "alias" | "description" | "search" | "model" | "model-review" | "existing";
+  matchedBy: "alias" | "description" | "search" | "model" | "model-review" | "existing" | "catalog";
   code: string | null;
 }
 
@@ -275,6 +275,29 @@ export async function resolveItemMaster(input: ItemMasterInput): Promise<Proposa
       shortlist: [],
       matchedBy: partNo ? "alias" : "description",
       code: known.code ?? null,
+    };
+  }
+
+  // The catalogue the coding screen already searches. A line whose item is
+  // already in the master WITH a code takes that code at ENTRY — the same link
+  // the picker's «صنف موجود» path writes, only without the click. This is the
+  // step that was missing: exact alias/description alone missed every line
+  // worded slightly differently from the row it belongs to (the same item was
+  // sitting in the catalogue as an active, coded row). Only an unambiguous hit
+  // links; anything less falls through to the model, then to a pending proposal.
+  const catalogHit = await matchActiveCatalog(input.description, input.partNo).catch((err) => {
+    logger.warn({ err }, "item-master: catalogue match failed (falling through)");
+    return null;
+  });
+  if (catalogHit) {
+    await touchMaster(catalogHit.itemMasterId, input);
+    return {
+      itemMasterId: catalogHit.itemMasterId,
+      status: "active",
+      proposedUnspscCode: null,
+      shortlist: [],
+      matchedBy: "catalog",
+      code: catalogHit.code,
     };
   }
 
@@ -388,6 +411,99 @@ async function findByDescription(normalized: string | null) {
   return row ?? null;
 }
 
+// ── Catalogue match (the picker's own search, at entry) ──────────────────────
+export interface CatalogHit {
+  itemMasterId: number;
+  code: string;
+  matchedBy: "part_no" | "description" | "text";
+}
+
+/**
+ * Find the ACTIVE, CODED item master row this line is — by part number, by exact
+ * normalised description, then by the same keyword search the item-code picker
+ * runs. Only rows that already carry a code are candidates: linking to a row
+ * with no code would put the line in the same blank state it is in now.
+ *
+ * The keyword pass is deliberately conservative: a candidate must CONTAIN the
+ * line's text (or be contained by it) at 60% or more of its length, and exactly
+ * one candidate may qualify. Two plausible items mean a human decides, which is
+ * the picker's job and stays so.
+ */
+export async function matchActiveCatalog(
+  description: string | null | undefined,
+  partNo: string | null | undefined,
+): Promise<CatalogHit | null> {
+  const pn = normalizePartNumber(partNo);
+  if (pn && !PART_NUMBER_PLACEHOLDERS.has(pn)) {
+    const [byPart] = await db
+      .select({ id: itemMasterTable.id, code: itemMasterTable.code })
+      .from(itemMasterTable)
+      .where(
+        and(
+          eq(itemMasterTable.status, "active"),
+          isNotNull(itemMasterTable.code),
+          eq(itemMasterTable.partNo, pn),
+        ),
+      )
+      .limit(1);
+    if (byPart?.code) return { itemMasterId: byPart.id, code: byPart.code, matchedBy: "part_no" };
+    // A part number already known under another item's alias is the same item.
+    const alias = await findByAlias(pn);
+    if (alias && alias.status === "active" && alias.code) {
+      return { itemMasterId: alias.itemMasterId, code: alias.code, matchedBy: "part_no" };
+    }
+  }
+
+  const normalized = normalizeItemDescription(description);
+  if (!normalized) return null;
+
+  const [exact] = await db
+    .select({ id: itemMasterTable.id, code: itemMasterTable.code })
+    .from(itemMasterTable)
+    .where(
+      and(
+        eq(itemMasterTable.status, "active"),
+        isNotNull(itemMasterTable.code),
+        eq(itemMasterTable.normalizedDescription, normalized),
+      ),
+    )
+    .limit(1);
+  if (exact?.code) return { itemMasterId: exact.id, code: exact.code, matchedBy: "description" };
+
+  const terms = searchTerms(description ?? "", null);
+  if (terms.length === 0) return null;
+  const patterns = terms.slice(0, 6).map((t) => `%${t}%`);
+  const rows = await db
+    .select({
+      id: itemMasterTable.id,
+      code: itemMasterTable.code,
+      normalizedDescription: itemMasterTable.normalizedDescription,
+    })
+    .from(itemMasterTable)
+    .where(
+      and(
+        eq(itemMasterTable.status, "active"),
+        isNotNull(itemMasterTable.code),
+        or(...patterns.map((p) => ilike(itemMasterTable.displayDescription, p))),
+      ),
+    )
+    .limit(60);
+
+  const line = normalized.toLowerCase();
+  const hits = rows.filter((r) => {
+    const text = (r.normalizedDescription ?? "").toLowerCase();
+    if (!text || !r.code) return false;
+    const [longer, shorter] = text.length >= line.length ? [text, line] : [line, text];
+    return (
+      shorter.length >= 12 && longer.includes(shorter) && shorter.length / longer.length >= 0.6
+    );
+  });
+  if (hits.length === 1) {
+    return { itemMasterId: hits[0].id, code: hits[0].code as string, matchedBy: "text" };
+  }
+  return null;
+}
+
 /** Existing item master rows that could be the same item, by keyword. */
 async function findItemCandidates(query: string, limit: number): Promise<MatchCandidate[]> {
   const words = normalizeText(query)
@@ -464,12 +580,16 @@ async function createPending(
       sourceLine: (input.description ?? "").slice(0, 1000) || null,
       occurrences: 1,
     })
-    // Two saves of the same new part number at once must land on ONE row: the
-    // partial unique index on part_no is the conflict target, so the loser of
-    // the race updates the winner instead of failing in the user's face.
+    // One row per normalised item. The row this statement inserts is ALWAYS
+    // `pending` (a code only exists after review), so the identity that can
+    // actually collide here is the normalised description — the unique index
+    // that exists for every status — not the part-number index, whose predicate
+    // only covers ACTIVE rows and therefore can never arbitrate this insert.
+    // Naming a target no index can satisfy made Postgres reject the whole
+    // statement with «no unique or exclusion constraint matching the ON CONFLICT
+    // specification», which is how every new line lost its code.
     .onConflictDoUpdate({
-      target: itemMasterTable.partNo,
-      targetWhere: sql`status = 'active' AND part_no IS NOT NULL`,
+      target: itemMasterTable.normalizedDescription,
       set: {
         occurrences: sql`${itemMasterTable.occurrences} + 1`,
         lastSeenAt: new Date(),
@@ -739,20 +859,30 @@ export async function ensureItemMasterForRfq(
 
   const out: Proposal[] = [];
   for (const it of target) {
-    const p = await resolveItemMaster({
-      customerRfqItemId: it.id,
-      description: it.description,
-      partNo: it.partNo,
-      lineItem: it.lineItem,
-      uom: it.uom,
-      categoryId: it.categoryId,
-    });
-    if (!p) continue;
-    await db
-      .update(customerRfqItemsTable)
-      .set({ itemMasterId: p.itemMasterId })
-      .where(eq(customerRfqItemsTable.id, it.id));
-    out.push(p);
+    // Per line: one bad line must never cost the rest of the request its code.
+    // A failure here is logged at ERROR (it used to be one silent warn for the
+    // whole RFQ) and the line is left unlinked, which the line itself now shows.
+    try {
+      const p = await resolveItemMaster({
+        customerRfqItemId: it.id,
+        description: it.description,
+        partNo: it.partNo,
+        lineItem: it.lineItem,
+        uom: it.uom,
+        categoryId: it.categoryId,
+      });
+      if (!p) continue;
+      await db
+        .update(customerRfqItemsTable)
+        .set({ itemMasterId: p.itemMasterId })
+        .where(eq(customerRfqItemsTable.id, it.id));
+      out.push(p);
+    } catch (err) {
+      logger.error(
+        { err, customerRfqId, customerRfqItemId: it.id, partNo: it.partNo },
+        "item-master: attach failed for ONE line — the line stays uncoded",
+      );
+    }
   }
   return out;
 }
@@ -765,6 +895,47 @@ export async function ensureItemMasterForRfqSafe(
   try {
     await ensureItemMasterForRfq(customerRfqId, opts);
   } catch (err) {
-    logger.warn({ err, customerRfqId }, "item-master: attach failed (non-fatal)");
+    logger.error({ err, customerRfqId }, "item-master: attach pass failed");
   }
+}
+
+/**
+ * The backlog: every non-cancelled line with no item master row that ALREADY
+ * matches an active, coded item in the catalogue. Nothing is created here — no
+ * item row, no proposal, no code — so the sweep can never invent an identity; a
+ * line with no catalogue match stays unlinked and shows «يحتاج كود».
+ *
+ * Idempotent (it only writes a link where none exists) and bounded, so it is
+ * safe on every boot. It exists because the insert bug above left a backlog:
+ * those lines were never tried, not rejected.
+ */
+export async function backfillItemCodes(limit = 500): Promise<{ scanned: number; linked: number }> {
+  const rows = await db
+    .select({
+      id: customerRfqItemsTable.id,
+      description: customerRfqItemsTable.description,
+      partNo: customerRfqItemsTable.partNo,
+    })
+    .from(customerRfqItemsTable)
+    .where(
+      and(isNull(customerRfqItemsTable.itemMasterId), eq(customerRfqItemsTable.isCancelled, false)),
+    )
+    .orderBy(desc(customerRfqItemsTable.id))
+    .limit(Math.min(Math.max(limit, 1), 2000));
+
+  let linked = 0;
+  for (const it of rows) {
+    try {
+      const hit = await matchActiveCatalog(it.description, it.partNo);
+      if (!hit) continue;
+      await db
+        .update(customerRfqItemsTable)
+        .set({ itemMasterId: hit.itemMasterId })
+        .where(eq(customerRfqItemsTable.id, it.id));
+      linked += 1;
+    } catch (err) {
+      logger.warn({ err, customerRfqItemId: it.id }, "item-master: backfill line failed");
+    }
+  }
+  return { scanned: rows.length, linked };
 }

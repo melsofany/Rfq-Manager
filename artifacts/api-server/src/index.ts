@@ -108,6 +108,20 @@ initDb()
         }
       })
       .catch((err) => logger.warn({ err }, "item classification backfill failed (non-fatal)"));
+    // The item-code backlog: lines saved while the item-master INSERT was being
+    // rejected never got a link at all. Link the ones whose catalogue item is
+    // already active and coded. Creates nothing, idempotent, bounded.
+    const { backfillItemCodes } = await import("./modules/rfq/item-master");
+    await backfillItemCodes()
+      .then((r) => {
+        if (r.linked > 0) {
+          logger.info(
+            { scanned: r.scanned, linked: r.linked },
+            "item codes backfill: lines linked to their catalogue item",
+          );
+        }
+      })
+      .catch((err) => logger.error({ err }, "item codes backfill FAILED"));
     const { runCategoryCleanupAtBoot } = await import("./modules/rfq/category-cleanup");
     await runCategoryCleanupAtBoot().catch((err) =>
       logger.warn({ err }, "category cleanup (non-fatal)"),
