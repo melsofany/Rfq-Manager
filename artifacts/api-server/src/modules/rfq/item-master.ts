@@ -477,7 +477,7 @@ export async function matchActiveCatalog(
     .select({
       id: itemMasterTable.id,
       code: itemMasterTable.code,
-      normalizedDescription: itemMasterTable.normalizedDescription,
+      displayDescription: itemMasterTable.displayDescription,
     })
     .from(itemMasterTable)
     .where(
@@ -489,14 +489,18 @@ export async function matchActiveCatalog(
     )
     .limit(60);
 
-  const line = normalized.toLowerCase();
+  // Compare the way a person reads them: the line's own words against the
+  // row's DISPLAY description. Comparing identity signatures instead (ds:… /
+  // pn:…) silently failed whenever the two sides had been normalised by
+  // different versions or from different inputs — the item was right there and
+  // the match still missed it.
+  const line = normalizeText(description ?? "").toLowerCase();
+  if (line.length < 8) return null;
   const hits = rows.filter((r) => {
-    const text = (r.normalizedDescription ?? "").toLowerCase();
+    const text = normalizeText(r.displayDescription ?? "").toLowerCase();
     if (!text || !r.code) return false;
     const [longer, shorter] = text.length >= line.length ? [text, line] : [line, text];
-    return (
-      shorter.length >= 12 && longer.includes(shorter) && shorter.length / longer.length >= 0.6
-    );
+    return shorter.length >= 8 && longer.includes(shorter) && shorter.length / longer.length >= 0.6;
   });
   if (hits.length === 1) {
     return { itemMasterId: hits[0].id, code: hits[0].code as string, matchedBy: "text" };
