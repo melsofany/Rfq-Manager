@@ -1,0 +1,1976 @@
+diff --git a/artifacts/api-server/src/__tests__/middlewares/auth.test.ts b/artifacts/api-server/src/__tests__/middlewares/auth.test.ts
+index 71f3d6e2..3f4ab37e 100644
+--- a/artifacts/api-server/src/__tests__/middlewares/auth.test.ts
++++ b/artifacts/api-server/src/__tests__/middlewares/auth.test.ts
+@@ -1,10 +1,44 @@
+-import { describe, it, expect, vi } from "vitest";
++import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+ import type { Request, Response, NextFunction } from "express";
+-import { requireAuth, requireRole } from "../../middlewares/auth";
+ 
+ /**
+- * Helpers — build minimal fakes without needing express
++ * The auth middleware now resolves the employee from the database on every
++ * request, so these tests run against a mocked `@workspace/db` row instead of a
++ * session object alone. That is the point of the change: the row decides.
+  */
++let row: {
++  id: number;
++  role: string;
++  permissions: Record<string, boolean> | null;
++  isActive: boolean;
++} | null;
++
++vi.mock("drizzle-orm", () => ({
++  eq: (left: unknown, right: unknown) => ({ __op: "eq", left, right }),
++}));
++
++vi.mock("@workspace/db", () => ({
++  db: {
++    select: () => ({
++      from: () => ({
++        where: () => ({ limit: () => Promise.resolve(row ? [row] : []) }),
++      }),
++    }),
++  },
++  employeesTable: { id: "id", role: "role", permissions: "permissions", isActive: "isActive" },
++}));
++
++let requireAuth: typeof import("../../middlewares/auth").requireAuth;
++let requireRole: typeof import("../../middlewares/auth").requireRole;
++
++beforeAll(async () => {
++  ({ requireAuth, requireRole } = await import("../../middlewares/auth"));
++});
++
++beforeEach(() => {
++  row = null;
++});
++
+ function makeReq(session?: Record<string, unknown>): Request {
+   return { session } as unknown as Request;
+ }
+@@ -15,54 +49,83 @@ function makeRes() {
+   return { status, json } as unknown as Response;
+ }
+ 
++const active = (role: string, permissions: Record<string, boolean> | null = null) => ({
++  id: 1,
++  role,
++  permissions,
++  isActive: true,
++});
++
+ // ── requireAuth ─────────────────────────────────────────────────────────────
+ describe("requireAuth", () => {
+-  it("calls next() when session.employeeId is set", () => {
++  it("calls next() when the employee row exists and is active", async () => {
++    row = active("manager");
+     const next = vi.fn() as NextFunction;
+-    requireAuth(makeReq({ employeeId: 1 }), makeRes(), next);
++    await requireAuth(makeReq({ employeeId: 1 }), makeRes(), next);
+     expect(next).toHaveBeenCalledOnce();
+   });
+ 
+-  it("returns 401 when session is absent", () => {
++  it("returns 401 when session is absent", async () => {
+     const res = makeRes();
+     const next = vi.fn() as NextFunction;
+-    requireAuth(makeReq(undefined), res, next);
++    await requireAuth(makeReq(undefined), res, next);
+     expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(401);
+     expect(next).not.toHaveBeenCalled();
+   });
+ 
+-  it("returns 401 when employeeId is 0 (falsy)", () => {
++  it("returns 401 when employeeId is 0 (falsy)", async () => {
+     const res = makeRes();
+-    const next = vi.fn() as NextFunction;
+-    requireAuth(makeReq({ employeeId: 0 }), res, next);
++    await requireAuth(makeReq({ employeeId: 0 }), res, vi.fn() as NextFunction);
+     expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(401);
+   });
+ 
+-  it("returns 401 when employeeId is null", () => {
++  it("returns 401 when employeeId is null", async () => {
++    const res = makeRes();
++    await requireAuth(makeReq({ employeeId: null }), res, vi.fn() as NextFunction);
++    expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(401);
++  });
++
++  it("returns 401 when the employee row is gone (deleted account)", async () => {
++    row = null;
+     const res = makeRes();
+     const next = vi.fn() as NextFunction;
+-    requireAuth(makeReq({ employeeId: null }), res, next);
++    await requireAuth(makeReq({ employeeId: 1 }), res, next);
+     expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(401);
++    expect(next).not.toHaveBeenCalled();
+   });
+ 
+-  it("does not call next() when returning 401", () => {
++  it("returns 401 as soon as the employee is disabled", async () => {
++    // A disabled employee used to keep the few requireAuth-only routes until the
++    // session cookie expired.
++    row = { id: 1, role: "manager", permissions: null, isActive: false };
++    const res = makeRes();
+     const next = vi.fn() as NextFunction;
+-    requireAuth(makeReq({}), makeRes(), next);
++    await requireAuth(makeReq({ employeeId: 1 }), res, next);
++    expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(401);
+     expect(next).not.toHaveBeenCalled();
+   });
++
++  it("refreshes the session's cached role from the row", async () => {
++    row = active("purchasing");
++    const req = makeReq({ employeeId: 1, role: "admin" });
++    await requireAuth(req, makeRes(), vi.fn() as NextFunction);
++    expect((req as Request & { session?: { role?: string } }).session?.role).toBe("purchasing");
++  });
+ });
+ 
+ // ── requireRole ─────────────────────────────────────────────────────────────
+ describe("requireRole", () => {
+-  it("calls next() when role matches exactly", () => {
++  it("calls next() when the row's role matches", async () => {
++    row = active("admin");
+     const next = vi.fn() as NextFunction;
+-    requireRole("admin")(makeReq({ employeeId: 1, role: "admin" }), makeRes(), next);
++    await requireRole("admin")(makeReq({ employeeId: 1, role: "admin" }), makeRes(), next);
+     expect(next).toHaveBeenCalledOnce();
+   });
+ 
+-  it("calls next() when role is one of multiple allowed roles", () => {
++  it("calls next() when the role is one of several allowed", async () => {
++    row = active("manager");
+     const next = vi.fn() as NextFunction;
+-    requireRole("admin", "manager", "finance")(
++    await requireRole("admin", "manager", "finance")(
+       makeReq({ employeeId: 1, role: "manager" }),
+       makeRes(),
+       next,
+@@ -70,33 +133,66 @@ describe("requireRole", () => {
+     expect(next).toHaveBeenCalledOnce();
+   });
+ 
+-  it("returns 403 when authenticated but role does not match", () => {
++  it("returns 403 when the role does not match", async () => {
++    row = active("data_entry");
+     const res = makeRes();
+     const next = vi.fn() as NextFunction;
+-    requireRole("admin")(makeReq({ employeeId: 1, role: "viewer" }), res, next);
++    await requireRole("admin")(makeReq({ employeeId: 1, role: "data_entry" }), res, next);
+     expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(403);
+     expect(next).not.toHaveBeenCalled();
+   });
+ 
+-  it("returns 403 when role is undefined and not in allowed list", () => {
++  it("ignores a stale admin role in the session (demotion applies immediately)", async () => {
++    // The session still says admin; the row says data_entry.
++    row = active("data_entry");
+     const res = makeRes();
+     const next = vi.fn() as NextFunction;
+-    requireRole("admin")(makeReq({ employeeId: 1 }), res, next);
++    await requireRole("admin")(makeReq({ employeeId: 1, role: "admin" }), res, next);
++    expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(403);
++    expect(next).not.toHaveBeenCalled();
++  });
++
++  it("honours a promotion in the row even when the session still says data_entry", async () => {
++    row = active("manager");
++    const next = vi.fn() as NextFunction;
++    await requireRole("manager")(makeReq({ employeeId: 1, role: "data_entry" }), makeRes(), next);
++    expect(next).toHaveBeenCalledOnce();
++  });
++
++  it("returns 403 when the row's role is not in the allowed list", async () => {
++    row = active("viewer");
++    const res = makeRes();
++    await requireRole("admin")(makeReq({ employeeId: 1 }), res, vi.fn() as NextFunction);
+     expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(403);
+   });
+ 
+-  it("returns 401 when not authenticated at all", () => {
++  it("returns 401 when not authenticated at all", async () => {
+     const res = makeRes();
+     const next = vi.fn() as NextFunction;
+-    requireRole("admin")(makeReq(undefined), res, next);
++    await requireRole("admin")(makeReq(undefined), res, next);
+     expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(401);
+     expect(next).not.toHaveBeenCalled();
+   });
+ 
+-  it("is case-sensitive — viewer != Viewer", () => {
++  it("returns 401 when the employee is disabled", async () => {
++    row = { id: 1, role: "admin", permissions: null, isActive: false };
+     const res = makeRes();
+-    const next = vi.fn() as NextFunction;
+-    requireRole("Viewer")(makeReq({ employeeId: 1, role: "viewer" }), res, next);
++    await requireRole("admin")(
++      makeReq({ employeeId: 1, role: "admin" }),
++      res,
++      vi.fn() as NextFunction,
++    );
++    expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(401);
++  });
++
++  it("is case-sensitive — viewer != Viewer", async () => {
++    row = active("viewer");
++    const res = makeRes();
++    await requireRole("Viewer")(
++      makeReq({ employeeId: 1, role: "viewer" }),
++      res,
++      vi.fn() as NextFunction,
++    );
+     expect(res.status as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(403);
+   });
+ });
+diff --git a/artifacts/api-server/src/__tests__/routes/item-assign-access.test.ts b/artifacts/api-server/src/__tests__/routes/item-assign-access.test.ts
+index 216c38c0..45f8166b 100644
+--- a/artifacts/api-server/src/__tests__/routes/item-assign-access.test.ts
++++ b/artifacts/api-server/src/__tests__/routes/item-assign-access.test.ts
+@@ -17,18 +17,20 @@ function chainable(value: any, methods: Record<string, any> = {}): any {
+   return obj;
+ }
+ 
+-const employeesTable = { _: "employees", id: "id", permissions: "permissions" };
++const employeesTable = { _: "employees", id: "id", role: "role", permissions: "permissions" };
+ 
+-// employee row returned for the permission lookup (null ⇒ role default).
+-let permissionRow: { permissions: any } | null;
++/**
++ * The employee row the access load sees. The ROLE lives here now, not in the
++ * session: the gates read the database so a role change applies immediately.
++ */
++let employeeRow: { id: number; role: string; permissions: any; isActive: boolean } | null;
+ 
+ const dbMock: any = {
+   select: vi.fn((_arg?: any) => ({
+     from: vi.fn((table: any) => {
+       if (table === employeesTable) {
+-        return chainable(permissionRow ? [permissionRow] : [], {
+-          where: vi.fn(() => chainable(permissionRow ? [permissionRow] : [])),
+-        });
++        const rows = employeeRow ? [employeeRow] : [];
++        return chainable(rows, { where: vi.fn(() => chainable(rows)) });
+       }
+       return chainable([], { where: vi.fn(() => chainable([])) });
+     }),
+@@ -57,52 +59,84 @@ beforeAll(async () => {
+ 
+ beforeEach(() => {
+   vi.clearAllMocks();
+-  permissionRow = null;
++  employeeRow = null;
+ });
+ 
+-const req = (role: string) => ({ session: { employeeId: 7, role } });
++/** A request whose session may still carry a stale role — the row decides. */
++const req = (role: string, sessionRole = role) => ({
++  session: { employeeId: 7, role: sessionRole },
++});
++
++/** Point the mocked DB at a row with this role (and optional explicit map). */
++const withRow = (role: string, permissions: any = null) => {
++  employeeRow = { id: 7, role, permissions, isActive: true };
++};
+ 
+-describe("hasAssignAccess", () => {
+-  it("admin is always allowed (no lookup needed)", async () => {
++describe("hasAssignAccess (rfq:assign)", () => {
++  it("admin is always allowed", async () => {
++    withRow("admin");
+     expect(await hasAssignAccess(req("admin"))).toBe(true);
+   });
+ 
+   it("purchasing + manager are allowed by role default", async () => {
++    withRow("purchasing");
+     expect(await hasAssignAccess(req("purchasing"))).toBe(true);
++    withRow("manager");
+     expect(await hasAssignAccess(req("manager"))).toBe(true);
+   });
+ 
+   it("data_entry is NOT allowed by default", async () => {
++    withRow("data_entry");
+     expect(await hasAssignAccess(req("data_entry"))).toBe(false);
+   });
+ 
+-  it("an explicit grant allows a data_entry", async () => {
+-    permissionRow = { permissions: { rfq: true, "rfq:assign": true } };
++  it("an explicit grant lets an admin hand a buyer the assign action", async () => {
++    // The point of the key: a buyer can assign without becoming a manager.
++    withRow("data_entry", { rfq: true, "rfq:assign": true });
+     expect(await hasAssignAccess(req("data_entry"))).toBe(true);
+   });
+ 
+   it("an explicit map that omits the key revokes even for purchasing", async () => {
+-    permissionRow = { permissions: { rfq: true } };
++    withRow("purchasing", { rfq: true });
+     expect(await hasAssignAccess(req("purchasing"))).toBe(false);
+   });
++
++  it("uses the row's role, not a stale admin role in the session", async () => {
++    withRow("data_entry");
++    expect(await hasAssignAccess(req("data_entry", "admin"))).toBe(false);
++  });
++
++  it("refuses when the employee row is missing or inactive", async () => {
++    employeeRow = null;
++    expect(await hasAssignAccess(req("admin"))).toBe(false);
++    employeeRow = { id: 7, role: "admin", permissions: null, isActive: false };
++    expect(await hasAssignAccess(req("admin"))).toBe(false);
++  });
+ });
+ 
+-describe("hasAssignmentManageAccess (change category + owner)", () => {
+-  it("allows admin and manager", () => {
+-    expect(hasAssignmentManageAccess(req("admin"))).toBe(true);
+-    expect(hasAssignmentManageAccess(req("manager"))).toBe(true);
++describe("hasAssignmentManageAccess (approve a classification)", () => {
++  it("allows admin and manager", async () => {
++    withRow("admin");
++    expect(await hasAssignmentManageAccess(req("admin"))).toBe(true);
++    withRow("manager");
++    expect(await hasAssignmentManageAccess(req("manager"))).toBe(true);
++  });
++
++  it("refuses purchasing and data_entry regardless of the rfq:assign grant", async () => {
++    // Approving moves KPI responsibility between employees, so it stays a
++    // manager/admin decision. The `rfq:assign` grant deliberately does NOT open it.
++    withRow("purchasing", { rfq: true, "rfq:assign": true });
++    expect(await hasAssignmentManageAccess(req("purchasing"))).toBe(false);
++    withRow("data_entry", { rfq: true, "rfq:assign": true });
++    expect(await hasAssignmentManageAccess(req("data_entry"))).toBe(false);
+   });
+ 
+-  it("refuses purchasing and data_entry regardless of the rfq:assign grant", () => {
+-    // The operator's rule: assigning an item moves KPI responsibility between
+-    // employees, so only a manager/admin does it. The `rfq:assign` permission
+-    // deliberately does NOT open this gate.
+-    permissionRow = { permissions: { rfq: true, "rfq:assign": true } };
+-    expect(hasAssignmentManageAccess(req("purchasing"))).toBe(false);
+-    expect(hasAssignmentManageAccess(req("data_entry"))).toBe(false);
++  it("refuses an anonymous session", async () => {
++    expect(await hasAssignmentManageAccess({ session: {} })).toBe(false);
+   });
+ 
+-  it("refuses an anonymous session", () => {
+-    expect(hasAssignmentManageAccess({ session: {} })).toBe(false);
++  it("refuses a session that still says manager after a demotion", async () => {
++    withRow("purchasing");
++    expect(await hasAssignmentManageAccess(req("purchasing", "manager"))).toBe(false);
+   });
+ });
+diff --git a/artifacts/api-server/src/__tests__/shared/permissions.test.ts b/artifacts/api-server/src/__tests__/shared/permissions.test.ts
+index bb3f3d16..e1219402 100644
+--- a/artifacts/api-server/src/__tests__/shared/permissions.test.ts
++++ b/artifacts/api-server/src/__tests__/shared/permissions.test.ts
+@@ -1,5 +1,11 @@
+ import { describe, it, expect } from "vitest";
+-import { accessFor, allowsAny, ROUTE_GUARDS } from "../../shared/permissions";
++import {
++  accessFor,
++  allowsAny,
++  ROUTE_GUARDS,
++  ROLE_DEFAULTS,
++  CATEGORY_OWNERS_PERM,
++} from "../../shared/permissions";
+ 
+ describe("API page permissions", () => {
+   it("admin passes everything", () => {
+@@ -41,3 +47,79 @@ describe("API page permissions", () => {
+     expect(allowsAny(a, guard.write)).toBe(false);
+   });
+ });
++
++describe("the dashboard key is not a wildcard into other areas", () => {
++  // Every role gets `dashboard`. These prefixes used to include it in their read
++  // lists, which handed the ledger, supplier prices and company margins to any
++  // employee with a dashboard grant — a data-entry account included.
++  const CLOSED = ["/accounts", "/finance", "/po", "/rfq", "/offers", "/items", "/analytics"];
++
++  it("no guarded read list mentions dashboard", () => {
++    for (const [prefix, guard] of Object.entries(ROUTE_GUARDS)) {
++      expect({ prefix, read: guard.read }).not.toEqual({
++        prefix,
++        read: expect.arrayContaining(["dashboard"]),
++      });
++    }
++  });
++
++  it("a dashboard-only employee cannot read accounts, offers or analytics", () => {
++    const a = accessFor("data_entry", { dashboard: true });
++    for (const prefix of CLOSED) {
++      expect({ prefix, allowed: allowsAny(a, ROUTE_GUARDS[prefix].read) }).toEqual({
++        prefix,
++        allowed: false,
++      });
++    }
++  });
++
++  it("the pages that own that data still read it", () => {
++    const accounts = accessFor("manager", null);
++    expect(allowsAny(accounts, ROUTE_GUARDS["/accounts"].read)).toBe(true);
++    expect(allowsAny(accounts, ROUTE_GUARDS["/offers"].read)).toBe(true);
++    expect(allowsAny(accounts, ROUTE_GUARDS["/analytics"].read)).toBe(true);
++
++    const buyer = accessFor("purchasing", null);
++    expect(allowsAny(buyer, ROUTE_GUARDS["/offers"].read)).toBe(true);
++    expect(allowsAny(buyer, ROUTE_GUARDS["/rfq"].read)).toBe(true);
++  });
++
++  it("data_entry keeps the reads its own pages need", () => {
++    const a = accessFor("data_entry", null);
++    for (const prefix of ["/customers", "/customer-rfq", "/customer-po", "/work-order"]) {
++      expect({ prefix, allowed: allowsAny(a, ROUTE_GUARDS[prefix].read) }).toEqual({
++        prefix,
++        allowed: true,
++      });
++    }
++  });
++});
++
++describe("roles", () => {
++  it("the legacy accountant role is gone", () => {
++    expect(Object.keys(ROLE_DEFAULTS)).toEqual(["manager", "purchasing", "data_entry"]);
++    expect(accessFor("accountant", null).keys.size).toBe(0);
++  });
++
++  it("manager owns category ownership by default; purchasing does not", () => {
++    expect(ROLE_DEFAULTS.manager).toContain(CATEGORY_OWNERS_PERM);
++    expect(ROLE_DEFAULTS.purchasing).not.toContain(CATEGORY_OWNERS_PERM);
++  });
++
++  it("rfq:assign is held by manager and purchasing", () => {
++    expect(ROLE_DEFAULTS.manager).toContain("rfq:assign");
++    expect(ROLE_DEFAULTS.purchasing).toContain("rfq:assign");
++    expect(ROLE_DEFAULTS.data_entry).not.toContain("rfq:assign");
++  });
++
++  it("no tab-level keys remain in the defaults", () => {
++    for (const role of Object.keys(ROLE_DEFAULTS)) {
++      for (const key of ROLE_DEFAULTS[role]) {
++        expect({ role, key }).not.toEqual({
++          role,
++          key: expect.stringMatching(/^items:(search|analysis|sheet|categories)$/),
++        });
++      }
++    }
++  });
++});
+diff --git a/artifacts/api-server/src/middlewares/auth.ts b/artifacts/api-server/src/middlewares/auth.ts
+index bce64a7b..bc45d8a1 100644
+--- a/artifacts/api-server/src/middlewares/auth.ts
++++ b/artifacts/api-server/src/middlewares/auth.ts
+@@ -1,25 +1,48 @@
+ import type { Request, Response, NextFunction } from "express";
++import { hasRole, requestAccess } from "../shared/permissions";
+ 
+-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+-  const session = (req as Request & { session?: { employeeId?: number; role?: string } }).session;
+-  if (!session?.employeeId) {
+-    res.status(401).json({ error: "Unauthorized" });
+-    return;
++/**
++ * Requires a signed-in employee whose row is still active.
++ *
++ * The employee is read from the database on every request (cached for the rest
++ * of the request by `requestAccess`), so:
++ *  - a disabled employee is refused immediately instead of keeping their access
++ *    until the session cookie expires, and
++ *  - the session's cached `role` is refreshed from the row, so a role change
++ *    applies without a logout.
++ */
++export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
++  try {
++    const access = await requestAccess(req);
++    if (!access) {
++      res.status(401).json({ error: "Unauthorized" });
++      return;
++    }
++    next();
++  } catch (err) {
++    next(err);
+   }
+-  next();
+ }
+ 
++/**
++ * Requires one of the given roles. The role comes from the database, never from
++ * the session copy: a demoted manager loses the gate on their next request.
++ */
+ export function requireRole(...roles: string[]) {
+-  return (req: Request, res: Response, next: NextFunction): void => {
+-    const session = (req as Request & { session?: { employeeId?: number; role?: string } }).session;
+-    if (!session?.employeeId) {
+-      res.status(401).json({ error: "Unauthorized" });
+-      return;
+-    }
+-    if (!roles.includes(session.role || "")) {
+-      res.status(403).json({ error: "Forbidden" });
+-      return;
++  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
++    try {
++      const access = await requestAccess(req);
++      if (!access) {
++        res.status(401).json({ error: "Unauthorized" });
++        return;
++      }
++      if (!(await hasRole(req, ...roles))) {
++        res.status(403).json({ error: "Forbidden" });
++        return;
++      }
++      next();
++    } catch (err) {
++      next(err);
+     }
+-    next();
+   };
+ }
+diff --git a/artifacts/api-server/src/modules/customer-po/routes.ts b/artifacts/api-server/src/modules/customer-po/routes.ts
+index 8fbd66e5..27c95194 100644
+--- a/artifacts/api-server/src/modules/customer-po/routes.ts
++++ b/artifacts/api-server/src/modules/customer-po/routes.ts
+@@ -1,4 +1,4 @@
+-import { guardFor } from "../../shared/permissions";
++import { guardFor, hasRole } from "../../shared/permissions";
+ import { Router } from "express";
+ import { requireNumericIdParam } from "../../shared/route-params";
+ import {
+@@ -782,8 +782,9 @@ router.patch("/customer-po/:id", requireAuth, async (req, res): Promise<void> =>
+     return;
+   }
+   // Admins/managers may fully edit a sent PO (the portal gates the edit UI the
+-  // same way); everyone else is restricted to drafts.
+-  const canFullEditSent = req.session.role === "admin" || req.session.role === "manager";
++  // same way); everyone else is restricted to drafts. The role comes from the
++  // database, so a demotion applies without a re-login.
++  const canFullEditSent = await hasRole(req, "admin", "manager");
+   if (existing.status !== "draft" && !canFullEditSent) {
+     res.status(400).json({ error: "لا يمكن تعديل أمر شراء العميل بعد إرساله" });
+     return;
+diff --git a/artifacts/api-server/src/modules/customer-rfq/routes.ts b/artifacts/api-server/src/modules/customer-rfq/routes.ts
+index b4e83936..1cba7ac4 100644
+--- a/artifacts/api-server/src/modules/customer-rfq/routes.ts
++++ b/artifacts/api-server/src/modules/customer-rfq/routes.ts
+@@ -1,4 +1,4 @@
+-import { guardFor } from "../../shared/permissions";
++import { currentRole, guardFor } from "../../shared/permissions";
+ import { Router } from "express";
+ import { requireNumericIdParam } from "../../shared/route-params";
+ import {
+@@ -144,7 +144,7 @@ async function loadPricingPermissions(req: any): Promise<Record<string, boolean>
+  * a re-login.
+  */
+ export async function hasPricingAccess(req: any): Promise<boolean> {
+-  const role = req.session?.role;
++  const role = await currentRole(req);
+   if (role === "admin") return true;
+   return mayPriceCustomerRfq(role, await loadPricingPermissions(req));
+ }
+diff --git a/artifacts/api-server/src/modules/rfq/assignments.ts b/artifacts/api-server/src/modules/rfq/assignments.ts
+index 2ac5ba69..162e0e3a 100644
+--- a/artifacts/api-server/src/modules/rfq/assignments.ts
++++ b/artifacts/api-server/src/modules/rfq/assignments.ts
+@@ -32,7 +32,7 @@ import {
+   ensureCustomerAssignments,
+   responsibleForRfqItem,
+ } from "./customer-assignment";
+-import { guardFor } from "../../shared/permissions";
++import { allowsAny, guardFor, hasRole, requestAccess } from "../../shared/permissions";
+ import { loadCategoryPaths } from "../../shared/category-path";
+ 
+ const router = Router();
+@@ -40,44 +40,33 @@ router.use("/rfq", guardFor("/rfq"));
+ router.use("/customer-rfq", guardFor("/customer-rfq"));
+ 
+ const ASSIGN_PERM_KEY = "rfq:assign";
+-// Mirrors the portal's ROLE_DEFAULTS: manager + purchasing own the decision.
+-const ASSIGN_ROLE_DEFAULT: Record<string, boolean> = { manager: true, purchasing: true };
++
++const ASSIGN_DENIED_MESSAGE = "غير مصرح — إسناد البنود يحتاج صلاحية «إسناد البنود» (rfq:assign)";
++const APPROVE_DENIED_MESSAGE = "غير مصرح — الاعتماد متاح للمدير أو الأدمن فقط";
+ 
+ /**
+- * Whether the requester may assign / re-assign an RFQ item. Admin is always
+- * privileged; otherwise an explicit `rfq:assign` grant is authoritative, else
+- * the role default. Reads permissions fresh so a grant/revoke applies without a
+- * re-login. Kept in sync with `artifacts/rfq-portal/src/lib/permissions.ts`.
++ * Whether the requester may assign / re-assign a line to an employee.
++ *
++ * Admin is always privileged; everyone else needs the `rfq:assign` key — the
++ * employee's explicit map when they have one, otherwise the role default
++ * (manager and purchasing both hold it). Read from the database on every
++ * request, so an admin can hand a buyer the ability to assign without making
++ * them a manager, and a revoke applies without a re-login. Kept in sync with
++ * `artifacts/rfq-portal/src/lib/permissions.ts`.
+  */
+ export async function hasAssignAccess(req: any): Promise<boolean> {
+-  if (req.session?.role === "admin") return true;
+-  const employeeId = req.session?.employeeId;
+-  if (!employeeId) return false;
+-  const [emp] = await db
+-    .select({ permissions: employeesTable.permissions })
+-    .from(employeesTable)
+-    .where(eq(employeesTable.id, employeeId));
+-  const explicit = emp?.permissions as Record<string, boolean> | null | undefined;
+-  if (explicit && typeof explicit === "object" && Object.keys(explicit).length) {
+-    return explicit[ASSIGN_PERM_KEY] === true;
+-  }
+-  return ASSIGN_ROLE_DEFAULT[req.session?.role ?? ""] === true;
++  const access = await requestAccess(req);
++  return access ? allowsAny(access.access, [ASSIGN_PERM_KEY]) : false;
+ }
+ 
+ /**
+- * Whether the requester may MANAGE item categorization/ownership — i.e. change
+- * which category an item belongs to and who is responsible for it.
+- *
+- * This is an admin/manager decision (it moves KPI responsibility between
+- * employees), so it is role-gated rather than permission-gated. The `rfq:assign`
+- * grant deliberately does NOT open it: a purchasing employee may see the
+- * classification and its owner, but only an admin/manager changes them. The
+- * editing surface is `/items` → «تصنيفات البنود»; the customer-RFQ page is
+- * read-only for this data.
++ * Whether the requester may APPROVE a suggested classification (and thereby
++ * move KPI responsibility between employees). That stays an admin/manager
++ * decision: the `rfq:assign` grant deliberately does NOT open it. The role is
++ * read from the database, so a demotion takes effect immediately.
+  */
+-export function hasAssignmentManageAccess(req: any): boolean {
+-  const role = req.session?.role;
+-  return role === "admin" || role === "manager";
++export async function hasAssignmentManageAccess(req: any): Promise<boolean> {
++  return hasRole(req, "admin", "manager");
+ }
+ 
+ router.get("/rfq/:id/assignments", requireAuth, async (req, res): Promise<void> => {
+@@ -144,8 +133,8 @@ router.get("/rfq/:id/assignments", requireAuth, async (req, res): Promise<void>
+ });
+ 
+ router.post("/rfq/:id/assignments/ensure", requireAuth, async (req, res): Promise<void> => {
+-  if (!hasAssignmentManageAccess(req)) {
+-    res.status(403).json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
++  if (!(await hasAssignAccess(req))) {
++    res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
+     return;
+   }
+   const rfqId = parseInt(req.params.id as string, 10);
+@@ -154,8 +143,8 @@ router.post("/rfq/:id/assignments/ensure", requireAuth, async (req, res): Promis
+ });
+ 
+ router.patch("/rfq/items/:itemId/assignment", requireAuth, async (req, res): Promise<void> => {
+-  if (!hasAssignmentManageAccess(req)) {
+-    res.status(403).json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
++  if (!(await hasAssignAccess(req))) {
++    res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
+     return;
+   }
+   const rfqItemId = parseInt(req.params.itemId as string, 10);
+@@ -288,10 +277,8 @@ router.post(
+   "/customer-rfq/:id/assignments/ensure",
+   requireAuth,
+   async (req, res): Promise<void> => {
+-    if (!hasAssignmentManageAccess(req)) {
+-      res
+-        .status(403)
+-        .json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
++    if (!(await hasAssignAccess(req))) {
++      res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
+       return;
+     }
+     const customerRfqId = parseInt(req.params.id as string, 10);
+@@ -306,7 +293,7 @@ router.post(
+  * customer's same line item. Manager/admin only.
+  */
+ router.post("/customer-rfq/items/:itemId/approve", requireAuth, async (req, res): Promise<void> => {
+-  if (!hasAssignmentManageAccess(req)) {
++  if (!(await hasAssignmentManageAccess(req))) {
+     res.status(403).json({ error: "غير مصرح — الاعتماد متاح للمدير أو الأدمن فقط" });
+     return;
+   }
+@@ -340,10 +327,8 @@ router.patch(
+   "/customer-rfq/items/:itemId/assignment",
+   requireAuth,
+   async (req, res): Promise<void> => {
+-    if (!hasAssignmentManageAccess(req)) {
+-      res
+-        .status(403)
+-        .json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
++    if (!(await hasAssignAccess(req))) {
++      res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
+       return;
+     }
+     const customerRfqItemId = parseInt(req.params.itemId as string, 10);
+@@ -353,6 +338,15 @@ router.patch(
+       reason?: string | null;
+     };
+ 
++    // Setting the category from this endpoint APPROVES the classification and
++    // propagates it to every same-customer, same-line-item sibling, so that
++    // path keeps the manager/admin gate. Assigning or re-assigning a line needs
++    // only `rfq:assign`.
++    if (categoryId != null && !(await hasAssignmentManageAccess(req))) {
++      res.status(403).json({ error: APPROVE_DENIED_MESSAGE });
++      return;
++    }
++
+     try {
+       // A manager's category decision is an approval and propagates to every
+       // same-customer, same-line-item sibling. Clearing a category is not.
+diff --git a/artifacts/api-server/src/modules/rfq/item-categories.ts b/artifacts/api-server/src/modules/rfq/item-categories.ts
+index 0cc5628d..7b2d0ea5 100644
+--- a/artifacts/api-server/src/modules/rfq/item-categories.ts
++++ b/artifacts/api-server/src/modules/rfq/item-categories.ts
+@@ -11,7 +11,12 @@
+  *   GET    /employees/:id/categories           — categories an employee owns
+  *   PUT    /employees/:id/categories           — replace (admin/manager)
+  */
+-import { guardFor } from "../../shared/permissions";
++import {
++  guardFor,
++  CATEGORY_OWNERS_PERM,
++  hasRole,
++  requirePermission,
++} from "../../shared/permissions";
+ import { Router } from "express";
+ import { requireNumericIdParam } from "../../shared/route-params";
+ import {
+@@ -715,8 +720,7 @@ router.post("/item-categories/:id/restore", async (req, res): Promise<void> => {
+  * Admin/manager only, exactly like the supplier-category merge.
+  */
+ router.post("/item-categories/merge", async (req, res): Promise<void> => {
+-  const role = req.session.role;
+-  if (role !== "admin" && role !== "manager") {
++  if (!(await hasRole(req, "admin", "manager"))) {
+     res.status(403).json({ error: "دمج التصنيفات متاح للمدير أو الأدمن فقط" });
+     return;
+   }
+@@ -830,83 +834,87 @@ router.get("/employees/categories", requireAuth, async (_req, res): Promise<void
+   res.json(byEmployee);
+ });
+ 
+-router.put("/employees/:id/categories", async (req, res): Promise<void> => {
+-  const employeeId = parseInt(req.params.id as string, 10);
+-  const { categories } = req.body as {
+-    categories?: Array<{ categoryId: number; isPrimary?: boolean }>;
+-  };
+-  if (!Array.isArray(categories)) {
+-    res.status(400).json({ error: "categories must be an array" });
+-    return;
+-  }
+-  // Only FUNCTIONAL domains may be owned: an employee's specialisation list
+-  // must not contain a subcategory or a brand (a brand never owns work, and a
+-  // branch inherits its family's owner — it never carries one of its own).
+-  // The picker sends only family ids; this guard is what tells a stale client
+-  // (or a hand-built request) why a branch cannot be assigned.
+-  if (categories.length > 0) {
+-    const ids = [...new Set(categories.map((c) => Number(c.categoryId)).filter(Number.isFinite))];
+-    const rows = ids.length
+-      ? await db
+-          .select({ id: itemCategoriesTable.id, kind: itemCategoriesTable.kind })
+-          .from(itemCategoriesTable)
+-          .where(inArray(itemCategoriesTable.id, ids))
+-      : [];
+-    const functional = new Set(
+-      rows.filter((r) => (r.kind ?? "functional") === "functional").map((r) => r.id),
+-    );
+-    if (ids.some((id) => !functional.has(id))) {
+-      res.status(400).json({
+-        error: "الإسناد بيتسجل على العيلة (المجال الوظيفي) بس — الفروع بتورث مسؤولية عيلتها",
+-      });
++router.put(
++  "/employees/:id/categories",
++  requirePermission(CATEGORY_OWNERS_PERM),
++  async (req, res): Promise<void> => {
++    const employeeId = parseInt(req.params.id as string, 10);
++    const { categories } = req.body as {
++      categories?: Array<{ categoryId: number; isPrimary?: boolean }>;
++    };
++    if (!Array.isArray(categories)) {
++      res.status(400).json({ error: "categories must be an array" });
+       return;
+     }
+-  }
+-  // At most one primary for this employee's own list. The cross-employee
+-  // "one primary per CATEGORY" rule is enforced by the DB index below — this
+-  // payload check only catches the obvious in-request case.
+-  if (!assertAtMostOnePrimary(categories)) {
+-    res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
+-    return;
+-  }
+-
+-  try {
+-    await db.transaction(async (tx) => {
+-      await tx
+-        .delete(employeeCategoriesTable)
+-        .where(eq(employeeCategoriesTable.employeeId, employeeId));
+-      if (categories.length > 0) {
+-        await tx.insert(employeeCategoriesTable).values(
+-          categories.map((c) => ({
+-            employeeId,
+-            categoryId: c.categoryId,
+-            isPrimary: !!c.isPrimary,
+-          })),
+-        );
++    // Only FUNCTIONAL domains may be owned: an employee's specialisation list
++    // must not contain a subcategory or a brand (a brand never owns work, and a
++    // branch inherits its family's owner — it never carries one of its own).
++    // The picker sends only family ids; this guard is what tells a stale client
++    // (or a hand-built request) why a branch cannot be assigned.
++    if (categories.length > 0) {
++      const ids = [...new Set(categories.map((c) => Number(c.categoryId)).filter(Number.isFinite))];
++      const rows = ids.length
++        ? await db
++            .select({ id: itemCategoriesTable.id, kind: itemCategoriesTable.kind })
++            .from(itemCategoriesTable)
++            .where(inArray(itemCategoriesTable.id, ids))
++        : [];
++      const functional = new Set(
++        rows.filter((r) => (r.kind ?? "functional") === "functional").map((r) => r.id),
++      );
++      if (ids.some((id) => !functional.has(id))) {
++        res.status(400).json({
++          error: "الإسناد بيتسجل على العيلة (المجال الوظيفي) بس — الفروع بتورث مسؤولية عيلتها",
++        });
++        return;
+       }
+-    });
+-  } catch (err) {
+-    // A second primary for a category already owned by another employee is
+-    // rejected by the partial unique index — report it as a clear 400 rather
+-    // than an opaque 500.
+-    if (isUniqueViolation(err)) {
++    }
++    // At most one primary for this employee's own list. The cross-employee
++    // "one primary per CATEGORY" rule is enforced by the DB index below — this
++    // payload check only catches the obvious in-request case.
++    if (!assertAtMostOnePrimary(categories)) {
+       res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
+       return;
+     }
+-    throw err;
+-  }
+ 
+-  await db.insert(auditLogTable).values({
+-    action: "employee.categories_updated",
+-    entityType: "employee",
+-    entityId: employeeId,
+-    employeeId: req.session.employeeId,
+-    description: `Employee ${employeeId} categories set to ${categories.map((c) => c.categoryId).join(",") || "(none)"}`,
+-    ipAddress: req.ip,
+-    userAgent: req.get("user-agent"),
+-  });
++    try {
++      await db.transaction(async (tx) => {
++        await tx
++          .delete(employeeCategoriesTable)
++          .where(eq(employeeCategoriesTable.employeeId, employeeId));
++        if (categories.length > 0) {
++          await tx.insert(employeeCategoriesTable).values(
++            categories.map((c) => ({
++              employeeId,
++              categoryId: c.categoryId,
++              isPrimary: !!c.isPrimary,
++            })),
++          );
++        }
++      });
++    } catch (err) {
++      // A second primary for a category already owned by another employee is
++      // rejected by the partial unique index — report it as a clear 400 rather
++      // than an opaque 500.
++      if (isUniqueViolation(err)) {
++        res.status(400).json({ error: PRIMARY_CONFLICT_MESSAGE });
++        return;
++      }
++      throw err;
++    }
+ 
+-  res.json({ ok: true, count: categories.length });
+-});
++    await db.insert(auditLogTable).values({
++      action: "employee.categories_updated",
++      entityType: "employee",
++      entityId: employeeId,
++      employeeId: req.session.employeeId,
++      description: `Employee ${employeeId} categories set to ${categories.map((c) => c.categoryId).join(",") || "(none)"}`,
++      ipAddress: req.ip,
++      userAgent: req.get("user-agent"),
++    });
++
++    res.json({ ok: true, count: categories.length });
++  },
++);
+ 
+ export default router;
+diff --git a/artifacts/api-server/src/routes/index.ts b/artifacts/api-server/src/routes/index.ts
+index 5915c6a3..72ad80d6 100644
+--- a/artifacts/api-server/src/routes/index.ts
++++ b/artifacts/api-server/src/routes/index.ts
+@@ -41,43 +41,15 @@ const router: IRouter = Router();
+ // Infrastructure
+ router.use(healthRouter);
+ 
+-// Page permissions per API area (map lives in shared/permissions.ts).
++// Page permissions per API area (the map lives in shared/permissions.ts).
++// Mounted from the map itself so a new prefix can never be added to the map and
++// silently left unguarded. Reads need any of the first list, writes any of the
++// second; public routes (/pricing token pages, /webhook, auth) are not in the
++// map. Role checks inside the modules still apply on top of this.
+ for (const prefix of Object.keys(ROUTE_GUARDS)) {
+   router.use(prefix, guardFor(prefix));
+ }
+ 
+-// Infrastructure
+-router.use(healthRouter);
+-
+-// Page permissions per API area. Reads need any of the first list, writes any
+-// of the second. Public routes (/pricing token pages, /webhook, auth) are not
+-// listed here. Role checks inside the modules still apply on top of this.
+-const RFQ_READ = ["rfq", "purchase-orders", "customer-rfq", "customer-po", "accounts", "dashboard"];
+-router.use("/suppliers", guardFor("/suppliers"));
+-router.use("/categories", guardFor("/categories"));
+-router.use("/customers", guardFor("/customers"));
+-router.use("/representatives", guardFor("/representatives"));
+-router.use("/employees", guardFor("/employees"));
+-router.use("/items", guardFor("/items"));
+-router.use("/item-categories", guardFor("/item-categories"));
+-router.use("/offers", guardFor("/offers"));
+-router.use("/offer", guardFor("/offer"));
+-router.use("/rfq", guardFor("/rfq"));
+-router.use("/customer-rfq", guardFor("/customer-rfq"));
+-router.use("/customer-po", guardFor("/customer-po"));
+-router.use("/po", guardFor("/po"));
+-router.use("/accounts", guardFor("/accounts"));
+-router.use("/expenses", guardFor("/expenses"));
+-router.use("/collections", guardFor("/collections"));
+-router.use("/finance", guardFor("/finance"));
+-router.use("/analytics", guardFor("/analytics"));
+-router.use("/sync", guardFor("/sync"));
+-router.use("/audit", guardFor("/audit"));
+-router.use("/whatsapp", guardFor("/whatsapp"));
+-router.use("/ai-assistant", guardFor("/ai-assistant"));
+-router.use("/integrations", guardFor("/integrations"));
+-router.use("/backup", guardFor("/backup"));
+-
+ // Business modules
+ router.use(usersModule); // auth · suppliers · categories · customers
+ router.use(rfqModule); // rfq · offers · pricing · items
+diff --git a/artifacts/api-server/src/shared/permissions.ts b/artifacts/api-server/src/shared/permissions.ts
+index 76cfde2c..2a978aff 100644
+--- a/artifacts/api-server/src/shared/permissions.ts
++++ b/artifacts/api-server/src/shared/permissions.ts
+@@ -7,6 +7,14 @@
+  *    keys set to true in it;
+  *  - otherwise the role default below applies.
+  * Keep ROLE_DEFAULTS in sync with the portal file.
++ *
++ * Two rules the recent features depend on:
++ *  - The role is read from the employee row, never from the session copy. A
++ *    demotion (or promotion) takes effect on the next request instead of at the
++ *    next login; `requestAccess` also refreshes the session's copy so any older
++ *    code that still reads `session.role` sees the current role.
++ *  - A disabled employee loses access immediately: every access load returns
++ *    null for an inactive row.
+  */
+ import type { NextFunction, Request, Response } from "express";
+ import { eq } from "drizzle-orm";
+@@ -46,7 +54,14 @@ const ADMIN_ONLY_FOR_NON_ADMIN = [
+   "ai-assistant",
+   "backup",
+ ];
+-const ITEMS_TABS = ["items:search", "items:analysis", "items:sheet", "items:categories"];
++
++/**
++ * Action key that grants changing WHO OWNS an item category (the employee ↔
++ * family assignment that decides who receives a family's lines). It used to
++ * ride on `employees:edit`, which also opens the whole staff directory; a
++ * dedicated key lets a manager own the categorisation without the directory.
++ */
++export const CATEGORY_OWNERS_PERM = "items:owners";
+ 
+ /** Pages whose write actions are controlled by a `${page}:edit` key (mirror of the portal). */
+ const EDIT_PAGES = [
+@@ -68,6 +83,17 @@ const editKeysOf = (pages: string[]): string[] =>
+   pages.filter((k) => EDIT_PAGES.includes(k)).map((k) => `${k}:edit`);
+ const PURCHASING_PAGES = ALL_PAGES.filter((k) => !ADMIN_ONLY_FOR_NON_ADMIN.includes(k));
+ 
++/**
++ * Role defaults used when an employee has no explicit `permissions` map.
++ *
++ * There are exactly four roles: admin, manager, purchasing, data_entry. The
++ * legacy `accountant` role is gone — the portal resolved no page for it, so an
++ * employee set to it landed on /no-access while the API still handed out the
++ * accounts area.
++ *
++ * Tabs are NOT permission nodes: a tab belongs to its page, so a page grant is
++ * all a tab needs (see the portal's catalog). Only actions carry keys.
++ */
+ export const ROLE_DEFAULTS: Record<string, string[]> = {
+   manager: [
+     ...ALL_PAGES,
+@@ -75,15 +101,14 @@ export const ROLE_DEFAULTS: Record<string, string[]> = {
+     "customer-rfq:edit",
+     "customer-rfq:price",
+     "customer-po:edit",
+-    ...ITEMS_TABS,
+     "rfq:assign",
++    CATEGORY_OWNERS_PERM,
+   ],
+   purchasing: [
+     ...PURCHASING_PAGES,
+     ...editKeysOf(PURCHASING_PAGES.filter((k) => k !== "accounts")),
+     "customer-rfq:edit",
+     "customer-po:edit",
+-    ...ITEMS_TABS,
+     "rfq:assign",
+   ],
+   data_entry: [
+@@ -96,19 +121,6 @@ export const ROLE_DEFAULTS: Record<string, string[]> = {
+     "customer-rfq:edit",
+     "customer-po:edit",
+   ],
+-  // Legacy backend-only role (not in the portal). Kept so accounting staff keep the accounts API.
+-  accountant: [
+-    "dashboard",
+-    "accounts",
+-    "accounts:edit",
+-    "finance",
+-    "mailbox",
+-    "customer-po",
+-    "customer-po:edit",
+-    "accounts:records",
+-    "accounts:expenses",
+-    "accounts:posting",
+-  ],
+ };
+ 
+ export interface Access {
+@@ -131,8 +143,16 @@ export function accessFor(role: string | undefined, permissions: unknown): Acces
+ 
+ /** Loads the employee's access from the database. Null when missing or inactive. */
+ export async function loadAccess(employeeId: number): Promise<Access | null> {
++  const emp = await loadEmployeeRow(employeeId);
++  if (!emp || !emp.isActive) return null;
++  return accessFor(emp.role, emp.permissions);
++}
++
++/** The employee row fields the access model needs. */
++async function loadEmployeeRow(employeeId: number) {
+   const [emp] = await db
+     .select({
++      id: employeesTable.id,
+       role: employeesTable.role,
+       permissions: employeesTable.permissions,
+       isActive: employeesTable.isActive,
+@@ -140,8 +160,58 @@ export async function loadAccess(employeeId: number): Promise<Access | null> {
+     .from(employeesTable)
+     .where(eq(employeesTable.id, employeeId))
+     .limit(1);
++  return emp ?? null;
++}
++
++export interface EmployeeAccess {
++  employeeId: number;
++  /** The role as it is in the database right now. */
++  role: string;
++  isActive: boolean;
++  access: Access;
++}
++
++type RequestWithAccess = Request & { __employeeAccess?: Promise<EmployeeAccess | null> };
++
++async function loadRequestAccess(req: Request): Promise<EmployeeAccess | null> {
++  const session = (req as Request & { session?: Session }).session;
++  const employeeId = session?.employeeId;
++  if (!employeeId) return null;
++  const emp = await loadEmployeeRow(employeeId);
+   if (!emp || !emp.isActive) return null;
+-  return accessFor(emp.role, emp.permissions);
++  // Keep the session's cached copy in step with the row. The row is the source
++  // of truth; the session copy only exists so older code paths that read
++  // `session.role` cannot act on a role the employee no longer has.
++  if (session && session.role !== emp.role) session.role = emp.role;
++  return {
++    employeeId: emp.id,
++    role: emp.role,
++    isActive: true,
++    access: accessFor(emp.role, emp.permissions),
++  };
++}
++
++/**
++ * The signed-in employee's role, permissions and active flag, read from the
++ * database. Cached per request so a route that checks several gates (and the
++ * middleware that refreshes the session) costs one query.
++ */
++export async function requestAccess(req: Request): Promise<EmployeeAccess | null> {
++  const holder = req as RequestWithAccess;
++  if (!holder.__employeeAccess) holder.__employeeAccess = loadRequestAccess(req);
++  return holder.__employeeAccess;
++}
++
++/** The employee's role as it is in the database (never the session copy). */
++export async function currentRole(req: Request): Promise<string> {
++  const access = await requestAccess(req);
++  return access?.role ?? "";
++}
++
++/** Does the employee currently hold one of these roles? */
++export async function hasRole(req: Request, ...roles: string[]): Promise<boolean> {
++  const role = await currentRole(req);
++  return role !== "" && roles.includes(role);
+ }
+ 
+ /** Pure: does this access grant any of the keys? */
+@@ -158,17 +228,12 @@ export async function hasPagePermission(employeeId: number, key: string): Promis
+ function check(keys: string[]) {
+   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+     try {
+-      const session = (req as Request & { session?: Session }).session;
+-      if (!session?.employeeId) {
+-        res.status(401).json({ error: "Unauthorized" });
+-        return;
+-      }
+-      const access = await loadAccess(session.employeeId);
++      const access = await requestAccess(req);
+       if (!access) {
+         res.status(401).json({ error: "Unauthorized" });
+         return;
+       }
+-      if (!allowsAny(access, keys)) {
++      if (!allowsAny(access.access, keys)) {
+         res.status(403).json({ error: "Forbidden" });
+         return;
+       }
+@@ -187,20 +252,48 @@ export function requirePermission(...keys: string[]) {
+ /**
+  * Router-level gate by HTTP method: reads need any of `read`, writes need any of
+  * `write`. Used on a path prefix so every route under it is covered.
++ *
++ * `writeByPath` lets one route inside the prefix answer to its own key instead of
++ * the prefix's write key — the staff directory's write key is `employees:edit`,
++ * but changing who owns a category is `items:owners`. Without this the ownership
++ * key would still need the whole directory grant to pass the prefix guard, which
++ * is exactly the coupling it replaces.
+  */
+-export function guardByMethod(read: string[], write: string[]) {
++export function guardByMethod(
++  read: string[],
++  write: string[],
++  writeByPath?: Array<{ pattern: RegExp; keys: string[] }>,
++) {
+   const onRead = check(read);
+   const onWrite = check(write);
++  const onWriteByPath = (writeByPath ?? []).map((rule) => ({
++    pattern: rule.pattern,
++    middleware: check(rule.keys),
++  }));
+   return (req: Request, res: Response, next: NextFunction): void => {
+     const method = req.method.toUpperCase();
+-    (method === "GET" || method === "HEAD" ? onRead : onWrite)(req, res, next);
++    if (method === "GET" || method === "HEAD") {
++      onRead(req, res, next);
++      return;
++    }
++    const rule = onWriteByPath.find((r) => r.pattern.test(req.path));
++    (rule ? rule.middleware : onWrite)(req, res, next);
+   };
+ }
+ 
+-const RFQ_READ = ["rfq", "purchase-orders", "customer-rfq", "customer-po", "accounts", "dashboard"];
++/**
++ * Read keys of the RFQ document chain (طلب عرض سعر · عروض الموردين · أوامر
++ * الشراء). `dashboard` used to sit in these lists, which handed every role —
++ * `data_entry` included — the supplier offers and their prices. The page keys
++ * below are the pages that actually read this chain.
++ */
++const RFQ_READ = ["rfq", "purchase-orders", "customer-rfq", "customer-po"];
+ 
+ /** Page guards per API prefix: reads need any of `read`, writes any of `write`. */
+-export const ROUTE_GUARDS: Record<string, { read: string[]; write: string[] }> = {
++export const ROUTE_GUARDS: Record<
++  string,
++  { read: string[]; write: string[]; writeByPath?: Array<{ pattern: RegExp; keys: string[] }> }
++> = {
+   "/suppliers": { read: ["suppliers", "rfq", "purchase-orders"], write: ["suppliers:edit"] },
+   // Supplier portal applications. Reading the queue needs the same page access
+   // as the supplier list; approving creates a supplier, so it needs the write
+@@ -212,7 +305,7 @@ export const ROUTE_GUARDS: Record<string, { read: string[]; write: string[] }> =
+   },
+   "/categories": { read: ["suppliers", "rfq", "purchase-orders"], write: ["suppliers:edit"] },
+   "/customers": {
+-    read: ["customers", "customer-rfq", "customer-po", "dashboard"],
++    read: ["customers", "customer-rfq", "customer-po"],
+     write: ["customers:edit"],
+   },
+   "/representatives": {
+@@ -220,30 +313,27 @@ export const ROUTE_GUARDS: Record<string, { read: string[]; write: string[] }> =
+     write: ["employees:edit"],
+   },
+   "/employees": {
+-    read: ["employees", "rfq", "customer-rfq", "customer-po", "purchase-orders", "dashboard"],
++    read: ["employees", "rfq", "customer-rfq", "customer-po", "purchase-orders"],
+     write: ["employees:edit"],
++    // Category ownership has its own key: `PUT /employees/:id/categories` is a
++    // categorisation decision, not a staff-directory edit.
++    writeByPath: [{ pattern: /^\/\d+\/categories\/?$/, keys: [CATEGORY_OWNERS_PERM] }],
+   },
+   "/items": {
+-    read: [
+-      "items",
+-      "rfq",
+-      "customer-rfq",
+-      "customer-po",
+-      "purchase-orders",
+-      "analytics",
+-      "dashboard",
+-    ],
++    read: ["items", "rfq", "customer-rfq", "customer-po", "purchase-orders", "analytics"],
+     write: ["items:edit"],
+   },
+   "/item-categories": {
+     read: ["items", "rfq", "customer-rfq", "suppliers"],
+     write: ["items:edit"],
+   },
+-  "/offers": { read: RFQ_READ, write: ["rfq:edit"] },
+-  "/offer": { read: RFQ_READ, write: ["rfq:edit"] },
++  // Supplier offers carry the supplier's price. Only the pages that work with
++  // supplier pricing read them — not the dashboard wildcard.
++  "/offers": { read: ["rfq", "purchase-orders"], write: ["rfq:edit"] },
++  "/offer": { read: ["rfq", "purchase-orders"], write: ["rfq:edit"] },
+   "/rfq": { read: RFQ_READ, write: ["rfq:edit"] },
+   "/customer-rfq": {
+-    read: ["customer-rfq", "rfq", "customer-po", "dashboard"],
++    read: ["customer-rfq", "rfq", "customer-po"],
+     write: ["customer-rfq:edit"],
+   },
+   // The employee's own work order (أمر الشغل). Every role gets the page, and the
+@@ -251,28 +341,28 @@ export const ROUTE_GUARDS: Record<string, { read: string[]; write: string[] }> =
+   // so this key never widens what a person can see beyond their own lines.
+   "/work-order": { read: ["work-order"], write: ["work-order"] },
+   "/customer-po": {
+-    read: ["customer-po", "customer-rfq", "dashboard"],
++    read: ["customer-po", "customer-rfq"],
+     write: ["customer-po:edit"],
+   },
+   "/po": {
+-    read: ["purchase-orders", "rfq", "accounts", "dashboard"],
++    read: ["purchase-orders", "rfq", "accounts"],
+     write: ["purchase-orders:edit"],
+   },
+-  "/accounts": { read: ["accounts", "dashboard"], write: ["accounts:edit"] },
++  "/accounts": { read: ["accounts"], write: ["accounts:edit"] },
+   "/expenses": {
+     read: ["accounts", "accounts:expenses"],
+     write: ["accounts:edit", "accounts:expenses"],
+   },
+-  "/collections": { read: ["accounts", "dashboard"], write: ["accounts:edit"] },
++  "/collections": { read: ["accounts"], write: ["accounts:edit"] },
+   "/finance": {
+-    read: ["finance", "accounts", "purchase-orders", "dashboard"],
++    read: ["finance", "accounts", "purchase-orders"],
+     write: ["finance", "accounts"],
+   },
+-  "/analytics": { read: ["analytics", "dashboard"], write: ["analytics"] },
+-  "/website-analytics": { read: ["analytics", "dashboard"], write: ["analytics"] },
++  "/analytics": { read: ["analytics"], write: ["analytics"] },
++  "/website-analytics": { read: ["analytics"], write: ["analytics"] },
+   "/sync": { read: ["analytics"], write: ["analytics"] },
+   "/audit": { read: ["audit"], write: ["audit"] },
+-  "/whatsapp": { read: ["whatsapp", "whatsapp:chats"], write: ["whatsapp:edit", "whatsapp:chats"] },
++  "/whatsapp": { read: ["whatsapp"], write: ["whatsapp:edit"] },
+   "/ai-assistant": { read: ["ai-assistant"], write: ["ai-assistant:edit"] },
+   "/integrations": { read: ["integrations"], write: ["integrations:edit"] },
+   "/backup": { read: ["backup"], write: ["backup:edit"] },
+@@ -282,5 +372,5 @@ export const ROUTE_GUARDS: Record<string, { read: string[]; write: string[] }> =
+ export function guardFor(prefix: string) {
+   const g = ROUTE_GUARDS[prefix];
+   if (!g) throw new Error(`No page guard for ${prefix}`);
+-  return guardByMethod(g.read, g.write);
++  return guardByMethod(g.read, g.write, g.writeByPath);
+ }
+diff --git a/artifacts/rfq-portal/src/__tests__/permissions.test.ts b/artifacts/rfq-portal/src/__tests__/permissions.test.ts
+index 73e16a7f..9c77d44f 100644
+--- a/artifacts/rfq-portal/src/__tests__/permissions.test.ts
++++ b/artifacts/rfq-portal/src/__tests__/permissions.test.ts
+@@ -6,12 +6,14 @@ import {
+   ROLE_DEFAULTS,
+   EDIT_PERM,
+   PRICE_PERM,
++  CATEGORY_OWNERS_PERM,
+   resolvePermissions,
+   hasPermission,
+   canEditCustomerDoc,
+   canPriceCustomerRfq,
+   canAssignItems,
+   canManageItemAssignment,
++  canOwnCategories,
+   ASSIGN_PERM,
+   EXPLICIT_ONLY_PERMS,
+   hasCustomPermissions,
+@@ -50,32 +52,73 @@ describe("customer edit permissions catalog", () => {
+   });
+ });
+ 
+-describe("item categories live under the items page", () => {
+-  it("registers items:categories as a tab of the items group", () => {
+-    const node = PERMISSION_CATALOG.find((n) => n.key === "items");
+-    expect(node?.children?.map((c) => c.key)).toContain("items:categories");
+-    expect(node?.children?.map((c) => c.key)).toContain("items:analysis");
+-    expect(ALL_PERMISSION_KEYS).toContain("items:categories");
+-    expect(ALL_PERMISSION_KEYS).toContain("items:analysis");
++describe("tabs follow their page (no tab-level permissions)", () => {
++  // The tab keys that used to hide a tab from a role whose defaults had drifted.
++  // Every one of them is gone: a page grant is all a tab needs, so a tab can
++  // never disappear from a page the employee may open.
++  const RETIRED_TAB_KEYS = [
++    "items:search",
++    "items:analysis",
++    "items:sheet",
++    "items:categories",
++    "suppliers:list",
++    "suppliers:import",
++    "purchase-orders:orders",
++    "purchase-orders:receipts",
++    "customer-po:orders",
++    "customer-po:deliveries",
++    "accounts:records",
++    "whatsapp:chats",
++    "whatsapp:templates",
++    "whatsapp:broadcast",
++    "whatsapp:settings",
++    "employees:employees",
++    "employees:representatives",
++    "ai-assistant:users",
++    "ai-assistant:settings",
++  ];
++
++  it("no retired tab key is in the catalog or any role default", () => {
++    for (const key of RETIRED_TAB_KEYS) {
++      expect(ALL_PERMISSION_KEYS).not.toContain(key);
++      for (const role of ["manager", "purchasing", "data_entry"] as const) {
++        expect(ROLE_DEFAULTS[role]).not.toContain(key);
++      }
++    }
+   });
+ 
+   it("no longer exposes item-categories as a standalone page", () => {
+     expect(PAGE_KEYS).not.toContain("item-categories");
+     expect(PERMISSION_CATALOG.some((n) => n.href === "/item-categories")).toBe(false);
+   });
++});
+ 
+-  it("grants the categories tab to manager + purchasing by default, not data_entry", () => {
+-    expect(ROLE_DEFAULTS.manager).toContain("items:categories");
+-    expect(ROLE_DEFAULTS.purchasing).toContain("items:categories");
+-    expect(ROLE_DEFAULTS.data_entry).not.toContain("items:categories");
++describe("category ownership (items:owners)", () => {
++  it("is an action key under the items page", () => {
++    const node = PERMISSION_CATALOG.find((n) => n.key === "items");
++    expect(node?.children?.map((c) => c.key)).toContain(CATEGORY_OWNERS_PERM);
++    expect(ALL_PERMISSION_KEYS).toContain(CATEGORY_OWNERS_PERM);
+   });
+ 
+-  it("grants the whole items tab bar together so navigation is never a dead end", () => {
+-    for (const role of ["manager", "purchasing"] as const) {
+-      for (const tab of ["items:search", "items:analysis", "items:sheet", "items:categories"]) {
+-        expect(ROLE_DEFAULTS[role]).toContain(tab);
+-      }
+-    }
++  it("is granted to manager by default, not to purchasing or data_entry", () => {
++    expect(ROLE_DEFAULTS.manager).toContain(CATEGORY_OWNERS_PERM);
++    expect(ROLE_DEFAULTS.purchasing).not.toContain(CATEGORY_OWNERS_PERM);
++    expect(ROLE_DEFAULTS.data_entry).not.toContain(CATEGORY_OWNERS_PERM);
++  });
++
++  it("canOwnCategories: admin always, role default, explicit grant/revoke", () => {
++    expect(canOwnCategories("admin", null)).toBe(true);
++    expect(canOwnCategories("manager", null)).toBe(true);
++    expect(canOwnCategories("purchasing", null)).toBe(false);
++    expect(canOwnCategories("data_entry", null)).toBe(false);
++    expect(canOwnCategories("purchasing", { items: true, "items:owners": true })).toBe(true);
++    expect(canOwnCategories("manager", { items: true })).toBe(false);
++  });
++
++  it("is independent of the staff-directory key", () => {
++    // Owning a family used to ride on employees:edit, which also opens the
++    // whole staff directory. The two keys are now separate.
++    expect(canOwnCategories("purchasing", { employees: true, "employees:edit": true })).toBe(false);
+   });
+ });
+ 
+@@ -144,7 +187,7 @@ describe("canEditCustomerDoc", () => {
+   it("a custom map that revokes the edit key forbids editing", () => {
+     // Only page access granted, edit key absent from an explicit map → NOT granted
+     // (the include model: an explicit map must list the keys it grants).
+-    const map = { "customer-po": true, "customer-po:orders": true }; // no :edit
++    const map = { "customer-po": true }; // page access only, no :edit
+     expect(hasCustomPermissions(map)).toBe(true);
+     expect(canEditCustomerDoc("data_entry", map, EDIT_PERM.customerPo)).toBe(false);
+   });
+diff --git a/artifacts/rfq-portal/src/i18n/translations.ts b/artifacts/rfq-portal/src/i18n/translations.ts
+index 7c563040..9840ad21 100644
+--- a/artifacts/rfq-portal/src/i18n/translations.ts
++++ b/artifacts/rfq-portal/src/i18n/translations.ts
+@@ -541,6 +541,7 @@ const translations: Record<Lang, Record<string, string>> = {
+     "perm.items.analysis": "Item price analysis",
+     "perm.items.sheet": "Items & orders sheet",
+     "perm.items.categories": "Item categories",
++    "perm.items.owners": "Category ownership (which employee handles a family)",
+     "perm.rfq.assign": "Assign items to staff",
+     "perm.po.orders": "Purchase orders",
+     "perm.po.receipts": "Goods receipt",
+@@ -1944,6 +1945,7 @@ const translations: Record<Lang, Record<string, string>> = {
+     "perm.items.analysis": "تحليل البنود والاتجاه السعري",
+     "perm.items.sheet": "سجل البنود والطلبات",
+     "perm.items.categories": "تصنيفات البنود",
++    "perm.items.owners": "اختصاص الموظف للتصنيفات (مين مسؤول عن العيلة)",
+     "perm.rfq.assign": "إسناد البنود للموظفين",
+     "perm.po.orders": "أوامر الشراء",
+     "perm.po.receipts": "استلام التوريدات",
+diff --git a/artifacts/rfq-portal/src/lib/permissions.ts b/artifacts/rfq-portal/src/lib/permissions.ts
+index 51513951..617fe580 100644
+--- a/artifacts/rfq-portal/src/lib/permissions.ts
++++ b/artifacts/rfq-portal/src/lib/permissions.ts
+@@ -1,9 +1,16 @@
+ /**
+  * Flexible per-employee permission system.
+  *
+- * The permission catalog is a tree: each top-level node is a sidebar page
+- * (matching Layout navItems hrefs); a page may expose child nodes for its
+- * tabs/sub-views so an admin can grant/revoke at the tab level too.
++ * The permission catalog is a flat list: each top-level node is a sidebar page
++ * (matching Layout navItems hrefs), and a page may carry ACTION keys as
++ * children (`customer-rfq:price`, `rfq:assign`, …).
++ *
++ * Tabs are NOT permission nodes. A tab belongs to its page: whoever may open a
++ * page sees all of its tabs. Tab-level gating used to hide the «استيراد» tab
++ * from a buyer who was allowed to import, and the whole tab strip from a page
++ * whose role default had drifted from the catalog — a capability the page
++ * showed and the API refused, or the other way round. Actions inside a tab stay
++ * gated by their own keys.
+  *
+  * Storage: a JSON map { "<key>": true } on the employee row (column
+  * `employees.permissions`). When `permissions` is null, the role default
+@@ -12,24 +19,23 @@
+ 
+ export type Role = "admin" | "manager" | "purchasing" | "data_entry";
+ 
+-/** A single permission node (page, or a tab within a page). */
++/** A single permission node (a page, or an action within a page). */
+ export interface PermissionNode {
+   /** Stable key, unique across the whole tree. */
+   key: string;
+-  /** Sidebar href for page-level nodes (undefined for tab nodes). */
++  /** Sidebar href for page-level nodes (undefined for action nodes). */
+   href?: string;
+   /** i18n key resolving to the localized label. */
+   labelKey: string;
+-  /** Child nodes (tabs within the page). */
++  /** Action keys within the page (never tabs — tabs follow the page). */
+   children?: PermissionNode[];
+ }
+ 
+ /**
+  * The full permission catalog — the single source of truth.
+- * Page keys mirror the sidebar hrefs (without the leading slash).
+- * Tab keys are `${pageKey}:${tabId}`.
+- *
+- * Keep this in sync with the tabs rendered in each page module.
++ * Page keys mirror the sidebar hrefs (without the leading slash); the children
++ * of a page are its ACTION keys. Tabs are deliberately absent: a tab follows
++ * its page, so a grant/revoke can never make one disappear.
+  */
+ export const PERMISSION_CATALOG: PermissionNode[] = [
+   { key: "dashboard", href: "/dashboard", labelKey: "nav.dashboard" },
+@@ -56,11 +62,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
+     key: "customer-po",
+     href: "/customer-po",
+     labelKey: "nav.customerPo",
+-    children: [
+-      { key: "customer-po:orders", labelKey: "perm.customerPo.orders" },
+-      { key: "customer-po:deliveries", labelKey: "perm.customerPo.deliveries" },
+-      { key: "customer-po:edit", labelKey: "perm.customerPo.edit" },
+-    ],
++    children: [{ key: "customer-po:edit", labelKey: "perm.customerPo.edit" }],
+   },
+   {
+     key: "rfq",
+@@ -75,11 +77,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
+     key: "suppliers",
+     href: "/suppliers",
+     labelKey: "nav.suppliers",
+-    children: [
+-      { key: "suppliers:edit", labelKey: "perm.pageEdit" },
+-      { key: "suppliers:list", labelKey: "perm.suppliers.list" },
+-      { key: "suppliers:import", labelKey: "perm.suppliers.import" },
+-    ],
++    children: [{ key: "suppliers:edit", labelKey: "perm.pageEdit" }],
+   },
+   {
+     key: "items",
+@@ -87,21 +85,14 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
+     labelKey: "nav.items",
+     children: [
+       { key: "items:edit", labelKey: "perm.pageEdit" },
+-      { key: "items:search", labelKey: "perm.items.search" },
+-      { key: "items:analysis", labelKey: "perm.items.analysis" },
+-      { key: "items:sheet", labelKey: "perm.items.sheet" },
+-      { key: "items:categories", labelKey: "perm.items.categories" },
++      { key: "items:owners", labelKey: "perm.items.owners" },
+     ],
+   },
+   {
+     key: "purchase-orders",
+     href: "/purchase-orders",
+     labelKey: "nav.purchaseOrders",
+-    children: [
+-      { key: "purchase-orders:edit", labelKey: "perm.pageEdit" },
+-      { key: "purchase-orders:orders", labelKey: "perm.po.orders" },
+-      { key: "purchase-orders:receipts", labelKey: "perm.po.receipts" },
+-    ],
++    children: [{ key: "purchase-orders:edit", labelKey: "perm.pageEdit" }],
+   },
+   {
+     key: "accounts",
+@@ -109,7 +100,6 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
+     labelKey: "nav.accounts",
+     children: [
+       { key: "accounts:edit", labelKey: "perm.pageEdit" },
+-      { key: "accounts:records", labelKey: "perm.accounts.records" },
+       { key: "accounts:expenses", labelKey: "perm.accounts.expenses" },
+       { key: "accounts:posting", labelKey: "perm.accounts.posting" },
+     ],
+@@ -129,23 +119,13 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
+     key: "whatsapp",
+     href: "/whatsapp",
+     labelKey: "nav.whatsapp",
+-    children: [
+-      { key: "whatsapp:edit", labelKey: "perm.pageEdit" },
+-      { key: "whatsapp:chats", labelKey: "perm.whatsapp.chats" },
+-      { key: "whatsapp:templates", labelKey: "perm.whatsapp.templates" },
+-      { key: "whatsapp:broadcast", labelKey: "perm.whatsapp.broadcast" },
+-      { key: "whatsapp:settings", labelKey: "perm.whatsapp.settings" },
+-    ],
++    children: [{ key: "whatsapp:edit", labelKey: "perm.pageEdit" }],
+   },
+   {
+     key: "employees",
+     href: "/employees",
+     labelKey: "nav.employees",
+-    children: [
+-      { key: "employees:edit", labelKey: "perm.pageEdit" },
+-      { key: "employees:employees", labelKey: "perm.employees.employees" },
+-      { key: "employees:representatives", labelKey: "perm.employees.representatives" },
+-    ],
++    children: [{ key: "employees:edit", labelKey: "perm.pageEdit" }],
+   },
+   {
+     key: "hr",
+@@ -174,11 +154,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
+     key: "ai-assistant",
+     href: "/ai-assistant",
+     labelKey: "nav.aiAssistant",
+-    children: [
+-      { key: "ai-assistant:edit", labelKey: "perm.pageEdit" },
+-      { key: "ai-assistant:users", labelKey: "perm.aiAssistant.users" },
+-      { key: "ai-assistant:settings", labelKey: "perm.aiAssistant.settings" },
+-    ],
++    children: [{ key: "ai-assistant:edit", labelKey: "perm.pageEdit" }],
+   },
+   {
+     key: "backup",
+@@ -191,7 +167,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
+   },
+ ];
+ 
+-/** All permission keys flattened (pages + tabs). */
++/** All permission keys flattened (pages + actions). */
+ export const ALL_PERMISSION_KEYS: string[] = (() => {
+   const out: string[] = [];
+   for (const node of PERMISSION_CATALOG) {
+@@ -205,9 +181,10 @@ export const ALL_PERMISSION_KEYS: string[] = (() => {
+ export const PAGE_KEYS: string[] = PERMISSION_CATALOG.map((n) => n.key);
+ 
+ /**
+- * Action-permission key that grants assigning/re-assigning an RFQ item to an
+- * employee (and confirming its category). Grantable to every non-admin role by
+- * default — it is a procurement decision, not a management one.
++ * Action-permission key that grants assigning / re-assigning a line to an
++ * employee. Held by manager and purchasing by default; an admin can grant it to
++ * anyone (a buyer) without making them a manager. The APPROVE of a suggested
++ * classification stays manager/admin — see `canApproveAssignment`.
+  *
+  * Declared before ROLE_DEFAULTS because that map references it at module load.
+  */
+@@ -216,12 +193,11 @@ export const ASSIGN_PERM = {
+ } as const;
+ 
+ /**
+- * Tab keys of the Items page, declared before ROLE_DEFAULTS because that map
+- * references it at module load. The roles that own the page get all three tabs
+- * so switching between search / sheet / categories is never a dead end — a
+- * granted `items:categories` with un-granted siblings would render no tab bar.
++ * Action-permission key that grants changing WHICH EMPLOYEE OWNS a category
++ * (the family ownership that decides who receives a family's lines). It used to
++ * ride on `employees:edit`, which also opens the staff directory.
+  */
+-const ITEMS_TABS = ["items:search", "items:analysis", "items:sheet", "items:categories"] as const;
++export const CATEGORY_OWNERS_PERM = "items:owners";
+ 
+ /**
+  * Pages that are NOT granted to non-admin roles by default. An admin can still
+@@ -287,18 +263,17 @@ export const ROLE_DEFAULTS: Record<Exclude<Role, "admin">, string[]> = {
+     "customer-rfq:edit",
+     "customer-rfq:price",
+     "customer-po:edit",
+-    ...ITEMS_TABS,
+     ASSIGN_PERM.itemAssign,
++    CATEGORY_OWNERS_PERM,
+     FINANCE_PERM.select,
+     FINANCE_PERM.confirm,
+   ],
+   purchasing: [
+     ...PURCHASING_PAGES,
+-    // Accounts writes stay with accountants and managers.
++    // Accounts writes stay with managers.
+     ...editKeysOf(PURCHASING_PAGES.filter((k) => k !== "accounts")),
+     "customer-rfq:edit",
+     "customer-po:edit",
+-    ...ITEMS_TABS,
+     ASSIGN_PERM.itemAssign,
+     // May choose what is to be paid; confirming the transfer is granted
+     // explicitly (tick `finance:confirm`), never by default.
+@@ -420,14 +395,13 @@ export function canConfirmPayment(role: string | undefined, permissions: Permiss
+ }
+ 
+ /**
+- * Whether the employee may MANAGE item categorization/ownership — change which
+- * category an item belongs to and who is responsible for it.
++ * Whether the employee may MANAGE item classification — change which category
++ * an item belongs to and approve a suggested classification.
+  *
+- * Admin/manager only, by ROLE. The `rfq:assign` grant deliberately does not
+- * open this: assigning an item moves KPI responsibility between employees, and
+- * the operator's rule is that only a manager or an admin does that. The editing
+- * surface is `/items` → «تصنيفات البنود». Mirrors `hasAssignmentManageAccess`
+- * on the backend so the UI never offers a control the API would reject.
++ * Admin/manager by ROLE. This is the classification/approval surface
++ * (`/items` → «تصنيفات البنود»), and approving moves KPI responsibility between
++ * employees; the API gates the approve endpoint on the same roles. Changing WHO
++ * OWNS a family is a separate key — see `canOwnCategories`.
+  */
+ export function canManageItemAssignment(
+   role: string | undefined,
+@@ -436,6 +410,17 @@ export function canManageItemAssignment(
+   return role === "admin" || role === "manager";
+ }
+ 
++/**
++ * Whether the employee may change WHICH EMPLOYEE OWNS a category (the family
++ * ownership that decides who receives a family's lines). Admin is always
++ * privileged; anyone else needs the `items:owners` key. It used to ride on
++ * `employees:edit`, which also opened the whole staff directory.
++ */
++export function canOwnCategories(role: string | undefined, permissions: PermissionMap): boolean {
++  if (role === "admin") return true;
++  return resolvePermissions(role, permissions).has(CATEGORY_OWNERS_PERM);
++}
++
+ /** Is a page (sidebar item) visible/accessible? Accepts a path like "/customer-rfq". */
+ export function canAccessPath(
+   role: string | undefined,
+@@ -476,29 +461,6 @@ export function firstAccessiblePath(
+   return null;
+ }
+ 
+-/**
+- * Given a page key and its full tab list (as rendered in the page),
+- * return only the tabs the employee may see. Tabs without a catalog entry
+- * (no `${pageKey}:${tabId}` permission defined) are always shown — only
+- * explicitly-modelled tabs can be restricted.
+- */
+-export function filterTabs<T extends string>(
+-  role: string | undefined,
+-  permissions: PermissionMap,
+-  pageKey: string,
+-  tabs: readonly T[],
+-): T[] {
+-  if (role === "admin") return tabs.slice();
+-  const granted = resolvePermissions(role, permissions);
+-  return tabs.filter((tabId) => {
+-    const key = `${pageKey}:${tabId}`;
+-    // If the catalog defines this tab as a permission node, honour it;
+-    // otherwise leave the tab visible (not every tab is permission-gated).
+-    const isModelled = ALL_PERMISSION_KEYS.includes(key);
+-    return !isModelled || granted.has(key);
+-  });
+-}
+-
+ /** Build an explicit permissions map from a set of granted keys (for the editor). */
+ export function permissionsFromKeys(keys: Iterable<string>): Record<string, boolean> {
+   const out: Record<string, boolean> = {};
+diff --git a/artifacts/rfq-portal/src/modules/accounts/pages/index.tsx b/artifacts/rfq-portal/src/modules/accounts/pages/index.tsx
+index e24968ca..b5d0cbe8 100644
+--- a/artifacts/rfq-portal/src/modules/accounts/pages/index.tsx
++++ b/artifacts/rfq-portal/src/modules/accounts/pages/index.tsx
+@@ -1,8 +1,6 @@
+ import { useState, useEffect } from "react";
+ import { Layout } from "@/components/Layout";
+ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+-import { useAuth } from "@/contexts/AuthContext";
+-import { hasPermission } from "@/lib/permissions";
+ import DashboardTab from "./DashboardTab";
+ import FinancialStatementsTab from "./FinancialStatementsTab";
+ import JournalsTab from "./JournalsTab";
+@@ -23,36 +21,21 @@ import SyncStatusTab from "./SyncStatusTab";
+  *   الضرائب · الفواتير والمدفوعات · الإقفال الشهري والهوامش · دليل الحسابات ·
+  *   حالة المزامنة
+  *
+- * Tabs are gated by the three semantic `accounts:*` permissions (records /
+- * expenses / posting), NOT by the page-level `accounts` key — a manager holds
+- * only the page key, so gating on the page key would hide every tab from them.
+- * The selected tab is mirrored to `?tab=` so a link can deep-link into a page.
++ * Tabs follow the page: whoever may open «الحسابات» sees every tab. Actions
++ * inside a tab stay gated by their own keys (`accounts:posting` for posting,
++ * `accounts:expenses` for expenses), and the API enforces them. The selected tab
++ * is mirrored to `?tab=` so a link can deep-link into a page.
+  */
+ const TABS = [
+-  { id: "dashboard", label: "لوحة الحسابات", perm: "accounts:records", Component: DashboardTab },
+-  {
+-    id: "statements",
+-    label: "القوائم المالية",
+-    perm: "accounts:posting",
+-    Component: FinancialStatementsTab,
+-  },
+-  { id: "journals", label: "القيود والدفاتر", perm: "accounts:posting", Component: JournalsTab },
+-  { id: "aging", label: "أعمار الديون", perm: "accounts:records", Component: AgingTab },
+-  { id: "taxes", label: "الضرائب", perm: "accounts:posting", Component: TaxesTab },
+-  {
+-    id: "invoices",
+-    label: "الفواتير والمدفوعات",
+-    perm: "accounts:records",
+-    Component: InvoicesTab,
+-  },
+-  {
+-    id: "closing",
+-    label: "الإقفال الشهري والهوامش",
+-    perm: "accounts:expenses",
+-    Component: MonthlyClosingTab,
+-  },
+-  { id: "coa", label: "دليل الحسابات", perm: "accounts:posting", Component: ChartOfAccountsTab },
+-  { id: "sync", label: "حالة المزامنة", perm: "accounts:records", Component: SyncStatusTab },
++  { id: "dashboard", label: "لوحة الحسابات", Component: DashboardTab },
++  { id: "statements", label: "القوائم المالية", Component: FinancialStatementsTab },
++  { id: "journals", label: "القيود والدفاتر", Component: JournalsTab },
++  { id: "aging", label: "أعمار الديون", Component: AgingTab },
++  { id: "taxes", label: "الضرائب", Component: TaxesTab },
++  { id: "invoices", label: "الفواتير والمدفوعات", Component: InvoicesTab },
++  { id: "closing", label: "الإقفال الشهري والهوامش", Component: MonthlyClosingTab },
++  { id: "coa", label: "دليل الحسابات", Component: ChartOfAccountsTab },
++  { id: "sync", label: "حالة المزامنة", Component: SyncStatusTab },
+ ];
+ 
+ function tabFromUrl(): string {
+@@ -61,16 +44,12 @@ function tabFromUrl(): string {
+ }
+ 
+ export default function AccountsPage() {
+-  const { employee } = useAuth();
+   const [tab, setTab] = useState(tabFromUrl);
+ 
+-  // A manager is granted the PAGE key (`accounts`) but none of its children, so
+-  // gating purely on the child keys would blank the page for them. A tab is
+-  // visible when the page itself is granted, OR the specific child key is.
+-  const pageGranted = hasPermission(employee?.role, employee?.permissions, "accounts");
+-  const visible = TABS.filter(
+-    (t) => pageGranted || hasPermission(employee?.role, employee?.permissions, t.perm),
+-  );
++  // Tabs follow the page — no tab-level permission. (This used to filter by the
++  // `accounts:*` child keys, which a manager never held, so the fallback below
++  // was the only thing keeping the page alive.)
++  const visible = TABS;
+   const activeId = visible.some((t) => t.id === tab) ? tab : (visible[0]?.id ?? "");
+   const Active = visible.find((t) => t.id === activeId)?.Component;
+ 
+diff --git a/artifacts/rfq-portal/src/modules/communications/pages/index.tsx b/artifacts/rfq-portal/src/modules/communications/pages/index.tsx
+index 68f07eaf..720a77eb 100644
+--- a/artifacts/rfq-portal/src/modules/communications/pages/index.tsx
++++ b/artifacts/rfq-portal/src/modules/communications/pages/index.tsx
+@@ -3,7 +3,6 @@ import { Link } from "wouter";
+ import { Layout } from "@/components/Layout";
+ import { useLanguage } from "@/contexts/LanguageContext";
+ import { useAuth } from "@/contexts/AuthContext";
+-import { filterTabs } from "@/lib/permissions";
+ import {
+   Search,
+   Send,
+@@ -365,14 +364,9 @@ function MediaMessage({ msg }: { msg: Message }) {
+ 
+ // ─── Main Component ───────────────────────────────────────────────────────
+ export default function WhatsAppPage() {
+-  const { employee } = useAuth();
+-  const allowedTabIds = filterTabs(employee?.role, employee?.permissions, "whatsapp", [
+-    "chats",
+-    "unlinked",
+-    "templates",
+-    "broadcast",
+-    "settings",
+-  ]);
++  // Tabs follow the page: whoever may open WhatsApp sees every tab. Only the
++  // actions inside them are permission-gated.
++  const allowedTabIds = ["chats", "unlinked", "templates", "broadcast", "settings"] as const;
+   // «المحادثات» stays the opening tab for every role, as it always was: the
+   // unlinked-numbers tab is not permission-gated, so taking the first allowed tab
+   // would land a limited role on a list it never used to open.
+diff --git a/artifacts/rfq-portal/src/modules/customer-po/pages/index.tsx b/artifacts/rfq-portal/src/modules/customer-po/pages/index.tsx
+index 4934bf6f..792fb530 100644
+--- a/artifacts/rfq-portal/src/modules/customer-po/pages/index.tsx
++++ b/artifacts/rfq-portal/src/modules/customer-po/pages/index.tsx
+@@ -8,8 +8,6 @@ import { Button } from "@/components/ui/button";
+ import { Input } from "@/components/ui/input";
+ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+ import { Plus, Search, ShoppingCart } from "lucide-react";
+-import { useAuth } from "@/contexts/AuthContext";
+-import { filterTabs } from "@/lib/permissions";
+ import CustomerDeliveriesPage from "./deliveries";
+ 
+ const CPO_TABS = ["orders", "deliveries"] as const;
+@@ -46,8 +44,7 @@ function FulfillmentStatusBadge({ status }: { status?: CustomerPoFulfillmentStat
+ 
+ export default function CustomerPoPage() {
+   const [, navigate] = useLocation();
+-  const { employee } = useAuth();
+-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "customer-po", CPO_TABS);
++  const allowedTabs = CPO_TABS;
+   const [search, setSearch] = useState("");
+   const [tab, setTab] = useState<string>(allowedTabs[0] ?? "orders");
+ 
+diff --git a/artifacts/rfq-portal/src/modules/customer-rfq/pages/index.tsx b/artifacts/rfq-portal/src/modules/customer-rfq/pages/index.tsx
+index 94b2c830..b55214e8 100644
+--- a/artifacts/rfq-portal/src/modules/customer-rfq/pages/index.tsx
++++ b/artifacts/rfq-portal/src/modules/customer-rfq/pages/index.tsx
+@@ -10,7 +10,6 @@ import { Plus, Search, FileText, Sparkles, CalendarClock, List } from "lucide-re
+ import { useAuth } from "@/contexts/AuthContext";
+ import { toast } from "sonner";
+ import { cn } from "@/lib/utils";
+-import { filterTabs } from "@/lib/permissions";
+ import { OpenRequestsTab } from "./open-requests";
+ 
+ const CUSTOMER_RFQ_TABS = ["list", "open"] as const;
+@@ -18,12 +17,7 @@ type CustomerRfqTab = (typeof CUSTOMER_RFQ_TABS)[number];
+ 
+ export default function CustomerRfqPage() {
+   const { employee } = useAuth();
+-  const allowedTabs = filterTabs(
+-    employee?.role,
+-    employee?.permissions,
+-    "customer-rfq",
+-    CUSTOMER_RFQ_TABS,
+-  );
++  const allowedTabs = CUSTOMER_RFQ_TABS;
+   const [tab, setTab] = useState<CustomerRfqTab>(() => {
+     const q = new URLSearchParams(window.location.search).get("tab");
+     const wanted: CustomerRfqTab = q === "open" ? "open" : "list";
+diff --git a/artifacts/rfq-portal/src/modules/po/pages/index.tsx b/artifacts/rfq-portal/src/modules/po/pages/index.tsx
+index 57acd113..9eb63cb2 100644
+--- a/artifacts/rfq-portal/src/modules/po/pages/index.tsx
++++ b/artifacts/rfq-portal/src/modules/po/pages/index.tsx
+@@ -12,7 +12,7 @@ import { Plus, Search, ShoppingCart, Ban, Banknote } from "lucide-react";
+ import { toast } from "sonner";
+ import { getApiErrorMessage } from "@/lib/api-error";
+ import { useAuth } from "@/contexts/AuthContext";
+-import { filterTabs, hasPermission, FINANCE_PERM } from "@/lib/permissions";
++import { hasPermission, FINANCE_PERM } from "@/lib/permissions";
+ import GoodsReceiptPage from "./receipts";
+ 
+ const STATUSES = ["all", "draft", "sent", "cancelled"];
+@@ -34,7 +34,7 @@ interface PoFinanceStatus {
+ export default function PurchaseOrdersListPage() {
+   const [, navigate] = useLocation();
+   const { employee } = useAuth();
+-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "purchase-orders", PO_TABS);
++  const allowedTabs = PO_TABS;
+   const maySelectForPayment = hasPermission(
+     employee?.role,
+     employee?.permissions,
+diff --git a/artifacts/rfq-portal/src/modules/reports/pages/items.tsx b/artifacts/rfq-portal/src/modules/reports/pages/items.tsx
+index bdd339dc..5d18c054 100644
+--- a/artifacts/rfq-portal/src/modules/reports/pages/items.tsx
++++ b/artifacts/rfq-portal/src/modules/reports/pages/items.tsx
+@@ -49,7 +49,6 @@ const HIGHLIGHT_ROW_BG: Record<string, string> = {
+   red: "bg-red-50 dark:bg-red-950/30",
+   purple: "bg-purple-100 dark:bg-purple-900/30",
+ };
+-import { filterTabs } from "@/lib/permissions";
+ import { Badge } from "@/components/ui/badge";
+ import { Input } from "@/components/ui/input";
+ import { Button } from "@/components/ui/button";
+@@ -1000,12 +999,7 @@ function SheetViewTab() {
+ 
+ export default function ItemsPage() {
+   const { employee } = useAuth();
+-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "items", [
+-    "search",
+-    "analysis",
+-    "sheet",
+-    "categories",
+-  ] as const);
++  const allowedTabs = ["search", "analysis", "sheet", "categories"] as const;
+   const [query, setQuery] = useState("");
+   const [submitted, setSubmitted] = useState("");
+   const inputRef = useRef<HTMLInputElement>(null);
+diff --git a/artifacts/rfq-portal/src/modules/users/pages/employees.tsx b/artifacts/rfq-portal/src/modules/users/pages/employees.tsx
+index 32ba3e42..ba470a07 100644
+--- a/artifacts/rfq-portal/src/modules/users/pages/employees.tsx
++++ b/artifacts/rfq-portal/src/modules/users/pages/employees.tsx
+@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
+ import { Label } from "@/components/ui/label";
+ import { useAuth } from "@/contexts/AuthContext";
+ import { useLanguage } from "@/contexts/LanguageContext";
+-import { filterTabs, hasPermission } from "@/lib/permissions";
++import { canOwnCategories, hasPermission } from "@/lib/permissions";
+ import PermissionsEditor, { type PermissionsValue } from "./permissions-editor";
+ import {
+   Plus,
+@@ -59,11 +59,8 @@ export default function EmployeesPage() {
+   const canManageEmps = me?.role === "admin";
+   // Category ownership is set by an admin OR a manager — a manager assigns a
+   // category to themselves or to any team member from here.
+-  const canSetCatOwners = me?.role === "admin" || me?.role === "manager";
+-  const allowedTabs = filterTabs(me?.role, me?.permissions, "employees", [
+-    "employees",
+-    "representatives",
+-  ] as const);
++  const canSetCatOwners = canOwnCategories(me?.role, me?.permissions);
++  const allowedTabs = ["employees", "representatives"] as const;
+   const [activeTab, setActiveTab] = useState<"employees" | "representatives">(
+     allowedTabs[0] ?? "employees",
+   );
+diff --git a/artifacts/rfq-portal/src/modules/users/pages/suppliers/index.tsx b/artifacts/rfq-portal/src/modules/users/pages/suppliers/index.tsx
+index 42ce27e9..79db11ed 100644
+--- a/artifacts/rfq-portal/src/modules/users/pages/suppliers/index.tsx
++++ b/artifacts/rfq-portal/src/modules/users/pages/suppliers/index.tsx
+@@ -3,7 +3,6 @@ import { Users, Upload, Tag, Inbox } from "lucide-react";
+ import { Layout } from "@/components/Layout";
+ import { useAuth } from "@/contexts/AuthContext";
+ import { useLanguage } from "@/contexts/LanguageContext";
+-import { filterTabs } from "@/lib/permissions";
+ import { cn } from "@/lib/utils";
+ import ImportSuppliersTab from "./import-tab";
+ import { CategoriesTab } from "./CategoriesTab";
+@@ -44,10 +43,7 @@ function TabButton({
+ export default function SuppliersPage() {
+   const { t } = useLanguage();
+   const { employee } = useAuth();
+-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "suppliers", [
+-    "list",
+-    "import",
+-  ] as const);
++  const allowedTabs = ["list", "import"] as const;
+   const [activeTab, setActiveTab] = useState<Tab>(allowedTabs[0] ?? "list");
+   // The API gates the writes on admin/manager. The categories tab is visible to
+   // everyone; its manager-only controls are hidden for a plain viewer.
