@@ -137,6 +137,8 @@ export default function CustomerRfqDetailPage() {
     employeeId: number | null;
     employeeName: string | null;
     source: string | null;
+    /** "pending" until a manager approves the suggestion; drives the tag beside the name. */
+    reviewStatus?: "pending" | "approved" | null;
     status: "unclassified" | "classified_unassigned" | "assigned" | "needs_review";
   }
   const [assignments, setAssignments] = useState<Record<number, ItemAssignment>>({});
@@ -944,6 +946,23 @@ export default function CustomerRfqDetailPage() {
                                     fallback={name}
                                     maxWidth={200}
                                   />
+                                );
+                              })()}
+                            </td>
+                            <td className="px-4 py-2.5 text-xs whitespace-nowrap">
+                              {(() => {
+                                const a = it.id != null ? assignments[it.id] : undefined;
+                                if (!a?.employeeName)
+                                  return <span className="text-muted-foreground">—</span>;
+                                return (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span className="text-foreground">{a.employeeName}</span>
+                                    {a.reviewStatus === "pending" && (
+                                      <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                                        بانتظار الاعتماد
+                                      </span>
+                                    )}
+                                  </span>
                                 );
                               })()}
                             </td>
