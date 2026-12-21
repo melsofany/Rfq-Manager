@@ -30,9 +30,13 @@ const dbMock: any = {
     from: vi.fn((table: any) => {
       if (table === employeesTable) {
         const rows = employeeRow ? [employeeRow] : [];
-        return chainable(rows, { where: vi.fn(() => chainable(rows)) });
+        return chainable(rows, {
+          where: vi.fn(() => chainable(rows, { limit: vi.fn(() => chainable(rows)) })),
+        });
       }
-      return chainable([], { where: vi.fn(() => chainable([])) });
+      return chainable([], {
+        where: vi.fn(() => chainable([], { limit: vi.fn(() => chainable([])) })),
+      });
     }),
   })),
 };
