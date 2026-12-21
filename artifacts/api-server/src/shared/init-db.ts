@@ -4382,4 +4382,79 @@ export async function initDb(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "init-db: review-placeholder prune failed (non-fatal)");
   }
+
+  // The WhatsApp linking layer: which RFQ a message is about, and which supplier
+  // a number belongs to. Both are additive tables — no existing column changes —
+  // so the console keeps working if this block ever fails.
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS whatsapp_rfq_links (
+        id SERIAL PRIMARY KEY,
+        message_id INTEGER NOT NULL UNIQUE REFERENCES whatsapp_chats(id) ON DELETE CASCADE,
+        rfq_id INTEGER NOT NULL REFERENCES rfq(id) ON DELETE CASCADE,
+        method TEXT NOT NULL,
+        confidence TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_wa_rfq_links_rfq ON whatsapp_rfq_links (rfq_id);
+      CREATE TABLE IF NOT EXISTS whatsapp_phone_links (
+        phone TEXT PRIMARY KEY,
+        supplier_id INTEGER REFERENCES suppliers(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'linked',
+        source TEXT NOT NULL DEFAULT 'manual',
+        employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_wa_chats_phone_created ON whatsapp_chats (phone, created_at);
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: WhatsApp link tables FAILED");
+  }
+
+  // One definition of "the same number" for the app and for the backfill:
+  // digits only, international form, Egyptian trunk zero widened — the mirror of
+  // `canonicalPhone` in the WhatsApp module.
+  try {
+    await client.query(`
+      CREATE OR REPLACE FUNCTION wa_canon_phone(raw TEXT) RETURNS TEXT AS $$
+        SELECT CASE
+          WHEN d = '' THEN ''
+          WHEN left(d, 2) = '00' THEN substr(d, 3)
+          WHEN length(d) = 11 AND left(d, 1) = '0' THEN '2' || d
+          WHEN length(d) = 10 AND left(d, 1) = '1' THEN '20' || d
+          ELSE d
+        END
+        FROM (SELECT regexp_replace(coalesce(raw, ''), '[^0-9]', '', 'g') AS d) t;
+      $$ LANGUAGE sql IMMUTABLE;
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: wa_canon_phone FAILED");
+  }
+
+  // Which supplier owns which number, read from the supplier's own phone fields.
+  // A supplier field may hold several numbers («a / b»), which is exactly the
+  // case the old whole-field comparison missed. A number two suppliers share is
+  // left OUT of the view: an automatic answer would be a coin toss, so it stays
+  // for a human to decide in the unlinked list.
+  try {
+    await client.query(`
+      CREATE OR REPLACE VIEW whatsapp_supplier_numbers AS
+      SELECT phone, min(supplier_id) AS supplier_id
+      FROM (
+        SELECT DISTINCT wa_canon_phone(part) AS phone, s.id AS supplier_id
+        FROM suppliers s,
+             regexp_split_to_table(
+               concat_ws('/', s.phone, s.phone2),
+               '[/,;|]|\s+أو\s+|\s+or\s+',
+               'i'
+             ) AS part
+        WHERE wa_canon_phone(part) <> ''
+      ) numbers
+      GROUP BY phone
+      HAVING count(DISTINCT supplier_id) = 1;
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: whatsapp_supplier_numbers view FAILED");
+  }
 }
