@@ -808,6 +808,7 @@ export default function CustomerRfqDetailPage() {
                                 <ItemCodePicker
                                   itemId={it.id}
                                   currentCode={it.itemCode}
+                                  state={it.itemCodeState}
                                   description={it.description}
                                   onSaved={() => {
                                     queryClient.invalidateQueries({
@@ -819,7 +820,8 @@ export default function CustomerRfqDetailPage() {
                                   }}
                                 />
                               ) : (
-                                (it.itemCode ?? "—")
+                                (it.itemCode ??
+                                (it.itemCodeState === "pending" ? "بانتظار الاعتماد" : "يحتاج كود"))
                               )}
                             </td>
                             <td
