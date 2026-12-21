@@ -848,13 +848,21 @@ export default function CustomerPoDetailPage() {
                               rfqs={rfqOptions?.rfqs}
                               rfqId={row.customerRfqId}
                               rfqNo={row.customerRfqNo}
-                              onPick={(rfq) =>
+                              onPick={(rfq) => {
+                                const nextId = rfq ? rfq.id : null;
+                                // Only re-establish the line link when the RFQ
+                                // actually changes. Clearing it unconditionally
+                                // wiped a line's quote reference whenever the
+                                // operator touched this cell after picking the
+                                // line — the save then stored a null, which is
+                                // the "accepts it and drops it" defect.
+                                const sameRfq = nextId === row.customerRfqId;
                                 updateItem(i, {
-                                  customerRfqId: rfq ? rfq.id : null,
+                                  customerRfqId: nextId,
                                   customerRfqNo: rfq ? rfq.customerRfqNo : "",
-                                  customerRfqItemId: null,
-                                })
-                              }
+                                  ...(sameRfq ? {} : { customerRfqItemId: null }),
+                                });
+                              }}
                             />
                           </td>
                           <td className="px-2 py-1.5 text-center">
