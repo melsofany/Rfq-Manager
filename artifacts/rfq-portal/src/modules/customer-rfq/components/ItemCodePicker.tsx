@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { AlertCircle, Link2, Plus, Search } from "lucide-react";
+import { AlertCircle, Link2, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 /** The server's own Arabic message, so a refusal reads as a reason. */
@@ -79,6 +79,7 @@ export function ItemCodePicker({
   const [data, setData] = useState<SuggestionPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MasterItem[] | null>(null);
@@ -108,6 +109,38 @@ export function ItemCodePicker({
     if (!open) return;
     void load();
   }, [open, load]);
+
+  /**
+   * رفض الاقتراح — the other exit for a pending proposal.
+   *
+   * Approval was the only way out of the review queue: a proposal made by a
+   * mistake, or one whose line was deleted, stayed in the catalogue for ever.
+   * The server refuses anything that has a code or is still in use, so this
+   * button can never delete a real item.
+   */
+  const rejectProposal = useCallback(async () => {
+    const master = data?.linked;
+    if (!master || master.code) return;
+    setRejecting(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/customer-rfq/item-code/proposals/${master.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        setError(await readError(res));
+        return;
+      }
+      toast.success("تم رفض الاقتراح");
+      setOpen(false);
+      onSaved("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذّر رفض الاقتراح");
+    } finally {
+      setRejecting(false);
+    }
+  }, [data, onSaved]);
 
   // Item-master search (English terms work best: the master is stored in English).
   useEffect(() => {
@@ -208,11 +241,25 @@ export function ItemCodePicker({
               <div className="text-xs text-muted-foreground">البند</div>
               <div className="break-words">{description || "—"}</div>
               {data?.linked && (
-                <div className="mt-1 text-xs">
-                  مرتبط حالياً بـ{" "}
-                  <span className="font-mono" dir="ltr">
-                    {data.linked.code ?? "صنف بلا كود (بانتظار الاعتماد)"}
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                  <span>
+                    مرتبط حالياً بـ{" "}
+                    <span className="font-mono" dir="ltr">
+                      {data.linked.code ?? "صنف بلا كود (بانتظار الاعتماد)"}
+                    </span>
                   </span>
+                  {!data.linked.code && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-6 gap-1 px-2 text-[11px] text-destructive"
+                      onClick={() => void rejectProposal()}
+                      disabled={rejecting}
+                    >
+                      <Trash2 size={12} /> رفض الاقتراح
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
