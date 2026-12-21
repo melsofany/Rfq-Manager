@@ -422,6 +422,22 @@ describe("item categories CRUD", () => {
     expect(auditInserts.some((a) => a.action === "employee.categories_updated")).toBe(true);
   });
 
+  // «الإسناد على العيلة والفرع يتبع»: a branch never carries its own owner, so a
+  // payload built by the old picker (which offered branch checkboxes) must be
+  // refused with a message that names the rule — not a 500 and not silence.
+  it("refuses a branch (subcategory) and keeps the save rejected, not silent", async () => {
+    validationRows = [
+      { id: 1, kind: "functional" },
+      { id: 3, kind: "subcategory" },
+    ];
+    const res = await request(testApp)
+      .put("/api/employees/7/categories")
+      .send({ categories: [{ categoryId: 1 }, { categoryId: 3 }] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("العيلة");
+    expect(auditInserts.some((a) => a.action === "employee.categories_updated")).toBe(false);
+  });
+
   it("returns every employee's categories in ONE request (bulk, no N+1)", async () => {
     ownerRows = [
       { employeeId: 7, categoryId: 1, isPrimary: true, name: "كهرباء" },
