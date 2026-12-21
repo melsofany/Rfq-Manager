@@ -22,6 +22,7 @@ import {
   odooConfigFromEnv,
   executeKw,
   findOneId,
+  modelFieldNames,
   searchRead,
   createRecord,
   type OdooConfig,
@@ -185,6 +186,11 @@ export async function createOnce(
 
   // Layer 2 — the create may have succeeded in a previous run that died before
   // `markSynced`. Reuse the Odoo record rather than creating a second one.
+  //
+  // The field searched here MUST be the field the mapping writes the ref into
+  // (`ref` on account.move, `payment_reference` on account.payment — Odoo 18
+  // has no account.payment.ref). A lookup naming a different field than the
+  // write can never find the record it just created.
   const refField = doc.odooModel === "account.payment" ? "payment_reference" : "ref";
   const existingId = await findOneId(cfg, doc.odooModel, [[refField, "=", doc.odooRef]]);
   if (existingId != null) {
@@ -194,6 +200,22 @@ export async function createOnce(
 
   // Layer 3 — create. A failure leaves the row retryable.
   try {
+    // Ask the running Odoo which fields this model actually has, and refuse the
+    // document here rather than letting Odoo reject it after writing half of
+    // it. This is the check that was missing when account.payment.ref broke
+    // every customer payment: a renamed field failed the whole create, and the
+    // sync log only said "Invalid field".
+    const known = await modelFieldNames(cfg, doc.odooModel);
+    if (known.size > 0) {
+      const unknown = Object.keys(doc.values).filter((field) => !known.has(field));
+      if (unknown.length) {
+        throw new Error(
+          `Odoo model ${doc.odooModel} has no field(s) ${unknown.join(", ")} — ` +
+            `the mapping is writing a field this Odoo version does not accept ` +
+            `(it has ${known.size} fields)`,
+        );
+      }
+    }
     const id = await createRecord(cfg, doc.odooModel, doc.values);
     await markSynced(key, doc.odooModel, id, doc.odooRef);
     logger.info(

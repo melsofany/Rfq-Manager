@@ -35,9 +35,15 @@ export interface OdooDocument {
   /** The create values. */
   values: Record<string, unknown>;
   /**
-   * A stable business reference stored on the Odoo record (`ref` / `payment_ref`
-   * / `name`). A human can search Odoo for it to find the originating RFQ event,
-   * and it is the second, Odoo-side half of the idempotency guarantee.
+   * A stable business reference stored on the Odoo record. A human can search
+   * Odoo for it to find the originating RFQ event, and it is the second,
+   * Odoo-side half of the idempotency guarantee.
+   *
+   * WHICH field carries it depends on the model, and the mapping must write it
+   * into the field `createOnce()` searches (`ref` for account.move,
+   * `payment_reference` for account.payment). Odoo 18 has no
+   * account.payment.ref; a mapping that keeps writing `ref` fails the whole
+   * create.
    */
   odooRef: string;
   /** Human summary for the sync log. */
@@ -350,8 +356,17 @@ export function mapCustomerPaymentToPayment(input: CustomerPaymentInput): OdooDo
       amount: round2(input.amount),
       date: input.paymentDate,
       journal_id: input.journalId ?? false,
-      ref,
-      payment_reference: `${input.internalPoNo} — ${input.customerName}`,
+      // Odoo 18's account.payment has NO `ref` field (verified live with
+      // fields_get: 81 fields, no `ref`; `memo` and `payment_reference` are both
+      // writable, stored char fields). `ref` lives on account.move. Sending it
+      // here made every customer payment fail with "Invalid field 'ref' on
+      // model 'account.payment'".
+      //
+      // The deterministic RFQ ref goes in `payment_reference` because that is
+      // the field createOnce() searches to prove the document is not already in
+      // Odoo. The lookup and the write MUST name the same field, or a retry
+      // after a crash between create and markSynced would create a duplicate.
+      payment_reference: ref,
       memo: `تحصيل من ${input.customerName} (${input.internalPoNo})`,
     },
     odooRef: ref,
@@ -391,8 +406,8 @@ export function mapSupplierPaymentToPayment(input: SupplierPaymentInput): OdooDo
       amount: round2(input.amount),
       date: input.paymentDate,
       journal_id: input.journalId ?? false,
-      ref,
-      payment_reference: `${input.internalPoNo} — ${input.supplierName}`,
+      // Same rule as the customer payment above: account.payment has no `ref`.
+      payment_reference: ref,
       memo: `سداد للمورد ${input.supplierName} (${input.internalPoNo})`,
     },
     odooRef: ref,

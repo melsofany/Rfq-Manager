@@ -225,6 +225,49 @@ export async function readRecords<T = Record<string, unknown>>(
 }
 
 /**
+ * The field names a model actually has, from Odoo's own `fields_get`, cached per
+ * (url, db, model).
+ *
+ * The bridge maps business events onto Odoo models by NAME, and Odoo renames
+ * fields between versions (`account.payment.ref` existed in Odoo 16/17 and is
+ * gone in 18). A mapping that writes a field the running version does not have
+ * fails the ENTIRE create with "Invalid field …", which is how customer
+ * payments stopped syncing. Asking the live model what it accepts turns that
+ * into a check the bridge can make before it writes anything.
+ *
+ * An empty result means the lookup could not answer (a transport double, an
+ * Odoo that refused fields_get). Callers must treat that as "unknown", not as
+ * "the model has no fields".
+ */
+export async function modelFieldNames(
+  cfg: OdooConfig,
+  model: string,
+  opts: OdooClientOptions = {},
+): Promise<Set<string>> {
+  const key = `${cfg.url}|${cfg.db}|${model}`;
+  const cached = fieldCache.get(key);
+  if (cached) return cached;
+  const fields = await executeKw<Record<string, unknown> | null>(
+    cfg,
+    model,
+    "fields_get",
+    [],
+    {},
+    opts,
+  );
+  const names = new Set(Object.keys(fields ?? {}));
+  if (names.size) fieldCache.set(key, names);
+  return names;
+}
+
+const fieldCache = new Map<string, Set<string>>();
+
+/** Test hook — clear the cached field sets between cases. */
+export function resetFieldCache(): void {
+  fieldCache.clear();
+}
+
+/**
  * `read_group` — server-side aggregation. `groupby` is a list of field names
  * (or `"field:groupby"` specs); `fields` are the aggregate specs, e.g.
  * `["debit:sum", "credit:sum", "balance:sum"]`. Rows carry the grouped fields
