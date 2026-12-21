@@ -58,6 +58,8 @@ export interface WorkOrderRow {
   categoryName: string | null;
   categoryPath: string | null;
   reviewStatus: string;
+  /** When this responsibility period started — the date the line became theirs. */
+  assignedAt: string | null;
   /** Supplier lines linked to this customer item that received at least one offer. */
   offers: number;
   /** A PO line exists for one of this item's supplier lines (identity match). */
@@ -75,6 +77,61 @@ export interface WorkOrderKpis {
 
 function normKey(v: string | null | undefined): string {
   return (v ?? "").trim().toLowerCase();
+}
+
+/** The company's calendar — every "today" on this page is Cairo's, not UTC's. */
+const CAIRO_TZ = "Africa/Cairo";
+
+/** Cairo's offset from UTC, in milliseconds, at a given instant. */
+function cairoOffsetMs(at: Date): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: CAIRO_TZ,
+    hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(at);
+  const pick = (type: string): number =>
+    Number.parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
+  const asUtc = Date.UTC(
+    pick("year"),
+    pick("month") - 1,
+    pick("day"),
+    pick("hour") % 24,
+    pick("minute"),
+    pick("second"),
+  );
+  return asUtc - at.getTime();
+}
+
+/** Today in Cairo as `YYYY-MM-DD` — the day the operator is working in. */
+export function cairoDay(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: CAIRO_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+/**
+ * The instant today started in Cairo. The KPI cards count from here, so a line
+ * assigned at 00:30 Cairo belongs to today even though UTC still reads
+ * yesterday.
+ */
+export function cairoDayStart(now: Date = new Date()): Date {
+  const [y, m, d] = cairoDay(now)
+    .split("-")
+    .map((v) => Number.parseInt(v, 10));
+  const midnightUtc = Date.UTC(y, m - 1, d, 0, 0, 0);
+  // Two passes: the offset in force at local midnight can differ from the one
+  // at the UTC guess (Egypt switches to summer time at midnight), and a
+  // one-hour shift would move the boundary.
+  const first = midnightUtc - cairoOffsetMs(new Date(midnightUtc));
+  return new Date(midnightUtc - cairoOffsetMs(new Date(first)));
 }
 
 /**
@@ -106,6 +163,10 @@ router.get("/work-order/mine", requireAuth, async (req, res): Promise<void> => {
   const categoryIdQ = Number(req.query.categoryId ?? "");
   const onlyPending = String(req.query.pending ?? "") === "1";
   const includeCancelled = String(req.query.includeCancelled ?? "") === "1";
+  // The KPI cards count today unless the operator asks for the whole history.
+  const kpiScope: "today" | "all" = String(req.query.kpiScope ?? "") === "all" ? "all" : "today";
+  const today = cairoDay();
+  const dayStart = cairoDayStart();
 
   const [employee] = await db
     .select({ id: employeesTable.id, name: employeesTable.name })
@@ -116,7 +177,13 @@ router.get("/work-order/mine", requireAuth, async (req, res): Promise<void> => {
   const empty = (name: string | null): void => {
     res.json({
       employee: { id: employeeId, name },
+      kpiScope: {
+        scope: kpiScope,
+        today,
+        from: kpiScope === "all" ? null : dayStart.toISOString(),
+      },
       kpis: { lines: 0, rfqs: 0, pending: 0, withOffers: 0, converted: 0 } as WorkOrderKpis,
+      counts: { open: 0, today: 0, filtered: 0 },
       rows: [] as WorkOrderRow[],
     });
   };
@@ -128,6 +195,7 @@ router.get("/work-order/mine", requireAuth, async (req, res): Promise<void> => {
       customerRfqItemId: customerRfqItemAssignmentsTable.customerRfqItemId,
       categoryId: customerRfqItemAssignmentsTable.categoryId,
       reviewStatus: customerRfqItemAssignmentsTable.reviewStatus,
+      validFrom: customerRfqItemAssignmentsTable.validFrom,
     })
     .from(customerRfqItemAssignmentsTable)
     .where(
@@ -291,6 +359,7 @@ router.get("/work-order/mine", requireAuth, async (req, res): Promise<void> => {
       categoryName: null,
       categoryPath: categoryId != null ? (categoryPaths.get(categoryId) ?? null) : null,
       reviewStatus: a?.reviewStatus ?? "approved",
+      assignedAt: a?.validFrom ? a.validFrom.toISOString() : null,
       offers,
       converted,
       isCancelled: it.isCancelled,
@@ -339,17 +408,29 @@ router.get("/work-order/mine", requireAuth, async (req, res): Promise<void> => {
       return a.itemId - b.itemId;
     });
 
+  // Cancelled lines are not work: they stay out of every counter, exactly like
+  // the table's default view.
+  const openRows = rows.filter((r) => !r.isCancelled);
+  const assignedToday = (r: WorkOrderRow): boolean =>
+    r.assignedAt != null && new Date(r.assignedAt).getTime() >= dayStart.getTime();
+  const todayRows = openRows.filter(assignedToday);
+  // The cards read the PERIOD, not the search box: typing in the table's search
+  // must not move a number that says "today".
+  const kpiRows = kpiScope === "all" ? openRows : todayRows;
+
   const kpis: WorkOrderKpis = {
-    lines: filtered.length,
-    rfqs: new Set(filtered.map((r) => r.customerRfqId)).size,
-    pending: filtered.filter((r) => r.reviewStatus === "pending").length,
-    withOffers: filtered.filter((r) => r.offers > 0).length,
-    converted: filtered.filter((r) => r.converted).length,
+    lines: kpiRows.length,
+    rfqs: new Set(kpiRows.map((r) => r.customerRfqId)).size,
+    pending: kpiRows.filter((r) => r.reviewStatus === "pending").length,
+    withOffers: kpiRows.filter((r) => r.offers > 0).length,
+    converted: kpiRows.filter((r) => r.converted).length,
   };
 
   res.json({
     employee: { id: employeeId, name: employee?.name ?? null },
+    kpiScope: { scope: kpiScope, today, from: kpiScope === "all" ? null : dayStart.toISOString() },
     kpis,
+    counts: { open: openRows.length, today: todayRows.length, filtered: filtered.length },
     rows: filtered,
   });
 });
