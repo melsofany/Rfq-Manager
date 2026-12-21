@@ -15,6 +15,8 @@ import {
   canAssignItems,
   canManageItemAssignment,
   canOwnCategories,
+  canEditPurchasePrice,
+  PURCHASE_PRICE_PERM,
   ASSIGN_PERM,
   EXPLICIT_ONLY_PERMS,
   hasCustomPermissions,
@@ -245,5 +247,32 @@ describe("purchase-order writes (create / edit)", () => {
 
   it("data_entry, whose defaults carry no purchase-order keys, is refused", () => {
     expect(canEditPurchaseOrders("data_entry", null)).toBe(false);
+  });
+});
+
+describe("purchase price by hand (items:purchase-price)", () => {
+  it("is an action key under the items page and explicit-only", () => {
+    const node = PERMISSION_CATALOG.find((n) => n.key === "items");
+    expect(node?.children?.map((c) => c.key)).toContain(PURCHASE_PRICE_PERM);
+    expect(ALL_PERMISSION_KEYS).toContain(PURCHASE_PRICE_PERM);
+    // Ticking the «items» page must not hand out the supplier's cost.
+    expect(EXPLICIT_ONLY_PERMS).toContain(PURCHASE_PRICE_PERM);
+  });
+
+  it("is granted to no role by default (an admin grants it per employee)", () => {
+    for (const role of ["manager", "purchasing", "data_entry"] as const) {
+      expect(ROLE_DEFAULTS[role]).not.toContain(PURCHASE_PRICE_PERM);
+    }
+  });
+
+  it("canEditPurchasePrice: admin always, explicit grant, explicit revoke", () => {
+    expect(canEditPurchasePrice("admin", null)).toBe(true);
+    expect(canEditPurchasePrice("manager", null)).toBe(false);
+    expect(canEditPurchasePrice("purchasing", { items: true, "items:edit": true })).toBe(false);
+    expect(canEditPurchasePrice("purchasing", { items: true, "items:purchase-price": true })).toBe(
+      true,
+    );
+    // An explicit map that omits the key revokes it.
+    expect(canEditPurchasePrice("manager", { items: true })).toBe(false);
   });
 });
