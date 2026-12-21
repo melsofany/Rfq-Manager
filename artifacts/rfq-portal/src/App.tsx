@@ -11,6 +11,7 @@ import { canAccessPath, firstAccessiblePath } from "@/lib/permissions";
 import NotFound from "@/pages/not-found";
 import NoAccess from "@/pages/no-access";
 import DashboardPage from "@/pages/dashboard";
+import WorkOrderPage from "@/modules/work-order/pages/index";
 
 // ── Module: RFQ — طلبات عروض الأسعار ──────────────────────────────────────
 import RfqListPage from "@/modules/rfq/pages/index";
@@ -140,6 +141,11 @@ function Router() {
       {/* ── Protected — Dashboard ──────────────────────────────────────── */}
       <Route path="/dashboard">
         <ProtectedRoute component={DashboardPage} />
+      </Route>
+
+      {/* ── أمر الشغل — the employee's own assigned lines ──────────────── */}
+      <Route path="/work-order">
+        <ProtectedRoute component={WorkOrderPage} />
       </Route>
 
       {/* ── Module: RFQ ────────────────────────────────────────────────── */}
