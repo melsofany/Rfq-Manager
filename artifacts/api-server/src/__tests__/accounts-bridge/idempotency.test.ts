@@ -23,6 +23,9 @@ const state = vi.hoisted(() => ({
   createCalls: [] as { model: string; ref: string }[],
   failNextCreate: false,
   taxSettings: [] as any[],
+  // What fields_get answers, per model. Undefined = the model accepts whatever
+  // the mapping writes, which is how the pre-existing cases stay meaningful.
+  modelFields: new Map<string, Set<string>>(),
 }));
 
 const bridgeTable = vi.hoisted(() => ({ __t: "accountsBridgeSync" }));
@@ -129,6 +132,9 @@ vi.mock("../../modules/accounts-bridge/odoo-client", () => ({
   },
   searchRead: async () => [],
   executeKw: async () => 0,
+  modelFieldNames: async (_cfg: any, model: string) =>
+    state.modelFields.get(model) ??
+    new Set(["ref", "payment_reference", "move_type", "invoice_line_ids", "line_ids", "date"]),
 }));
 
 import { createOnce } from "../../modules/accounts-bridge/service";
@@ -152,6 +158,7 @@ beforeEach(() => {
   state.odooNextId = 1000;
   state.createCalls = [];
   state.failNextCreate = false;
+  state.modelFields.clear();
 });
 
 describe("createOnce — exactly one Odoo document per event", () => {
@@ -233,6 +240,33 @@ describe("createOnce — exactly one Odoo document per event", () => {
     expect(r.odooId).toBe(777);
     // No second create — the ref pre-check caught it.
     expect(state.createCalls).toHaveLength(0);
+  });
+
+  it("refuses a document that writes a field the model does not have", async () => {
+    // The shape of the production failure: the mapping wrote `ref` to
+    // account.payment, Odoo 18 has no such field, and every customer payment
+    // died with "Invalid field 'ref' on model 'account.payment'". The bridge
+    // now asks the model first and stops before calling create.
+    state.modelFields.set("account.payment", new Set(["payment_reference", "memo", "amount"]));
+    const bad: OdooDocument = {
+      odooModel: "account.payment",
+      values: { payment_reference: "RFQ-PAY-12", ref: "RFQ-PAY-12", amount: 10 },
+      odooRef: "RFQ-PAY-12",
+      summary: "دفعة",
+    };
+    const r = await createOnce(cfg, "customer_payment", "customer_po_payments", 12, bad);
+    expect(r.status).toBe("failed");
+    expect(r.error).toContain("no field(s) ref");
+    expect(state.createCalls).toHaveLength(0);
+  });
+
+  it("does not block a create when fields_get cannot answer", async () => {
+    // An empty field set means "unknown", not "the model has no fields": the
+    // guard must not turn a diagnostic outage into a sync outage.
+    state.modelFields.set("account.move", new Set());
+    const r = await createOnce(cfg, "expense", "operating_expenses", 7, doc("RFQ-EXP-7"));
+    expect(r.status).toBe("synced");
+    expect(state.createCalls).toHaveLength(1);
   });
 
   it("records a failure and stays retryable, then succeeds without duplicating", async () => {

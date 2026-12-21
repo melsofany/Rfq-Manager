@@ -12,6 +12,7 @@ import {
   mapCustomerDeliveryToCogs,
   mapExpenseToJournalEntry,
   mapCustomerPaymentToPayment,
+  mapSupplierPaymentToPayment,
   mapCancellationToCreditNote,
 } from "../../modules/accounts-bridge/mapping";
 import { DEFAULT_TAX_RATES } from "../../modules/accounts-bridge/tax";
@@ -179,6 +180,56 @@ describe("customer payment → payment entry", () => {
     expect(doc.values.partner_type).toBe("customer");
     expect(doc.values.amount).toBe(1130);
     expect(doc.odooRef).toBe("RFQ-PAY-12");
+  });
+
+  it("never sends `ref`: account.payment has no such field in Odoo 18", () => {
+    // Odoo rejected every customer payment with "Invalid field 'ref' on model
+    // 'account.payment'" from 15:11 on 2026-12-21. fields_get on the live Odoo
+    // confirms 81 fields and no `ref`; `memo` and `payment_reference` are both
+    // writable. This test fails against the pre-fix mapping.
+    const doc = mapCustomerPaymentToPayment({
+      paymentId: 12,
+      customerPoId: 4,
+      internalPoNo: "CPO-200",
+      customerName: "عميل الاختبار",
+      paymentDate: "2026-03-10",
+      amount: 1130,
+      partnerId: 901,
+    });
+    expect(doc.values).not.toHaveProperty("ref");
+  });
+
+  it("writes the deterministic ref into payment_reference, the field the lookup searches", () => {
+    const doc = mapCustomerPaymentToPayment({
+      paymentId: 12,
+      customerPoId: 4,
+      internalPoNo: "CPO-200",
+      customerName: "عميل الاختبار",
+      paymentDate: "2026-03-10",
+      amount: 1130,
+      partnerId: 901,
+    });
+    // createOnce() searches account.payment by payment_reference. If the write
+    // and the search name different fields, a retry creates a duplicate.
+    expect(doc.values.payment_reference).toBe(doc.odooRef);
+    // The human description survives, in memo.
+    expect(String(doc.values.memo)).toContain("CPO-200");
+  });
+
+  it("supplier payments follow the same rule", () => {
+    const doc = mapSupplierPaymentToPayment({
+      paymentId: 21,
+      poId: 7,
+      internalPoNo: "PO-100",
+      supplierName: "مورد الاختبار",
+      paymentDate: "2026-03-11",
+      amount: 500,
+      partnerId: 902,
+    });
+    expect(doc.odooModel).toBe("account.payment");
+    expect(doc.values.payment_type).toBe("outbound");
+    expect(doc.values).not.toHaveProperty("ref");
+    expect(doc.values.payment_reference).toBe(doc.odooRef);
   });
 });
 
