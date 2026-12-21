@@ -27,7 +27,7 @@ import {
   itemMasterTable,
   unspscCodeTable,
 } from "@workspace/db";
-import { and, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { requirePermission } from "../../shared/permissions";
 import {
@@ -405,6 +405,112 @@ router.patch(
       const message = err instanceof Error ? err.message : String(err);
       res.status(400).json({ error: message });
     }
+  },
+);
+
+// ── Pending proposals: the exit that was missing ─────────────────────────────
+/**
+ * A proposal had exactly ONE exit: approval. A line that produced one and was
+ * then deleted (or a proposal created by a mistake) had no way out — the row sat
+ * in the catalogue for ever with no code and nothing pointing at it, invisible in
+ * every screen. These two routes give it the other exit.
+ *
+ * Refusal is a HARD DELETE of a row that (a) has no code, (b) is still `pending`
+ * and (c) that no RFQ line points at. Anything else is refused with a reason, so
+ * the action can never take a code, an approved item, or an item that is in use.
+ * It is audited exactly like the approval that allocates a code.
+ */
+router.get(
+  "/customer-rfq/item-code/proposals",
+  requireAuth,
+  canEditItems,
+  async (req, res): Promise<void> => {
+    const limit = Math.min(Math.max(parseInt(String(req.query.limit ?? "50"), 10) || 50, 1), 200);
+    const rows = await db
+      .select({
+        id: itemMasterTable.id,
+        displayDescription: itemMasterTable.displayDescription,
+        proposedUnspscCode: itemMasterTable.proposedUnspscCode,
+        matchSource: itemMasterTable.matchSource,
+        firstSeenAt: itemMasterTable.firstSeenAt,
+      })
+      .from(itemMasterTable)
+      .where(and(eq(itemMasterTable.status, "pending"), isNull(itemMasterTable.code)))
+      .orderBy(desc(itemMasterTable.firstSeenAt))
+      .limit(limit);
+    const ids = rows.map((r) => r.id);
+    const linked = ids.length
+      ? await db
+          .select({ itemMasterId: customerRfqItemsTable.itemMasterId })
+          .from(customerRfqItemsTable)
+          .where(inArray(customerRfqItemsTable.itemMasterId, ids))
+      : [];
+    const linkedCount = new Map<number, number>();
+    for (const row of linked) {
+      if (row.itemMasterId == null) continue;
+      linkedCount.set(row.itemMasterId, (linkedCount.get(row.itemMasterId) ?? 0) + 1);
+    }
+    res.json({
+      proposals: rows.map((r) => ({ ...r, linkedLines: linkedCount.get(r.id) ?? 0 })),
+    });
+  },
+);
+
+router.delete(
+  "/customer-rfq/item-code/proposals/:itemMasterId",
+  requireAuth,
+  canEditItems,
+  async (req, res): Promise<void> => {
+    const itemMasterId = parseInt(String(req.params.itemMasterId), 10);
+    if (!Number.isInteger(itemMasterId) || itemMasterId <= 0) {
+      res.status(400).json({ error: "معرّف الصنف غير صالح" });
+      return;
+    }
+    const [master] = await db
+      .select({
+        id: itemMasterTable.id,
+        code: itemMasterTable.code,
+        status: itemMasterTable.status,
+        displayDescription: itemMasterTable.displayDescription,
+      })
+      .from(itemMasterTable)
+      .where(eq(itemMasterTable.id, itemMasterId));
+    if (!master) {
+      res.status(404).json({ error: "الاقتراح غير موجود" });
+      return;
+    }
+    // The two conditions that make a refusal safe. A row with a code is an ITEM,
+    // not a proposal; refusing it would delete a real catalogue entry.
+    if (master.code || master.status !== "pending") {
+      res.status(409).json({ error: "هذا الصنف له كود أو معتمد — لا يمكن رفضه" });
+      return;
+    }
+    const lines = await db
+      .select({ id: customerRfqItemsTable.id, customerRfqId: customerRfqItemsTable.customerRfqId })
+      .from(customerRfqItemsTable)
+      .where(eq(customerRfqItemsTable.itemMasterId, itemMasterId))
+      .limit(5);
+    if (lines.length > 0) {
+      res.status(409).json({
+        error: "الاقتراح مرتبط ببند طلب — افصل البند أو اعتمد الصنف بدل رفضه",
+        lines: lines.map((l) => ({ itemId: l.id, customerRfqId: l.customerRfqId })),
+      });
+      return;
+    }
+
+    // Aliases cascade with the row (FK ON DELETE CASCADE); the audit entry is
+    // what keeps the refusal accountable after the row is gone.
+    await db.delete(itemMasterTable).where(eq(itemMasterTable.id, itemMasterId));
+    await db.insert(auditLogTable).values({
+      action: "item_master.proposal_rejected",
+      entityType: "item_master",
+      entityId: itemMasterId,
+      employeeId: req.session?.employeeId ?? null,
+      description: `Rejected pending item proposal ${itemMasterId} «${(master.displayDescription ?? "").slice(0, 120)}» (no code, no linked line)`,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent"),
+    });
+    res.json({ ok: true, rejected: itemMasterId });
   },
 );
 
