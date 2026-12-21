@@ -80,6 +80,33 @@ export function safeTradeCategoryIds(raw: unknown): number[] | null {
   return ids.length ? ids : null;
 }
 
+/**
+ * How long a create may wait on the best-effort classification pass. The RFQ is
+ * already saved when that pass starts, so the 201 must not sit on the model: a
+ * slow (or stalled) provider kept the form on «جارٍ الحفظ...» for a minute while
+ * the record already existed, and the operator could not tell whether it saved.
+ */
+const POST_SAVE_CLASSIFY_WAIT_MS = 8000;
+
+/**
+ * Waits for `work`, but never longer than `ms`. Used for the post-save
+ * classification: the work itself keeps running in the background — only the
+ * wait is bounded, so a saved request always ends with the page confirming it.
+ */
+function boundedBestEffort(work: Promise<void>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    work.then(finish, finish);
+  });
+}
+
 const router = Router();
 // Every `:id` on this router is a row id: a non-numeric segment is a 404, not
 // a NaN that reaches Postgres as a 500.
@@ -3010,7 +3037,9 @@ router.post("/customer-rfq", requireAuth, async (req, res): Promise<void> => {
   // where responsibility BEGINS (the workflow starts at the customer request),
   // so a supplier RFQ created later simply inherits it. Best-effort: a
   // classification failure must never fail the customer RFQ creation.
-  await ensureCustomerAssignmentsSafe(rfq.id);
+  // Bounded: the classification keeps running after the response, but a slow
+  // model can no longer hold the create open (and the form on «جارٍ الحفظ...»).
+  await boundedBestEffort(ensureCustomerAssignmentsSafe(rfq.id), POST_SAVE_CLASSIFY_WAIT_MS);
 
   await db.insert(auditLogTable).values({
     action: "customer_rfq.created",
