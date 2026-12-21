@@ -806,31 +806,33 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
   }
 
   return (
-    <div className="flex items-center gap-1" title={titleParts.join(" — ")}>
+    <div className="flex flex-col gap-0.5 leading-tight" title={titleParts.join(" — ")}>
       <span className="font-mono" dir="ltr">
         {fmtPrice(Number(price))}
       </span>
-      <span
-        className={cn(
-          "rounded px-1 text-[10px]",
-          source === "manual"
-            ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
-            : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-        )}
-      >
-        {source === "manual" ? "يدوي" : "أمر شراء"}
-      </span>
-      {canEdit && (
-        <button
-          type="button"
-          onClick={startEdit}
-          className="text-muted-foreground hover:text-foreground"
-          title="عدّل سعر الشراء"
-          aria-label="عدّل سعر الشراء"
+      <span className="flex items-center gap-1">
+        <span
+          className={cn(
+            "rounded px-1 text-[10px] whitespace-nowrap",
+            source === "manual"
+              ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+          )}
         >
-          <Pencil size={12} />
-        </button>
-      )}
+          {source === "manual" ? "يدوي" : "أمر شراء"}
+        </span>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={startEdit}
+            className="text-muted-foreground hover:text-foreground"
+            title="عدّل سعر الشراء"
+            aria-label="عدّل سعر الشراء"
+          >
+            <Pencil size={12} />
+          </button>
+        )}
+      </span>
     </div>
   );
 }
@@ -957,7 +959,8 @@ function SheetViewTab() {
               <col style={{ width: 100 }} />
               <col style={{ width: 140 }} />
               <col style={{ width: 130 }} />
-              <col style={{ width: 110 }} />
+              {/* سعر الشراء: السعر + علامة المصدر تحت بعض */}
+              <col style={{ width: 140 }} />
               <col style={{ width: 110 }} />
               <col style={{ width: 100 }} />
               <col style={{ width: 80 }} />
