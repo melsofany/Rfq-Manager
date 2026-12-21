@@ -5,7 +5,7 @@ import request from "supertest";
 // ── Mock auth ───────────────────────────────────────────────────────────────
 let sessionState: { employeeId: number; role: string; employeeName?: string } = {
   employeeId: 7,
-  role: "accountant",
+  role: "manager",
   employeeName: "المحاسب",
 };
 vi.mock("../../middlewares/auth", () => ({
@@ -251,7 +251,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   lastInsert = null;
   entryIdSeq = 100;
-  sessionState = { employeeId: 7, role: "accountant", employeeName: "المحاسب" };
+  sessionState = { employeeId: 7, role: "manager", employeeName: "المحاسب" };
   taxSettingsRow = {
     id: 1,
     vatRate: "14",
