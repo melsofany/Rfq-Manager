@@ -14,6 +14,8 @@ export * from "./item_categories";
 export * from "./whatsapp_chats";
 export * from "./whatsapp_reactions";
 export * from "./whatsapp_media";
+export * from "./whatsapp_rfq_links";
+export * from "./whatsapp_phone_links";
 export * from "./purchase_orders";
 export * from "./work_order_assignments";
 export * from "./receipts_deliveries";
