@@ -76,9 +76,25 @@ const tables = {
   },
   purchaseOrderItemsTable: {
     _: "poItems",
+    id: "id",
+    poId: "poId",
+    supplierId: "supplierId",
     customerPoItemId: "customerPoItemId",
     finalActualCost: "finalActualCost",
     referencePrice: "referencePrice",
+  },
+  // The sheet's «سعر الشراء» column names the supplier on the purchase order.
+  suppliersTable: { _: "suppliers", id: "id", name: "name" },
+  // Hand-entered purchase prices (the sheet reads the whole, small table).
+  purchasePriceOverridesTable: {
+    _: "purchasePriceOverrides",
+    id: "id",
+    customerRfqItemId: "customerRfqItemId",
+    customerPoItemId: "customerPoItemId",
+    price: "price",
+    enteredBy: "enteredBy",
+    enteredByName: "enteredByName",
+    enteredAt: "enteredAt",
   },
   customerRfqItemAssignmentsTable: {
     _: "crfqItemAssignments",
@@ -539,10 +555,26 @@ const dbMock: any = {
           .filter((r: any) => r.poItemId != null)
           .map((r: any) => ({
             poItemId: r.poItemId,
+            lineId: r.poItemId,
             finalActualCost: r.poFinalActualCost ?? null,
             referencePrice: r.poReferencePrice ?? null,
+            poNo: r.poNo ?? null,
+            internalPoNo: r.poNo ?? null,
+            poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+            supplierName: null,
           }));
-        return chainable(costRows, { where: vi.fn(() => chainable(costRows)) });
+        // The purchase-price column joins the supplier PO header and the
+        // supplier row; both joins return the same cost rows.
+        return chainable(costRows, {
+          innerJoin: vi.fn(() =>
+            chainable(costRows, {
+              leftJoin: vi.fn(() =>
+                chainable(costRows, { where: vi.fn(() => chainable(costRows)) }),
+              ),
+            }),
+          ),
+          where: vi.fn(() => chainable(costRows)),
+        });
       }
       // resolveApprovedCosts: select({...}).from(offerItems).innerJoin(rfqItems).where(...)
       // returns the per-test approvedRows.
