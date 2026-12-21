@@ -41,42 +41,14 @@ const router: IRouter = Router();
 // Infrastructure
 router.use(healthRouter);
 
-// Page permissions per API area (map lives in shared/permissions.ts).
+// Page permissions per API area (the map lives in shared/permissions.ts).
+// Mounted from the map itself so a new prefix can never be added to the map and
+// silently left unguarded. Reads need any of the first list, writes any of the
+// second; public routes (/pricing token pages, /webhook, auth) are not in the
+// map. Role checks inside the modules still apply on top of this.
 for (const prefix of Object.keys(ROUTE_GUARDS)) {
   router.use(prefix, guardFor(prefix));
 }
-
-// Infrastructure
-router.use(healthRouter);
-
-// Page permissions per API area. Reads need any of the first list, writes any
-// of the second. Public routes (/pricing token pages, /webhook, auth) are not
-// listed here. Role checks inside the modules still apply on top of this.
-const RFQ_READ = ["rfq", "purchase-orders", "customer-rfq", "customer-po", "accounts", "dashboard"];
-router.use("/suppliers", guardFor("/suppliers"));
-router.use("/categories", guardFor("/categories"));
-router.use("/customers", guardFor("/customers"));
-router.use("/representatives", guardFor("/representatives"));
-router.use("/employees", guardFor("/employees"));
-router.use("/items", guardFor("/items"));
-router.use("/item-categories", guardFor("/item-categories"));
-router.use("/offers", guardFor("/offers"));
-router.use("/offer", guardFor("/offer"));
-router.use("/rfq", guardFor("/rfq"));
-router.use("/customer-rfq", guardFor("/customer-rfq"));
-router.use("/customer-po", guardFor("/customer-po"));
-router.use("/po", guardFor("/po"));
-router.use("/accounts", guardFor("/accounts"));
-router.use("/expenses", guardFor("/expenses"));
-router.use("/collections", guardFor("/collections"));
-router.use("/finance", guardFor("/finance"));
-router.use("/analytics", guardFor("/analytics"));
-router.use("/sync", guardFor("/sync"));
-router.use("/audit", guardFor("/audit"));
-router.use("/whatsapp", guardFor("/whatsapp"));
-router.use("/ai-assistant", guardFor("/ai-assistant"));
-router.use("/integrations", guardFor("/integrations"));
-router.use("/backup", guardFor("/backup"));
 
 // Business modules
 router.use(usersModule); // auth · suppliers · categories · customers

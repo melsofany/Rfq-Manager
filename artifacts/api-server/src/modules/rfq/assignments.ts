@@ -32,7 +32,7 @@ import {
   ensureCustomerAssignments,
   responsibleForRfqItem,
 } from "./customer-assignment";
-import { guardFor } from "../../shared/permissions";
+import { allowsAny, guardFor, hasRole, requestAccess } from "../../shared/permissions";
 import { loadCategoryPaths } from "../../shared/category-path";
 
 const router = Router();
@@ -40,44 +40,33 @@ router.use("/rfq", guardFor("/rfq"));
 router.use("/customer-rfq", guardFor("/customer-rfq"));
 
 const ASSIGN_PERM_KEY = "rfq:assign";
-// Mirrors the portal's ROLE_DEFAULTS: manager + purchasing own the decision.
-const ASSIGN_ROLE_DEFAULT: Record<string, boolean> = { manager: true, purchasing: true };
+
+const ASSIGN_DENIED_MESSAGE = "غير مصرح — إسناد البنود يحتاج صلاحية «إسناد البنود» (rfq:assign)";
+const APPROVE_DENIED_MESSAGE = "غير مصرح — الاعتماد متاح للمدير أو الأدمن فقط";
 
 /**
- * Whether the requester may assign / re-assign an RFQ item. Admin is always
- * privileged; otherwise an explicit `rfq:assign` grant is authoritative, else
- * the role default. Reads permissions fresh so a grant/revoke applies without a
- * re-login. Kept in sync with `artifacts/rfq-portal/src/lib/permissions.ts`.
+ * Whether the requester may assign / re-assign a line to an employee.
+ *
+ * Admin is always privileged; everyone else needs the `rfq:assign` key — the
+ * employee's explicit map when they have one, otherwise the role default
+ * (manager and purchasing both hold it). Read from the database on every
+ * request, so an admin can hand a buyer the ability to assign without making
+ * them a manager, and a revoke applies without a re-login. Kept in sync with
+ * `artifacts/rfq-portal/src/lib/permissions.ts`.
  */
 export async function hasAssignAccess(req: any): Promise<boolean> {
-  if (req.session?.role === "admin") return true;
-  const employeeId = req.session?.employeeId;
-  if (!employeeId) return false;
-  const [emp] = await db
-    .select({ permissions: employeesTable.permissions })
-    .from(employeesTable)
-    .where(eq(employeesTable.id, employeeId));
-  const explicit = emp?.permissions as Record<string, boolean> | null | undefined;
-  if (explicit && typeof explicit === "object" && Object.keys(explicit).length) {
-    return explicit[ASSIGN_PERM_KEY] === true;
-  }
-  return ASSIGN_ROLE_DEFAULT[req.session?.role ?? ""] === true;
+  const access = await requestAccess(req);
+  return access ? allowsAny(access.access, [ASSIGN_PERM_KEY]) : false;
 }
 
 /**
- * Whether the requester may MANAGE item categorization/ownership — i.e. change
- * which category an item belongs to and who is responsible for it.
- *
- * This is an admin/manager decision (it moves KPI responsibility between
- * employees), so it is role-gated rather than permission-gated. The `rfq:assign`
- * grant deliberately does NOT open it: a purchasing employee may see the
- * classification and its owner, but only an admin/manager changes them. The
- * editing surface is `/items` → «تصنيفات البنود»; the customer-RFQ page is
- * read-only for this data.
+ * Whether the requester may APPROVE a suggested classification (and thereby
+ * move KPI responsibility between employees). That stays an admin/manager
+ * decision: the `rfq:assign` grant deliberately does NOT open it. The role is
+ * read from the database, so a demotion takes effect immediately.
  */
-export function hasAssignmentManageAccess(req: any): boolean {
-  const role = req.session?.role;
-  return role === "admin" || role === "manager";
+export async function hasAssignmentManageAccess(req: any): Promise<boolean> {
+  return hasRole(req, "admin", "manager");
 }
 
 router.get("/rfq/:id/assignments", requireAuth, async (req, res): Promise<void> => {
@@ -144,8 +133,8 @@ router.get("/rfq/:id/assignments", requireAuth, async (req, res): Promise<void> 
 });
 
 router.post("/rfq/:id/assignments/ensure", requireAuth, async (req, res): Promise<void> => {
-  if (!hasAssignmentManageAccess(req)) {
-    res.status(403).json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
+  if (!(await hasAssignAccess(req))) {
+    res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
     return;
   }
   const rfqId = parseInt(req.params.id as string, 10);
@@ -154,8 +143,8 @@ router.post("/rfq/:id/assignments/ensure", requireAuth, async (req, res): Promis
 });
 
 router.patch("/rfq/items/:itemId/assignment", requireAuth, async (req, res): Promise<void> => {
-  if (!hasAssignmentManageAccess(req)) {
-    res.status(403).json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
+  if (!(await hasAssignAccess(req))) {
+    res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
     return;
   }
   const rfqItemId = parseInt(req.params.itemId as string, 10);
@@ -288,10 +277,8 @@ router.post(
   "/customer-rfq/:id/assignments/ensure",
   requireAuth,
   async (req, res): Promise<void> => {
-    if (!hasAssignmentManageAccess(req)) {
-      res
-        .status(403)
-        .json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
+    if (!(await hasAssignAccess(req))) {
+      res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
       return;
     }
     const customerRfqId = parseInt(req.params.id as string, 10);
@@ -306,7 +293,7 @@ router.post(
  * customer's same line item. Manager/admin only.
  */
 router.post("/customer-rfq/items/:itemId/approve", requireAuth, async (req, res): Promise<void> => {
-  if (!hasAssignmentManageAccess(req)) {
+  if (!(await hasAssignmentManageAccess(req))) {
     res.status(403).json({ error: "غير مصرح — الاعتماد متاح للمدير أو الأدمن فقط" });
     return;
   }
@@ -340,10 +327,8 @@ router.patch(
   "/customer-rfq/items/:itemId/assignment",
   requireAuth,
   async (req, res): Promise<void> => {
-    if (!hasAssignmentManageAccess(req)) {
-      res
-        .status(403)
-        .json({ error: "غير مصرح — تعديل التصنيف والمسؤول متاح للمدير أو الأدمن فقط" });
+    if (!(await hasAssignAccess(req))) {
+      res.status(403).json({ error: ASSIGN_DENIED_MESSAGE });
       return;
     }
     const customerRfqItemId = parseInt(req.params.itemId as string, 10);
@@ -352,6 +337,15 @@ router.patch(
       employeeId?: number | null;
       reason?: string | null;
     };
+
+    // Setting the category from this endpoint APPROVES the classification and
+    // propagates it to every same-customer, same-line-item sibling, so that
+    // path keeps the manager/admin gate. Assigning or re-assigning a line needs
+    // only `rfq:assign`.
+    if (categoryId != null && !(await hasAssignmentManageAccess(req))) {
+      res.status(403).json({ error: APPROVE_DENIED_MESSAGE });
+      return;
+    }
 
     try {
       // A manager's category decision is an approval and propagates to every

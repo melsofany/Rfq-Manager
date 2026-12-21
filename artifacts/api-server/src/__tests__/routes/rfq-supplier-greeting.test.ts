@@ -122,6 +122,11 @@ vi.mock("@workspace/db", () => ({ ...tables, db: dbMock }));
 
 vi.mock("../../shared/permissions", () => ({
   guardFor: () => (_req: any, _res: any, next: any) => next(),
+  // The category routes gate their writes on a permission key; this suite tests
+  // the supplier greeting, not access, so every key passes.
+  requirePermission: () => (_req: any, _res: any, next: any) => next(),
+  CATEGORY_OWNERS_PERM: "items:owners",
+  hasRole: async () => true,
 }));
 
 let testApp: express.Express;

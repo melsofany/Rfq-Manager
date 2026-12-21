@@ -49,7 +49,6 @@ const HIGHLIGHT_ROW_BG: Record<string, string> = {
   red: "bg-red-50 dark:bg-red-950/30",
   purple: "bg-purple-100 dark:bg-purple-900/30",
 };
-import { filterTabs } from "@/lib/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -1000,12 +999,7 @@ function SheetViewTab() {
 
 export default function ItemsPage() {
   const { employee } = useAuth();
-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "items", [
-    "search",
-    "analysis",
-    "sheet",
-    "categories",
-  ] as const);
+  const allowedTabs = ["search", "analysis", "sheet", "categories"] as const;
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);

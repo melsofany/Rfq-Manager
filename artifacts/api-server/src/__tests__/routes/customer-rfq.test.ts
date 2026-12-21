@@ -593,14 +593,24 @@ const dbMock: any = {
       // returns the per-test employeeRow (so POST records who entered the RFQ).
       // The pricing gate instead selects {permissions} — serve the per-test map.
       if (table === employeesTbl) {
+        // The access load selects {id, role, permissions, isActive}: the role now
+        // comes from this row, never from the session, so it carries the role the
+        // test set (admin when the test never set one, which is how these RFQ
+        // editing cases authenticate).
+        const accessRow = {
+          id: sessionState.employeeId,
+          role: sessionState.role ?? "admin",
+          permissions: employeePermissions,
+          isActive: true,
+        };
         if (arg && typeof arg === "object" && "permissions" in arg) {
-          const permRows = [{ permissions: employeePermissions }];
+          const permRows = [accessRow];
           return chainable(permRows, {
             where: vi.fn(() => chainable(permRows, { limit: vi.fn(() => chainable(permRows)) })),
             limit: vi.fn(() => chainable(permRows)),
           });
         }
-        const rows = employeeRow ? [employeeRow] : [];
+        const rows = employeeRow ? [{ ...accessRow, ...employeeRow }] : [accessRow];
         return chainable(rows, {
           where: vi.fn(() => chainable(rows, { limit: vi.fn(() => chainable(rows)) })),
           limit: vi.fn(() => chainable(rows)),

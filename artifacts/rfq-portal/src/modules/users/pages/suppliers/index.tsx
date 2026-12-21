@@ -3,7 +3,6 @@ import { Users, Upload, Tag, Inbox } from "lucide-react";
 import { Layout } from "@/components/Layout";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { filterTabs } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import ImportSuppliersTab from "./import-tab";
 import { CategoriesTab } from "./CategoriesTab";
@@ -44,10 +43,7 @@ function TabButton({
 export default function SuppliersPage() {
   const { t } = useLanguage();
   const { employee } = useAuth();
-  const allowedTabs = filterTabs(employee?.role, employee?.permissions, "suppliers", [
-    "list",
-    "import",
-  ] as const);
+  const allowedTabs = ["list", "import"] as const;
   const [activeTab, setActiveTab] = useState<Tab>(allowedTabs[0] ?? "list");
   // The API gates the writes on admin/manager. The categories tab is visible to
   // everyone; its manager-only controls are hidden for a plain viewer.
