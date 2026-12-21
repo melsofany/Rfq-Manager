@@ -35,6 +35,7 @@ const ALL_PAGES = [
   "mailbox",
   "ai-assistant",
   "backup",
+  "work-order",
 ];
 const ADMIN_ONLY_FOR_NON_ADMIN = [
   "employees",
@@ -87,6 +88,7 @@ export const ROLE_DEFAULTS: Record<string, string[]> = {
   ],
   data_entry: [
     "dashboard",
+    "work-order",
     "customers",
     "customer-rfq",
     "customer-po",
@@ -244,6 +246,10 @@ export const ROUTE_GUARDS: Record<string, { read: string[]; write: string[] }> =
     read: ["customer-rfq", "rfq", "customer-po", "dashboard"],
     write: ["customer-rfq:edit"],
   },
+  // The employee's own work order (أمر الشغل). Every role gets the page, and the
+  // handler reads the employee from the session — there is no employee picker,
+  // so this key never widens what a person can see beyond their own lines.
+  "/work-order": { read: ["work-order"], write: ["work-order"] },
   "/customer-po": {
     read: ["customer-po", "customer-rfq", "dashboard"],
     write: ["customer-po:edit"],

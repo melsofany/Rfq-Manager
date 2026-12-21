@@ -5,6 +5,7 @@ const translations: Record<Lang, Record<string, string>> = {
     // Layout / nav
     "app.subtitle": "Cortoba Supplies",
     "nav.dashboard": "Dashboard",
+    "nav.workOrder": "Work Order",
     "nav.rfq": "RFQ Management",
     "nav.suppliers": "Suppliers",
     "nav.mailbox": "Mailbox",
@@ -1412,6 +1413,7 @@ const translations: Record<Lang, Record<string, string>> = {
     // Layout / nav
     "app.subtitle": "قرطبة للتوريدات",
     "nav.dashboard": "لوحة التحكم",
+    "nav.workOrder": "أمر الشغل",
     "nav.rfq": "إدارة طلبات العروض",
     "nav.suppliers": "الموردون",
     "nav.mailbox": "صندوق البريد",

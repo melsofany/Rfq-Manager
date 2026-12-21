@@ -9,6 +9,7 @@ import {
   Globe,
   UserCog,
   ClipboardList,
+  ClipboardCheck,
   Menu,
   X,
   LogOut,
@@ -53,6 +54,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const mainNavItems: NavItem[] = [
     { href: "/dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
+    { href: "/work-order", label: t("nav.workOrder"), icon: ClipboardCheck },
     {
       href: "/customers",
       label: t("nav.customersList"),
