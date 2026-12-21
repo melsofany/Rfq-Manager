@@ -2596,7 +2596,8 @@ const translations: Record<Lang, Record<string, string>> = {
     "sup.tree.familyCount": "عائلة",
     "sup.tree.onLeaf": "مورد على فرع",
     "sup.tree.attention.title": "يحتاج انتباه",
-    "sup.tree.attention.body": "كل سطر يقول سببه. العدّادان هنا قائمتان مختلفتان ولا يُجمعان أبدًا.",
+    "sup.tree.attention.body":
+      "كل سطر يقول سببه. العدّادان هنا قائمتان مختلفتان ولا يُجمعان أبدًا.",
     "sup.tree.attention.reviewReason": "في سلة المراجعة",
     "sup.tree.attention.parentReason": "على تصنيف تجميعي فيه فروع حقيقية",
     "sup.tree.attention.none": "لا شيء يحتاج انتباه.",
