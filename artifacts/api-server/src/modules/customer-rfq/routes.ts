@@ -22,6 +22,8 @@ import {
   customerRfqItemCategoriesTable,
   supplierCategoriesTable,
   itemMasterTable,
+  suppliersTable,
+  purchasePriceOverridesTable,
 } from "@workspace/db";
 import {
   eq,
@@ -1265,6 +1267,32 @@ interface SheetRow {
   highlightNote: string | null;
   poFinalActualCost: string | null;
   poReferencePrice: string | null;
+  /**
+   * سعر الشراء — the purchase price shown in the sheet, between «المشتري» and
+   * «رقم أمر الشراء». It is the unit price on the supplier's purchase order for
+   * this line; when no supplier order prices it yet, it is the price a person
+   * typed into the cell by hand (see `purchasePriceSource`). Null when neither
+   * exists — the cell is then empty and, with the right permission, editable.
+   */
+  purchasePrice?: string | null;
+  /** Where the shown price came from: the supplier PO, or a hand entry. */
+  purchasePriceSource?: "po" | "manual" | null;
+  /** Supplier PO number the price was read from (null for a hand entry). */
+  purchasePricePoNo?: string | null;
+  /** That supplier PO's date (YYYY-MM-DD). */
+  purchasePricePoDate?: string | null;
+  /** The supplier on that PO, so the cell can name where the price came from. */
+  purchasePriceSupplierName?: string | null;
+  /** How many supplier PO lines priced this line — 2+ means «الأحدث» was used. */
+  purchasePricePoCount?: number;
+  /** The supplier-PO price even when a hand entry currently overrides it. */
+  poPurchasePrice?: string | null;
+  /** The hand-entered price itself (null = none), so the cell can clear it. */
+  manualPurchasePrice?: string | null;
+  /** Who typed the hand-entered price. */
+  manualPurchasePriceBy?: string | null;
+  /** When the hand-entered price was typed (ISO). */
+  manualPurchasePriceAt?: string | null;
   categoryName: string | null;
   /** «القطاع / العيلة / الفرع» — the full path of the primary category. */
   categoryPath: string | null;
@@ -1394,6 +1422,15 @@ function computeFlagReason(
   return reasons.length > 0 ? reasons.join(" — ") : null;
 }
 
+/**
+ * Identity of one sheet row: its customer RFQ line plus its customer-PO line
+ * (either may be null). The manual purchase price is stored against exactly
+ * this pair, so typing a price on one row can never leak onto another.
+ */
+function sheetRowKey(rfqItemId: number | null, poItemId: number | null): string {
+  return `${rfqItemId ?? "r"}|${poItemId ?? "p"}`;
+}
+
 // The flat sheet view: one row per (customer RFQ item × matching customer PO
 // line). The view is anchored on customer RFQ items, so a PO line that cannot
 // be matched to any RFQ item — a PO entered with free/manual lines, or a line
@@ -1457,22 +1494,86 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
     .from(customerPoItemsTable)
     .leftJoin(customerPosTable, eq(customerPoItemsTable.customerPoId, customerPosTable.id));
 
-  // Supplier-PO cost per customer-PO line, for the cost-overrun flag. Read by
-  // customer-PO-item id (not a join) so a line ordered again on a later supplier
-  // PO cannot multiply the sheet rows.
+  // Supplier-PO cost per customer-PO line, for the cost-overrun flag AND for the
+  // purchase price the sheet shows (سعر الشراء). Read by customer-PO-item id
+  // (not a join) so a line ordered again on a later supplier PO cannot multiply
+  // the sheet rows. A line that sits on MORE THAN ONE supplier PO is priced by
+  // the LATEST of them; the cell's tooltip says so.
   const poItemIds = poItems.map((p) => p.poItemId);
   const supplierCosts = poItemIds.length
     ? await db
         .select({
           poItemId: purchaseOrderItemsTable.customerPoItemId,
+          lineId: purchaseOrderItemsTable.id,
           finalActualCost: purchaseOrderItemsTable.finalActualCost,
           referencePrice: purchaseOrderItemsTable.referencePrice,
+          poNo: purchaseOrdersTable.sheetPoNo,
+          internalPoNo: purchaseOrdersTable.internalPoNo,
+          poCreatedAt: purchaseOrdersTable.createdAt,
+          supplierName: suppliersTable.name,
         })
         .from(purchaseOrderItemsTable)
+        .innerJoin(purchaseOrdersTable, eq(purchaseOrderItemsTable.poId, purchaseOrdersTable.id))
+        .leftJoin(suppliersTable, eq(purchaseOrderItemsTable.supplierId, suppliersTable.id))
         .where(inArray(purchaseOrderItemsTable.customerPoItemId, poItemIds))
     : [];
   const costByPoItemId = new Map(
     supplierCosts.filter((c) => c.poItemId != null).map((c) => [c.poItemId as number, c]),
+  );
+
+  // The purchase price per customer-PO line: the unit price on the NEWEST
+  // supplier PO line that actually carries a price. `pricedCount` counts those
+  // lines so the sheet can say «الأحدث من ٢ أمر شراء» instead of implying there
+  // is only one.
+  const supplierLinesByPoItemId = new Map<number, typeof supplierCosts>();
+  for (const c of supplierCosts) {
+    if (c.poItemId == null) continue;
+    const list = supplierLinesByPoItemId.get(c.poItemId) ?? [];
+    list.push(c);
+    supplierLinesByPoItemId.set(c.poItemId, list);
+  }
+  interface SupplierPrice {
+    price: string;
+    poNo: string;
+    poDate: string | null;
+    supplierName: string | null;
+    poCount: number;
+  }
+  const supplierPriceByPoItemId = new Map<number, SupplierPrice>();
+  for (const [poItemId, lines] of supplierLinesByPoItemId) {
+    const priced = lines
+      .filter((l) => l.referencePrice != null)
+      .sort((a, b) => {
+        const at = a.poCreatedAt ? a.poCreatedAt.getTime() : 0;
+        const bt = b.poCreatedAt ? b.poCreatedAt.getTime() : 0;
+        if (at !== bt) return bt - at;
+        return b.lineId - a.lineId;
+      });
+    const latest = priced[0];
+    if (!latest || latest.referencePrice == null) continue;
+    supplierPriceByPoItemId.set(poItemId, {
+      price: latest.referencePrice,
+      poNo: latest.poNo ?? latest.internalPoNo ?? "",
+      poDate: latest.poCreatedAt ? latest.poCreatedAt.toISOString().slice(0, 10) : null,
+      supplierName: latest.supplierName ?? null,
+      poCount: priced.length,
+    });
+  }
+
+  // Hand-entered purchase prices (سعر الشراء اليدوي). A small exception table —
+  // read whole and keyed by the exact sheet row. The supplier-PO price is never
+  // copied here, so a manual row is always a human's own number.
+  const manualPriceRows = await db
+    .select({
+      rfqItemId: purchasePriceOverridesTable.customerRfqItemId,
+      poItemId: purchasePriceOverridesTable.customerPoItemId,
+      price: purchasePriceOverridesTable.price,
+      enteredByName: purchasePriceOverridesTable.enteredByName,
+      enteredAt: purchasePriceOverridesTable.enteredAt,
+    })
+    .from(purchasePriceOverridesTable);
+  const manualPriceByRow = new Map(
+    manualPriceRows.map((m) => [sheetRowKey(m.rfqItemId, m.poItemId), m]),
   );
 
   // Category names for the «التصنيف» column. One query for every distinct
@@ -1612,6 +1713,11 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
     po: (typeof poItems)[number] | undefined,
   ): SheetRow => {
     const cost = po ? costByPoItemId.get(po.poItemId) : undefined;
+    // سعر الشراء: a hand-entered price wins over the supplier PO's, and the row
+    // carries both so the cell can show where its number came from (and offer to
+    // clear the hand entry back to the PO price).
+    const poPrice = po ? supplierPriceByPoItemId.get(po.poItemId) : undefined;
+    const manual = manualPriceByRow.get(sheetRowKey(i.rfqItemId, po?.poItemId ?? null));
     return {
       rfqItemId: i.rfqItemId,
       itemCode: i.itemCode ?? null,
@@ -1638,6 +1744,16 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       highlightNote: po?.highlightNote ?? null,
       poFinalActualCost: cost?.finalActualCost ?? null,
       poReferencePrice: cost?.referencePrice ?? null,
+      purchasePrice: manual?.price ?? poPrice?.price ?? null,
+      purchasePriceSource: manual ? "manual" : poPrice ? "po" : null,
+      purchasePricePoNo: poPrice?.poNo ?? null,
+      purchasePricePoDate: poPrice?.poDate ?? null,
+      purchasePriceSupplierName: poPrice?.supplierName ?? null,
+      purchasePricePoCount: poPrice?.poCount ?? 0,
+      poPurchasePrice: poPrice?.price ?? null,
+      manualPurchasePrice: manual?.price ?? null,
+      manualPurchasePriceBy: manual?.enteredByName ?? null,
+      manualPurchasePriceAt: manual?.enteredAt ? manual.enteredAt.toISOString() : null,
       categoryName: i.categoryId != null ? (categoryNameById.get(i.categoryId) ?? null) : null,
       categoryPath: i.categoryId != null ? (categoryPaths.get(i.categoryId) ?? null) : null,
       categories: buildCategories(i),
@@ -1720,6 +1836,16 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       highlightNote: null,
       poFinalActualCost: null,
       poReferencePrice: null,
+      purchasePrice: null,
+      purchasePriceSource: null,
+      purchasePricePoNo: null,
+      purchasePricePoDate: null,
+      purchasePriceSupplierName: null,
+      purchasePricePoCount: 0,
+      poPurchasePrice: null,
+      manualPurchasePrice: null,
+      manualPurchasePriceBy: null,
+      manualPurchasePriceAt: null,
       categoryName: null,
       categoryPath: null,
       categories: [],
@@ -1730,6 +1856,8 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
   // date to sort by.
   for (const p of orphans) {
     const cost = costByPoItemId.get(p.poItemId);
+    const poPrice = supplierPriceByPoItemId.get(p.poItemId);
+    const manual = manualPriceByRow.get(sheetRowKey(null, p.poItemId));
     rows.push({
       rfqItemId: null,
       itemCode: null,
@@ -1756,6 +1884,16 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       highlightNote: p.highlightNote,
       poFinalActualCost: cost?.finalActualCost ?? null,
       poReferencePrice: cost?.referencePrice ?? null,
+      purchasePrice: manual?.price ?? poPrice?.price ?? null,
+      purchasePriceSource: manual ? "manual" : poPrice ? "po" : null,
+      purchasePricePoNo: poPrice?.poNo ?? null,
+      purchasePricePoDate: poPrice?.poDate ?? null,
+      purchasePriceSupplierName: poPrice?.supplierName ?? null,
+      purchasePricePoCount: poPrice?.poCount ?? 0,
+      poPurchasePrice: poPrice?.price ?? null,
+      manualPurchasePrice: manual?.price ?? null,
+      manualPurchasePriceBy: manual?.enteredByName ?? null,
+      manualPurchasePriceAt: manual?.enteredAt ? manual.enteredAt.toISOString() : null,
       categoryName: null,
       categoryPath: null,
       categories: [],
@@ -1920,6 +2058,18 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
         poDate: r.poDate,
         poQty: formatQty(r.poQty),
         poUnitPrice: formatQty(r.poUnitPrice),
+        // سعر الشراء — the column between «المشتري» and «رقم أمر الشراء»: the
+        // supplier PO's unit price, or the price a person typed in by hand.
+        purchasePrice: formatQty(r.purchasePrice ?? null),
+        purchasePriceSource: r.purchasePriceSource ?? null,
+        purchasePricePoNo: r.purchasePricePoNo ?? null,
+        purchasePricePoDate: r.purchasePricePoDate ?? null,
+        purchasePriceSupplierName: r.purchasePriceSupplierName ?? null,
+        purchasePricePoCount: r.purchasePricePoCount ?? 0,
+        poPurchasePrice: formatQty(r.poPurchasePrice ?? null),
+        manualPurchasePrice: formatQty(r.manualPurchasePrice ?? null),
+        manualPurchasePriceBy: r.manualPurchasePriceBy ?? null,
+        manualPurchasePriceAt: r.manualPurchasePriceAt ?? null,
         flagged: flagReason != null,
         flagReason,
         highlightColor: r.highlightColor ?? null,
@@ -1930,6 +2080,189 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
         categories: r.categories ?? [],
       };
     }),
+  });
+});
+
+// PUT /customer-rfq/purchase-price — record a HAND-ENTERED purchase price
+// (سعر الشراء) for one row of the items sheet.
+//
+// The price the sheet shows normally comes from the supplier's own purchase
+// order. When a line has no supplier order yet, a person granted
+// `items:purchase-price` types the price into the cell; it is stored in
+// `purchase_price_overrides` and marked «يدوي» in the sheet so nobody mistakes it
+// for a number that came off a PO.
+//
+// A price that DID come from a supplier PO is never replaced silently: without
+// `force: true` the request is refused with 409 plus the PO price and number, so
+// the screen can ask the person first. `price: null` removes the hand entry and
+// the cell falls back to the supplier-PO price.
+router.put("/customer-rfq/purchase-price", async (req, res): Promise<void> => {
+  const body = (req.body ?? {}) as {
+    rfqItemId?: number | string | null;
+    poItemId?: number | string | null;
+    price?: number | string | null;
+    force?: boolean;
+  };
+
+  const toId = (v: number | string | null | undefined): number | null => {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.trunc(n) : NaN;
+  };
+  const rfqItemId = toId(body.rfqItemId);
+  const poItemId = toId(body.poItemId);
+  if (rfqItemId == null && poItemId == null) {
+    res.status(400).json({ error: "حدّد البند أولًا" });
+    return;
+  }
+  if (Number.isNaN(rfqItemId) || Number.isNaN(poItemId)) {
+    res.status(400).json({ error: "معرّف بند غير صالح" });
+    return;
+  }
+
+  const rawPrice = body.price;
+  const clearing = rawPrice == null || rawPrice === "";
+  const price = clearing ? null : Number(rawPrice);
+  if (!clearing && (price == null || !Number.isFinite(price) || price < 0)) {
+    res.status(400).json({ error: "سعر غير صالح" });
+    return;
+  }
+
+  // The row must exist: a price for a deleted line would be an orphan nobody can
+  // see or clear.
+  if (rfqItemId != null) {
+    const [item] = await db
+      .select({ id: customerRfqItemsTable.id })
+      .from(customerRfqItemsTable)
+      .where(eq(customerRfqItemsTable.id, rfqItemId))
+      .limit(1);
+    if (!item) {
+      res.status(404).json({ error: "البند غير موجود" });
+      return;
+    }
+  }
+  if (poItemId != null) {
+    const [poItem] = await db
+      .select({ id: customerPoItemsTable.id })
+      .from(customerPoItemsTable)
+      .where(eq(customerPoItemsTable.id, poItemId))
+      .limit(1);
+    if (!poItem) {
+      res.status(404).json({ error: "بند أمر شراء العميل غير موجود" });
+      return;
+    }
+  }
+
+  // The supplier-PO price this row already has (newest priced line), if any —
+  // the number a hand entry would sit on top of.
+  let poPrice: { price: string; poNo: string } | null = null;
+  if (poItemId != null) {
+    const lines = await db
+      .select({
+        lineId: purchaseOrderItemsTable.id,
+        referencePrice: purchaseOrderItemsTable.referencePrice,
+        poNo: purchaseOrdersTable.sheetPoNo,
+        internalPoNo: purchaseOrdersTable.internalPoNo,
+        poCreatedAt: purchaseOrdersTable.createdAt,
+      })
+      .from(purchaseOrderItemsTable)
+      .innerJoin(purchaseOrdersTable, eq(purchaseOrderItemsTable.poId, purchaseOrdersTable.id))
+      .where(eq(purchaseOrderItemsTable.customerPoItemId, poItemId));
+    const latest = lines
+      .filter((l) => l.referencePrice != null)
+      .sort((a, b) => {
+        const at = a.poCreatedAt ? a.poCreatedAt.getTime() : 0;
+        const bt = b.poCreatedAt ? b.poCreatedAt.getTime() : 0;
+        if (at !== bt) return bt - at;
+        return b.lineId - a.lineId;
+      })[0];
+    if (latest && latest.referencePrice != null) {
+      poPrice = { price: latest.referencePrice, poNo: latest.poNo ?? latest.internalPoNo ?? "" };
+    }
+  }
+
+  if (!clearing && poPrice && body.force !== true) {
+    res.status(409).json({
+      error: "السعر ده جاي من أمر شراء مورد — أكّد إنك عايز تكتب سعر بإيدك فوقه",
+      poPrice: poPrice.price,
+      poNo: poPrice.poNo,
+    });
+    return;
+  }
+
+  // The employee typing it, for the cell's tooltip.
+  const employeeId = req.session.employeeId ?? null;
+  const employee = employeeId
+    ? (
+        await db
+          .select({ name: employeesTable.name })
+          .from(employeesTable)
+          .where(eq(employeesTable.id, employeeId))
+          .limit(1)
+      )[0]
+    : undefined;
+
+  const [existing] = await db
+    .select({ id: purchasePriceOverridesTable.id })
+    .from(purchasePriceOverridesTable)
+    .where(
+      and(
+        rfqItemId == null
+          ? isNull(purchasePriceOverridesTable.customerRfqItemId)
+          : eq(purchasePriceOverridesTable.customerRfqItemId, rfqItemId),
+        poItemId == null
+          ? isNull(purchasePriceOverridesTable.customerPoItemId)
+          : eq(purchasePriceOverridesTable.customerPoItemId, poItemId),
+      ),
+    )
+    .limit(1);
+
+  if (clearing) {
+    if (existing) {
+      await db
+        .delete(purchasePriceOverridesTable)
+        .where(eq(purchasePriceOverridesTable.id, existing.id));
+    }
+  } else if (existing) {
+    await db
+      .update(purchasePriceOverridesTable)
+      .set({
+        price: String(price),
+        enteredBy: employeeId,
+        enteredByName: employee?.name ?? null,
+        enteredAt: new Date(),
+      })
+      .where(eq(purchasePriceOverridesTable.id, existing.id));
+  } else {
+    await db.insert(purchasePriceOverridesTable).values({
+      customerRfqItemId: rfqItemId,
+      customerPoItemId: poItemId,
+      price: String(price),
+      enteredBy: employeeId,
+      enteredByName: employee?.name ?? null,
+    });
+  }
+
+  await db.insert(auditLogTable).values({
+    action: clearing
+      ? "customer_rfq_item.purchase_price_cleared"
+      : "customer_rfq_item.purchase_price_set",
+    entityType: "customer_rfq_item",
+    entityId: rfqItemId ?? poItemId,
+    employeeId,
+    description: clearing
+      ? `Cleared the hand-entered purchase price on sheet row (rfq item ${rfqItemId ?? "-"}, PO item ${poItemId ?? "-"})`
+      : `Entered purchase price ${price} by hand on sheet row (rfq item ${rfqItemId ?? "-"}, PO item ${poItemId ?? "-"})${poPrice ? ` over supplier PO price ${poPrice.price} (${poPrice.poNo})` : ""}`,
+    ipAddress: req.ip,
+    userAgent: req.get("user-agent"),
+  });
+
+  res.json({
+    ok: true,
+    rfqItemId,
+    poItemId,
+    purchasePrice: clearing ? (poPrice?.price ?? null) : String(price),
+    purchasePriceSource: clearing ? (poPrice ? "po" : null) : "manual",
   });
 });
 
