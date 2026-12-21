@@ -63,6 +63,16 @@ const ADMIN_ONLY_FOR_NON_ADMIN = [
  */
 export const CATEGORY_OWNERS_PERM = "items:owners";
 
+/**
+ * Action key that grants typing a purchase price (سعر الشراء) BY HAND on the
+ * items sheet (/items → «سجل البنود والطلبات»). The price normally comes from
+ * the supplier's purchase order; this key covers only the manual entry for a
+ * line that has none. It exposes the supplier's cost, so it is granted
+ * explicitly and never by a role default (the portal keeps it in
+ * EXPLICIT_ONLY_PERMS).
+ */
+export const PURCHASE_PRICE_PERM = "items:purchase-price";
+
 /** Pages whose write actions are controlled by a `${page}:edit` key (mirror of the portal). */
 const EDIT_PAGES = [
   "customers",
@@ -335,6 +345,10 @@ export const ROUTE_GUARDS: Record<
   "/customer-rfq": {
     read: ["customer-rfq", "rfq", "customer-po"],
     write: ["customer-rfq:edit"],
+    // Typing a purchase price by hand is its own key: the sheet's cell edit must
+    // not ride on the whole-document edit grant, and `items:edit` is not it
+    // either — it exposes the supplier's cost.
+    writeByPath: [{ pattern: /^\/purchase-price\/?$/, keys: [PURCHASE_PRICE_PERM] }],
   },
   // The employee's own work order (أمر الشغل). Every role gets the page, and the
   // handler reads the employee from the session — there is no employee picker,
