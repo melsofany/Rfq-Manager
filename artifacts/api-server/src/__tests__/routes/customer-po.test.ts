@@ -241,12 +241,16 @@ const dbMock: any = {
           where: vi.fn(() => chainable(dispatchedPoRows)),
         });
       }
-      // Employee name lookup: select({name}).from(employees).where().limit()
+      // Employee lookup: select({name}) for the name, and the access load's
+      // select({id, role, permissions, isActive}) — the role now comes from this
+      // row, so the row carries the session's role for the gates.
       if (table === employeesTbl) {
-        const rows = employeeRow ? [employeeRow] : [];
-        return chainable(rows, {
-          where: vi.fn(() => chainable(rows, { limit: vi.fn(() => chainable(rows)) })),
-          limit: vi.fn(() => chainable(rows)),
+        const base = employeeRow
+          ? [{ id: 1, role: sessionState.role, permissions: null, isActive: true, ...employeeRow }]
+          : [];
+        return chainable(base, {
+          where: vi.fn(() => chainable(base, { limit: vi.fn(() => chainable(base)) })),
+          limit: vi.fn(() => chainable(base)),
         });
       }
       // Attribution freeze: select({firstPoAt}).from(customerRfqItems).where()
@@ -1049,8 +1053,8 @@ describe("PATCH /api/customer-po/items/:itemId/highlight", () => {
     });
   });
 
-  it("clears the highlight with { clear: true } (accountant)", async () => {
-    sessionState.role = "accountant";
+  it("clears the highlight with { clear: true } (purchasing)", async () => {
+    sessionState.role = "purchasing";
     detailItems = [{ id: 42, customerPoId: 7 }];
     const res = await request(testApp)
       .patch("/api/customer-po/items/42/highlight")
