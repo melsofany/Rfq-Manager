@@ -102,6 +102,10 @@ export default function EmployeesPage() {
   const [empCats, setEmpCats] = useState<Array<{ categoryId: number; isPrimary: boolean }>>([]);
   const [catsLoading, setCatsLoading] = useState(false);
   const [catsSaving, setCatsSaving] = useState(false);
+  // A failed save used to write into `deleteError`, which only renders inside
+  // the delete-confirmation dialog — so a rejected save looked like a dead
+  // button. The message belongs in this dialog.
+  const [catsError, setCatsError] = useState<string | null>(null);
   // Employee → owned categories, for the table column. Loaded in ONE request so
   // listing the team never becomes an N+1.
   const [empCatsByEmployee, setEmpCatsByEmployee] = useState<
@@ -161,6 +165,7 @@ export default function EmployeesPage() {
 
   async function openCats(emp: { id: number; name: string }) {
     setCatsFor(emp);
+    setCatsError(null);
     setCatSearch("");
     setExpandedCats({});
     setCatsLoading(true);
@@ -239,6 +244,7 @@ export default function EmployeesPage() {
   async function saveCats() {
     if (!catsFor) return;
     setCatsSaving(true);
+    setCatsError(null);
     try {
       const res = await fetch(`/api/employees/${catsFor.id}/categories`, {
         method: "PUT",
@@ -255,7 +261,7 @@ export default function EmployeesPage() {
       setCatsFor(null);
       void loadAllEmpCats();
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : String(e));
+      setCatsError(e instanceof Error ? e.message : String(e));
     } finally {
       setCatsSaving(false);
     }
@@ -926,9 +932,9 @@ export default function EmployeesPage() {
             </div>
 
             <p className="px-4 sm:px-6 pt-3 text-xs text-muted-foreground">
-              الإسناد بيتسجل على العيلة، وكل فروعها بتورث المسؤول عنها. علّم العيلة لوحده لو الموظف
-              مسؤول عن كل فروعها، أو علّم فرعًا بعينه لو عايز تخصّصه لموظف تاني (الفرع بيغلب
-              العيلة). عيّن تصنيفًا واحدًا على الأكثر كـ«أساسي» ليحصل على الإسناد أولًا.
+              الإسناد بيتسجل على العيلة، وكل فروعها بتورث المسؤول عنها — علّم العيلة وخلاص. الفروع
+              بتتفصّل تحت العيلة للعرض بس، مش للاختيار. عيّن تصنيفًا واحدًا على الأكثر كـ«أساسي» ليحصل
+              على الإسناد أولًا.
             </p>
 
             {/* search — fixed */}
@@ -1046,7 +1052,6 @@ export default function EmployeesPage() {
                       const matchingBranches = branches.filter((b) => matches(b.name));
                       const familyOpen =
                         !!expandedCats[family.id] || (!!q && matchingBranches.length > 0);
-                      const selectedBranches = branches.filter((b) => isSelected(b.id)).length;
 
                       rows.push(
                         <div
@@ -1068,12 +1073,6 @@ export default function EmployeesPage() {
                               type="checkbox"
                               aria-label={`إسناد ${family.name} بكل فروعه`}
                               checked={isSelected(family.id)}
-                              ref={(el) => {
-                                // Half-filled: some branches carry their own owner
-                                // while the family itself has none.
-                                if (el)
-                                  el.indeterminate = !isSelected(family.id) && selectedBranches > 0;
-                              }}
                               onChange={() => toggleOne(family.id)}
                             />
                             <span className="text-sm font-medium text-foreground truncate">
@@ -1092,24 +1091,26 @@ export default function EmployeesPage() {
 
                       if (!familyOpen) continue;
                       for (const branch of matchingBranches) {
+                        // A branch never carries its own owner: responsibility
+                        // sits on the family and every branch inherits it (the
+                        // server's rule, and what resolveOwnershipCategoryId
+                        // does). Ticking a branch here used to send a
+                        // subcategory id and 400 the whole save — the row is
+                        // read-only now, shown so the family's coverage is
+                        // visible.
                         rows.push(
                           <div
                             key={`b-${branch.id}`}
-                            className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 ms-12 hover:bg-muted/40"
+                            className="flex items-center gap-2 rounded-md px-2 py-1.5 ms-12 text-sm"
                           >
-                            <label className="flex items-center gap-2 text-sm cursor-pointer min-w-0">
-                              <input
-                                type="checkbox"
-                                checked={isSelected(branch.id)}
-                                onChange={() => toggleOne(branch.id)}
-                              />
-                              <span className="text-foreground truncate">{branch.name}</span>
-                              {!branch.isActive && (
-                                <span className="text-[10px] text-muted-foreground">(موقوف)</span>
-                              )}
-                              {supplierBadge(branch.supplierCount)}
-                            </label>
-                            {primaryButton(branch.id)}
+                            <span className="text-muted-foreground truncate">{branch.name}</span>
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              بيورث من العيلة
+                            </span>
+                            {!branch.isActive && (
+                              <span className="text-[10px] text-muted-foreground">(موقوف)</span>
+                            )}
+                            {supplierBadge(branch.supplierCount)}
                           </div>,
                         );
                       }
@@ -1126,6 +1127,12 @@ export default function EmployeesPage() {
                 })()
               )}
             </div>
+
+            {catsError && (
+              <div className="mx-4 sm:mx-6 mb-2 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+                ⚠ {catsError}
+              </div>
+            )}
 
             {/* footer — fixed, with the running count */}
             <div className="border-t border-border px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
