@@ -51,6 +51,7 @@ import {
   listClassificationConflicts,
 } from "../rfq/customer-assignment";
 import { rememberClassification } from "../rfq/classification-memory";
+import { ensureItemMasterForRfqSafe } from "../rfq/item-master";
 import { approveCustomerItem } from "../rfq/customer-assignment";
 import { classifyItem, normalizeText } from "../rfq/classification";
 import { loadClassifierVocabulary } from "../rfq/keywords";
@@ -87,6 +88,13 @@ export function safeTradeCategoryIds(raw: unknown): number[] | null {
  * the record already existed, and the operator could not tell whether it saved.
  */
 const POST_SAVE_CLASSIFY_WAIT_MS = 8000;
+
+/**
+ * How long a save may wait on the item-code attach. The code is a catalogue
+ * lookup, not a model call, so it is fast — but it must never hold the 201 open,
+ * and it must never be skipped because the classification pass beside it failed.
+ */
+const ITEM_CODE_ATTACH_WAIT_MS = 6000;
 
 /**
  * Waits for `work`, but never longer than `ms`. Used for the post-save
@@ -3033,6 +3041,14 @@ router.post("/customer-rfq", requireAuth, async (req, res): Promise<void> => {
     }
   }
 
+  // The item code is decided at ENTRY, as its own step: a line whose item is
+  // already in the catalogue takes its code here, and a failure in the
+  // classification pass below can no longer take this step down with it. This is
+  // the order the operator asked for — «البند ياخد كوده بمجرد تسجيله».
+  if (itemCount > 0) {
+    await boundedBestEffort(ensureItemMasterForRfqSafe(rfq.id), ITEM_CODE_ATTACH_WAIT_MS);
+  }
+
   // Classify + assign each customer item to the responsible employee. This is
   // where responsibility BEGINS (the workflow starts at the customer request),
   // so a supplier RFQ created later simply inherits it. Best-effort: a
@@ -3227,14 +3243,7 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
   const masterIds = [
     ...new Set(items.map((i) => i.itemMasterId).filter((v): v is number => v != null)),
   ];
-  const codeById = new Map<number, string>();
-  if (masterIds.length) {
-    const codes = await db
-      .select({ id: itemMasterTable.id, code: itemMasterTable.code })
-      .from(itemMasterTable)
-      .where(inArray(itemMasterTable.id, masterIds));
-    for (const c of codes) if (c.code) codeById.set(c.id, c.code);
-  }
+  const codeById = await loadItemCodeStates(masterIds);
   const translationById = await loadItemTranslations(masterIds);
   // The category name of each line, so the detail page can show what the line
   // itself is classified as even when no assignment row exists for it.
@@ -3256,7 +3265,11 @@ router.get("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> => 
       id: i.id,
       customerRfqId: i.customerRfqId,
       // The Item Code (كود الصنف) — shown beside the description, never instead of it.
-      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId) ?? null) : null,
+      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId)?.code ?? null) : null,
+      // Why a line has no code: no catalogue row at all (يحتاج كود), a row still
+      // waiting for approval, or a real code. A blank cell alone cannot tell an
+      // untried line from a pending one.
+      itemCodeState: itemCodeStateOf(i.itemMasterId, codeById),
       // The stored translation — a second line under the description, never instead of it.
       descriptionTranslation:
         i.itemMasterId != null ? (translationById.get(i.itemMasterId) ?? null) : null,
@@ -3610,6 +3623,12 @@ router.patch("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> =
       newItemIds = inserted.map((r) => r.id);
     }
     if (newItemIds.length > 0) {
+      // New lines get their code first, on their own, so the classification pass
+      // cannot take that step down with it.
+      await boundedBestEffort(
+        ensureItemMasterForRfqSafe(id, { newItemIds }),
+        ITEM_CODE_ATTACH_WAIT_MS,
+      );
       await ensureCustomerAssignmentsSafe(id, { newItemIds });
     }
   }
@@ -3636,14 +3655,15 @@ router.patch("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> =
     updated.expiryDate,
   );
   const poItemIdSet = new Set(requestStatus.poItemIds);
-  const codeById = await loadItemCodes(itemRows.map((i) => i.itemMasterId));
+  const codeById = await loadItemCodeStates(itemRows.map((i) => i.itemMasterId));
   res.json({
     ...serialize(updated, itemRows.length),
     requestStatus,
     items: itemRows.map((i) => ({
       id: i.id,
       customerRfqId: i.customerRfqId,
-      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId) ?? null) : null,
+      itemCode: i.itemMasterId != null ? (codeById.get(i.itemMasterId)?.code ?? null) : null,
+      itemCodeState: itemCodeStateOf(i.itemMasterId, codeById),
       partNo: i.partNo,
       lineItem: i.lineItem,
       description: i.description,
@@ -3960,16 +3980,34 @@ router.get("/customer-rfq/:id/chain", async (req, res): Promise<void> => {
  * Item Codes for a set of item_master ids, in one read. Used wherever a line
  * list is rendered so the code always sits beside the untouched description.
  */
-async function loadItemCodes(ids: Array<number | null | undefined>): Promise<Map<number, string>> {
+/**
+ * The code AND the state behind it, per item master row. The state is what lets
+ * a line say «يحتاج كود» instead of showing a dash that looks the same whether
+ * nothing was tried or an approval is still pending.
+ */
+async function loadItemCodeStates(
+  ids: Array<number | null | undefined>,
+): Promise<Map<number, { code: string | null; status: string }>> {
   const wanted = [...new Set(ids.filter((v): v is number => v != null))];
-  const out = new Map<number, string>();
+  const out = new Map<number, { code: string | null; status: string }>();
   if (!wanted.length) return out;
   const rows = await db
-    .select({ id: itemMasterTable.id, code: itemMasterTable.code })
+    .select({ id: itemMasterTable.id, code: itemMasterTable.code, status: itemMasterTable.status })
     .from(itemMasterTable)
     .where(inArray(itemMasterTable.id, wanted));
-  for (const r of rows) if (r.code) out.set(r.id, r.code);
+  for (const r of rows) out.set(r.id, { code: r.code ?? null, status: r.status });
   return out;
+}
+
+/** 'coded' | 'pending' | 'missing' — the state the portal badge reads. */
+function itemCodeStateOf(
+  itemMasterId: number | null | undefined,
+  states: Map<number, { code: string | null; status: string }>,
+): "coded" | "pending" | "missing" {
+  if (itemMasterId == null) return "missing";
+  const s = states.get(itemMasterId);
+  if (s?.code) return "coded";
+  return "pending";
 }
 
 /** The stored translation of each item's description, keyed by item master id. */
@@ -4006,11 +4044,12 @@ async function loadQuotationData(id: number) {
   // The Item Code sits beside the description and never replaces it. One extra
   // read keyed by item_master id keeps this cheap and leaves the row shape the
   // rest of the route already relies on untouched.
-  const codeById = await loadItemCodes(rows.map((r) => r.itemMasterId));
+  const codeById = await loadItemCodeStates(rows.map((r) => r.itemMasterId));
   const translationById = await loadItemTranslations(rows.map((r) => r.itemMasterId));
   const items = rows.map((r) => ({
     ...r,
-    itemCode: r.itemMasterId != null ? (codeById.get(r.itemMasterId) ?? null) : null,
+    itemCode: r.itemMasterId != null ? (codeById.get(r.itemMasterId)?.code ?? null) : null,
+    itemCodeState: itemCodeStateOf(r.itemMasterId, codeById),
     descriptionTranslation:
       r.itemMasterId != null ? (translationById.get(r.itemMasterId) ?? null) : null,
   }));
