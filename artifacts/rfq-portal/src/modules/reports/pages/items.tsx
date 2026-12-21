@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Link } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Layout } from "@/components/Layout";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -32,12 +32,14 @@ import {
   Tags,
   Search as SearchIcon,
   LineChart as LineChartIcon,
+  Pencil,
 } from "lucide-react";
 import { ItemCategoriesTab } from "./item-categories";
 import { ItemAnalysisTab } from "./item-analysis";
 import { cn } from "@/lib/utils";
 import { arabicPath, officialPath, shortPath } from "@/components/CategoryPath";
 import { useAuth } from "@/contexts/AuthContext";
+import { canEditPurchasePrice } from "@/lib/permissions";
 
 // Row tint per manual highlight color (set from /customer-po detail). Takes
 // precedence over the computed red flag when both apply.
@@ -645,9 +647,200 @@ function FilterHeader({
   );
 }
 
+// ─── سعر الشراء (purchase price) cell ─────────────────────────────────────────
+// The number normally comes from the supplier's purchase order for the line.
+// When the line has no supplier order yet, someone holding `items:purchase-price`
+// types the price straight into the cell; the cell then says «يدوي» so a
+// hand-entered number is never mistaken for one that came off a PO. Writing a
+// hand price on top of a PO price asks first: the API refuses it (409) until the
+// person confirms.
+function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit: boolean }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [needsConfirm, setNeedsConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const price = row.purchasePrice ?? null;
+  const source = row.purchasePriceSource ?? null;
+  const manual = row.manualPurchasePrice ?? null;
+  const poPrice = row.poPurchasePrice ?? null;
+
+  const startEdit = () => {
+    setValue(price ?? "");
+    setNeedsConfirm(false);
+    setError(null);
+    setEditing(true);
+  };
+
+  const save = async (force: boolean, raw?: string) => {
+    const text = (raw ?? value).trim();
+    if (text !== "" && !Number.isFinite(Number(text))) {
+      setError("سعر غير صالح");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/customer-rfq/purchase-price", {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rfqItemId: row.rfqItemId ?? null,
+          poItemId: row.poItemId ?? null,
+          price: text === "" ? null : Number(text),
+          force,
+        }),
+      });
+      if (res.status === 409) {
+        // The line already has a supplier-PO price — ask before replacing it.
+        setNeedsConfirm(true);
+        setSaving(false);
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(body?.error ?? "تعذّر حفظ السعر");
+        setSaving(false);
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: ["sheet-view"] });
+      setEditing(false);
+      setNeedsConfirm(false);
+      setSaving(false);
+    } catch {
+      setError("تعذّر حفظ السعر");
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <div className="flex items-center gap-1">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            dir="ltr"
+            autoFocus
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void save(needsConfirm);
+              if (e.key === "Escape") setEditing(false);
+            }}
+            className="h-6 w-20 rounded border border-border bg-background px-1 text-xs"
+            aria-label="سعر الشراء"
+          />
+          <button
+            type="button"
+            onClick={() => void save(needsConfirm)}
+            disabled={saving}
+            className="text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
+          >
+            {saving ? "…" : needsConfirm ? "تأكيد" : "حفظ"}
+          </button>
+          {manual != null && (
+            <button
+              type="button"
+              onClick={() => void save(false, "")}
+              disabled={saving}
+              className="text-[11px] text-destructive hover:underline disabled:opacity-50"
+              title="امسح السعر اليدوي ورجّع سعر أمر الشراء"
+            >
+              مسح
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setEditing(false)}
+            className="text-[11px] text-muted-foreground hover:underline"
+          >
+            إلغاء
+          </button>
+        </div>
+        {needsConfirm && (
+          <span className="text-[10px] leading-snug text-amber-700 dark:text-amber-400">
+            السعر ده جاي من أمر شراء {row.purchasePricePoNo ?? "مورد"}. لو كتبت سعر بإيدك هيظهر فوقه
+            — اضغط «تأكيد».
+          </span>
+        )}
+        {error && <span className="text-[10px] text-red-600 dark:text-red-400">{error}</span>}
+      </div>
+    );
+  }
+
+  if (price == null) {
+    return canEdit ? (
+      <button
+        type="button"
+        onClick={startEdit}
+        className="text-[11px] text-primary/80 hover:underline"
+        title="اكتب سعر الشراء"
+      >
+        اكتب السعر
+      </button>
+    ) : (
+      <span className="text-muted-foreground/50">—</span>
+    );
+  }
+
+  const titleParts: string[] = [];
+  if (source === "manual") {
+    titleParts.push("سعر مكتوب بإيد");
+    if (row.manualPurchasePriceBy) titleParts.push(row.manualPurchasePriceBy);
+    if (row.manualPurchasePriceAt)
+      titleParts.push(new Date(row.manualPurchasePriceAt).toLocaleDateString("en-GB"));
+    if (poPrice != null) titleParts.push(`أمر الشراء يقول ${fmtPrice(Number(poPrice))}`);
+  } else {
+    titleParts.push(
+      `من أمر شراء المورد${row.purchasePricePoNo ? ` ${row.purchasePricePoNo}` : ""}`,
+    );
+    if (row.purchasePriceSupplierName) titleParts.push(row.purchasePriceSupplierName);
+    if (row.purchasePricePoDate) titleParts.push(row.purchasePricePoDate);
+    if ((row.purchasePricePoCount ?? 0) > 1)
+      titleParts.push(`الأحدث من ${row.purchasePricePoCount} أوامر شراء`);
+  }
+
+  return (
+    <div className="flex items-center gap-1" title={titleParts.join(" — ")}>
+      <span className="font-mono" dir="ltr">
+        {fmtPrice(Number(price))}
+      </span>
+      <span
+        className={cn(
+          "rounded px-1 text-[10px]",
+          source === "manual"
+            ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+            : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+        )}
+      >
+        {source === "manual" ? "يدوي" : "أمر شراء"}
+      </span>
+      {canEdit && (
+        <button
+          type="button"
+          onClick={startEdit}
+          className="text-muted-foreground hover:text-foreground"
+          title="عدّل سعر الشراء"
+          aria-label="عدّل سعر الشراء"
+        >
+          <Pencil size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 function SheetViewTab() {
   const { t } = useLanguage();
   const { employee } = useAuth();
+  // Typing a purchase price by hand is its own permission (`items:purchase-price`),
+  // not part of `items:edit` — it exposes the supplier's cost.
+  const canEditPurchasePriceFlag = canEditPurchasePrice(employee?.role, employee?.permissions);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
@@ -748,7 +941,7 @@ function SheetViewTab() {
       {/* Table */}
       <div className="bg-card border border-border rounded-lg overflow-hidden">
         <div className="overflow-auto max-h-[calc(100vh-200px)]">
-          <table className="w-full min-w-[2500px] table-fixed text-xs">
+          <table className="w-full min-w-[2650px] table-fixed text-xs">
             <colgroup>
               {/* أوزان صريحة: التوصيف واخد الباقي، والأعمدة القصيرة أوزان ثابتة */}
               <col style={{ width: 120 }} />
@@ -764,6 +957,7 @@ function SheetViewTab() {
               <col style={{ width: 100 }} />
               <col style={{ width: 140 }} />
               <col style={{ width: 130 }} />
+              <col style={{ width: 110 }} />
               <col style={{ width: 110 }} />
               <col style={{ width: 100 }} />
               <col style={{ width: 80 }} />
@@ -787,6 +981,7 @@ function SheetViewTab() {
                     ["expiryDate", "انتهاء الطلب"],
                     ["customerName", "العميل"],
                     ["buyerName", "المشتري"],
+                    ["purchasePrice", "سعر الشراء"],
                     ["poNo", "رقم أمر الشراء"],
                     ["poDate", "تاريخ أمر الشراء"],
                     ["poQty", "الكمية"],
@@ -801,14 +996,20 @@ function SheetViewTab() {
                       col === "poNo" && "border-r border-border/60",
                     )}
                   >
-                    <FilterHeader
-                      col={col}
-                      label={label.startsWith("table.") ? t(label) : label}
-                      applied={filters[col] ?? emptyFilter()}
-                      facetParams={includeParams}
-                      onApply={(filter) => applyColumnFilter(col, filter)}
-                      onClearColumn={() => clearColumn(col)}
-                    />
+                    {col === "purchasePrice" ? (
+                      // سعر الشراء has no autofilter: a price is a number, not a
+                      // pick-list. The tooltip says where the number comes from.
+                      <span title="سعر الشراء: من أمر شراء المورد، أو سعر مكتوب بإيد">{label}</span>
+                    ) : (
+                      <FilterHeader
+                        col={col}
+                        label={label.startsWith("table.") ? t(label) : label}
+                        applied={filters[col] ?? emptyFilter()}
+                        facetParams={includeParams}
+                        onApply={(filter) => applyColumnFilter(col, filter)}
+                        onClearColumn={() => clearColumn(col)}
+                      />
+                    )}
                   </th>
                 ))}
               </tr>
@@ -816,7 +1017,7 @@ function SheetViewTab() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td colSpan={18} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={19} className="px-4 py-10 text-center text-muted-foreground">
                     <div className="flex flex-col items-center gap-2">
                       <div className="h-5 w-5 border-2 border-muted border-t-primary rounded-full animate-spin" />
                       <span>جارٍ التحميل…</span>
@@ -826,14 +1027,14 @@ function SheetViewTab() {
               )}
               {isError && (
                 <tr>
-                  <td colSpan={18} className="px-4 py-10 text-center text-destructive">
+                  <td colSpan={19} className="px-4 py-10 text-center text-destructive">
                     فشل تحميل البيانات. حاول مرة أخرى.
                   </td>
                 </tr>
               )}
               {!isLoading && !isError && rows.length === 0 && (
                 <tr>
-                  <td colSpan={18} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={19} className="px-4 py-10 text-center text-muted-foreground">
                     {search ? `لا توجد نتائج لـ «${search}»` : "لا توجد بيانات بعد"}
                   </td>
                 </tr>
@@ -935,6 +1136,10 @@ function SheetViewTab() {
                     </td>
                     <td className="px-2 py-1.5 whitespace-nowrap">{cell(r.customerName)}</td>
                     <td className="px-2 py-1.5 whitespace-nowrap">{cell(r.buyerName)}</td>
+                    {/* سعر الشراء — between «المشتري» and «رقم أمر الشراء» */}
+                    <td className="px-2 py-1.5 whitespace-nowrap">
+                      <PurchasePriceCell row={r} canEdit={canEditPurchasePriceFlag} />
+                    </td>
                     {/* PO columns — separated by a subtle divider to mirror the sheet split */}
                     <td className="px-2 py-1.5 whitespace-nowrap border-r border-border/60">
                       {r.poNo ? (
