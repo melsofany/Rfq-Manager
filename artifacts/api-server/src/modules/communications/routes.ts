@@ -2728,13 +2728,13 @@ router.get("/whatsapp/link-stats", requireAuth, async (_req, res): Promise<void>
         COUNT(*) FILTER (WHERE NOT resolved AND status = 'dismissed')::int AS dismissed
       FROM (
         SELECT
-          w.phone,
+          w.phone_canon,
           bool_or(w.supplier_id IS NOT NULL) OR v.supplier_id IS NOT NULL AS resolved,
           max(l.status) AS status
         FROM whatsapp_chats w
-        LEFT JOIN whatsapp_supplier_numbers_mv v ON v.phone = wa_canon_phone(w.phone)
-        LEFT JOIN whatsapp_phone_links l ON l.phone = wa_canon_phone(w.phone)
-        GROUP BY w.phone, v.supplier_id
+        LEFT JOIN whatsapp_supplier_numbers_mv v ON v.phone = w.phone_canon
+        LEFT JOIN whatsapp_phone_links l ON l.phone = w.phone_canon
+        GROUP BY w.phone_canon, v.supplier_id
       ) p
     `);
 
@@ -2764,7 +2764,9 @@ router.get("/whatsapp/unlinked-numbers", requireAuth, async (_req, res): Promise
     const result = await db.execute(sql`
       WITH phones AS (
         SELECT
-          w.phone,
+          w.phone_canon,
+          -- The number as the operator would type it: the most recent spelling.
+          (array_agg(w.phone ORDER BY w.created_at DESC))[1] AS phone,
           COUNT(*)::int AS messages,
           COUNT(*) FILTER (WHERE w.direction = 'inbound')::int AS inbound,
           COUNT(*) FILTER (WHERE w.direction = 'outbound')::int AS outbound,
@@ -2775,13 +2777,13 @@ router.get("/whatsapp/unlinked-numbers", requireAuth, async (_req, res): Promise
             FILTER (WHERE w.contact_name IS NOT NULL))[1] AS contact_name,
           bool_or(w.supplier_id IS NOT NULL) AS has_supplier
         FROM whatsapp_chats w
-        GROUP BY w.phone
+        GROUP BY w.phone_canon
       )
       SELECT p.phone, p.messages, p.inbound, p.outbound, p.first_at, p.last_at,
              p.last_message, p.contact_name
       FROM phones p
-      LEFT JOIN whatsapp_supplier_numbers v ON v.phone = wa_canon_phone(p.phone)
-      LEFT JOIN whatsapp_phone_links l ON l.phone = wa_canon_phone(p.phone)
+      LEFT JOIN whatsapp_supplier_numbers v ON v.phone = p.phone_canon
+      LEFT JOIN whatsapp_phone_links l ON l.phone = p.phone_canon
       WHERE NOT p.has_supplier
         AND v.supplier_id IS NULL
         AND coalesce(l.status, '') <> 'dismissed'
@@ -2849,7 +2851,7 @@ router.post("/whatsapp/phone-links", requireAuth, async (req, res): Promise<void
       await db.execute(sql`
         UPDATE whatsapp_chats
         SET supplier_id = ${supplier.id}
-        WHERE wa_canon_phone(phone) = ${canonical}
+        WHERE phone_canon = ${canonical}
       `);
       res.json({ phone: canonical, status: "linked", supplierId: supplier.id });
       return;
@@ -2926,7 +2928,7 @@ router.get("/whatsapp/suppliers/:id/stats", requireAuth, async (req, res): Promi
           -- count the other supplier's messages here twice.
           OR (
             supplier_id IS NULL
-            AND wa_canon_phone(phone) = ANY(${sql.raw(`ARRAY[${numbers.length ? numbers.map((n) => `'${n}'`).join(",") : "''"}]::text[]`)})
+            AND phone_canon = ANY(${sql.raw(`ARRAY[${numbers.length ? numbers.map((n) => `'${n}'`).join(",") : "''"}]::text[]`)})
           )
         ORDER BY created_at ASC
       `)
