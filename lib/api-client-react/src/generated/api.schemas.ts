@@ -559,6 +559,11 @@ export interface CustomerRfqLineItem {
   total?: number | null;
   /** The Item Code (كود الصنف) — shown beside the description, never instead of it. */
   itemCode?: string | null;
+  /**
+   * Why a line has no code: no catalogue row at all (missing = يحتاج كود), a row still waiting for approval (pending), or a real code (coded).
+   * @nullable
+   */
+  itemCodeState?: "coded" | "pending" | "missing" | null;
   /** True when this line item already appears on an issued customer PO (detail page highlights such rows green). */
   hasPo?: boolean;
   /** The buyer's note against this line. @nullable */
