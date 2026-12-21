@@ -14,6 +14,9 @@ import { Label } from "@/components/ui/label";
 import { ArrowLeft, ChevronDown, Loader2, Scissors, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useDataEntrySession } from "@/hooks/use-data-entry-session";
+import { useAuth } from "@/contexts/AuthContext";
+import { getApiErrorMessage } from "@/lib/api-error";
+import { canEditPurchaseOrders } from "@/lib/permissions";
 import { applyTaxToggle, applyManualPrice, needsVatConfirm } from "../vat";
 import { VatPriceConfirm } from "../components/VatPriceConfirm";
 import {
@@ -208,7 +211,12 @@ function PoNumberCombobox({
 export default function NewPurchaseOrderPage() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
+  const { employee } = useAuth();
   const { endSession } = useDataEntrySession("supplier_po");
+  // Every write under /api/po needs `purchase-orders:edit`. Without it the form
+  // could be filled to the end and only then refused with a bare 403, which the
+  // screen showed as «Something went wrong» — so it is not offered at all.
+  const mayCreatePo = canEditPurchaseOrders(employee?.role, employee?.permissions);
 
   const [sheetPoNo, setSheetPoNo] = useState("");
   const [lookupQuery, setLookupQuery] = useState("");
@@ -555,6 +563,28 @@ export default function NewPurchaseOrderPage() {
 
   const allSelected = items.length > 0 && selectedIds.size === items.length;
   const selectedCount = selectedIds.size;
+
+  if (!mayCreatePo) {
+    return (
+      <Layout>
+        <div className="p-4 sm:p-6 max-w-3xl space-y-4">
+          <Link href="/purchase-orders">
+            <a className="text-muted-foreground hover:text-foreground">
+              <ArrowLeft size={18} />
+            </a>
+          </Link>
+          <div className="bg-card border border-border rounded-lg p-6 space-y-2">
+            <h1 className="text-lg font-bold text-foreground">New Purchase Order</h1>
+            <p className="text-sm text-foreground">ليس لديك صلاحية إنشاء أوامر الشراء.</p>
+            <p className="text-sm text-muted-foreground">
+              You do not have permission to create purchase orders. Ask an administrator to grant
+              «أوامر الشراء ← تعديل» from the permissions screen.
+            </p>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   return (
     <Layout>
@@ -922,7 +952,9 @@ export default function NewPurchaseOrderPage() {
 
               {createMutation.isError && (
                 <div className="bg-red-50 border border-red-200 rounded p-3 text-sm text-red-700">
-                  Something went wrong while creating the purchase order. Please try again.
+                  {(createMutation.error as { status?: number } | null)?.status === 403
+                    ? "ليس لديك صلاحية إنشاء أوامر الشراء. اطلب من مدير النظام منحك «أوامر الشراء ← تعديل»."
+                    : `تعذر إنشاء أمر الشراء: ${getApiErrorMessage(createMutation.error)}`}
                 </div>
               )}
             </>

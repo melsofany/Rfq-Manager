@@ -403,6 +403,32 @@ export function canEditCustomerDoc(
 }
 
 /**
+ * Action-permission key that grants writes on the purchase-orders page.
+ * Mirrors the server's `ROUTE_GUARDS["/po"].write`.
+ */
+export const PO_EDIT_PERM = {
+  purchaseOrders: "purchase-orders:edit",
+} as const;
+
+/**
+ * Whether the employee may CREATE or CHANGE purchase orders.
+ *
+ * Every write under `/api/po` needs `purchase-orders:edit` on the server
+ * (`ROUTE_GUARDS["/po"].write`). The portal used to offer the create form to
+ * anyone who could open the page and only report a bare 403 after the whole
+ * form was filled, which the screen showed as «Something went wrong». Mirroring
+ * the server gate here means the form is never offered to someone the API would
+ * reject, and the reason is stated up front.
+ */
+export function canEditPurchaseOrders(
+  role: string | undefined,
+  permissions: PermissionMap,
+): boolean {
+  if (role === "admin") return true;
+  return resolvePermissions(role, permissions).has(PO_EDIT_PERM.purchaseOrders);
+}
+
+/**
  * Whether the employee may assign / re-assign an RFQ item to an employee (and
  * confirm its category). Admin is always privileged; anyone else needs the
  * explicit `rfq:assign` grant. Mirrors the backend gate so the UI never offers

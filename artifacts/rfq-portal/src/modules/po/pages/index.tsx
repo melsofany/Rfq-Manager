@@ -12,7 +12,7 @@ import { Plus, Search, ShoppingCart, Ban, Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { useAuth } from "@/contexts/AuthContext";
-import { filterTabs, hasPermission, FINANCE_PERM } from "@/lib/permissions";
+import { filterTabs, hasPermission, canEditPurchaseOrders, FINANCE_PERM } from "@/lib/permissions";
 import GoodsReceiptPage from "./receipts";
 
 const STATUSES = ["all", "draft", "sent", "cancelled"];
@@ -35,6 +35,9 @@ export default function PurchaseOrdersListPage() {
   const [, navigate] = useLocation();
   const { employee } = useAuth();
   const allowedTabs = filterTabs(employee?.role, employee?.permissions, "purchase-orders", PO_TABS);
+  // The server refuses every PO write without `purchase-orders:edit`, so the
+  // create button is not offered to someone the API would turn away.
+  const mayCreatePo = canEditPurchaseOrders(employee?.role, employee?.permissions);
   const maySelectForPayment = hasPermission(
     employee?.role,
     employee?.permissions,
@@ -172,14 +175,16 @@ export default function PurchaseOrdersListPage() {
               Manage purchase orders sent to suppliers
             </p>
           </div>
-          <Button
-            onClick={() => navigate("/purchase-orders/new")}
-            size="sm"
-            className="gap-1.5 self-start sm:self-auto"
-          >
-            <Plus size={15} />
-            New Purchase Order
-          </Button>
+          {mayCreatePo && (
+            <Button
+              onClick={() => navigate("/purchase-orders/new")}
+              size="sm"
+              className="gap-1.5 self-start sm:self-auto"
+            >
+              <Plus size={15} />
+              New Purchase Order
+            </Button>
+          )}
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>
@@ -249,13 +254,15 @@ export default function PurchaseOrdersListPage() {
                 <div className="p-12 text-center">
                   <ShoppingCart size={40} className="mx-auto text-muted-foreground/30 mb-3" />
                   <p className="text-muted-foreground text-sm">No purchase orders found</p>
-                  <Button
-                    onClick={() => navigate("/purchase-orders/new")}
-                    size="sm"
-                    className="mt-3 gap-1.5"
-                  >
-                    <Plus size={14} /> Create first purchase order
-                  </Button>
+                  {mayCreatePo && (
+                    <Button
+                      onClick={() => navigate("/purchase-orders/new")}
+                      size="sm"
+                      className="mt-3 gap-1.5"
+                    >
+                      <Plus size={14} /> Create first purchase order
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <div className="overflow-x-auto">

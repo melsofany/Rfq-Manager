@@ -9,6 +9,7 @@ import {
   resolvePermissions,
   hasPermission,
   canEditCustomerDoc,
+  canEditPurchaseOrders,
   canPriceCustomerRfq,
   canAssignItems,
   canManageItemAssignment,
@@ -176,5 +177,30 @@ describe("item assignment management (change category + owner)", () => {
     const map = { rfq: true, "rfq:assign": true };
     expect(canAssignItems("purchasing", map)).toBe(true);
     expect(canManageItemAssignment("purchasing", map)).toBe(false);
+  });
+});
+
+describe("purchase-order writes (create / edit)", () => {
+  it("is offered to a role-default purchasing, manager and admin", () => {
+    expect(canEditPurchaseOrders("purchasing", null)).toBe(true);
+    expect(canEditPurchaseOrders("manager", null)).toBe(true);
+    expect(canEditPurchaseOrders("admin", null)).toBe(true);
+  });
+
+  it("is refused when an explicit map carries the page and the old tab key only", () => {
+    // This is the shape that reached the API and came back 403: the page plus
+    // «الأوامر», but not the write key the /api/po guard requires. The form used
+    // to be offered anyway, so the refusal arrived after the whole PO was typed.
+    const map = { "purchase-orders": true, "purchase-orders:orders": true };
+    expect(canEditPurchaseOrders("purchasing", map)).toBe(false);
+  });
+
+  it("is offered once the write key is granted", () => {
+    const map = { "purchase-orders": true, "purchase-orders:edit": true };
+    expect(canEditPurchaseOrders("purchasing", map)).toBe(true);
+  });
+
+  it("data_entry, whose defaults carry no purchase-order keys, is refused", () => {
+    expect(canEditPurchaseOrders("data_entry", null)).toBe(false);
   });
 });
