@@ -25,7 +25,11 @@ CREATE OR REPLACE FUNCTION wa_canon_phone(raw TEXT) RETURNS TEXT AS $$
   FROM (SELECT regexp_replace(coalesce(raw, ''), '[^0-9]', '', 'g') AS d) t;
 $$ LANGUAGE sql IMMUTABLE;
 
-CREATE OR REPLACE VIEW whatsapp_supplier_numbers AS
+-- The number→supplier map is MATERIALISED: splitting every supplier's phone
+-- fields is cheap once and ruinous per request (as a plain view the summary
+-- endpoint timed out at 20s on live). The view name every caller uses stays a
+-- thin wrapper over the map, and a statement trigger on suppliers rebuilds it.
+CREATE MATERIALIZED VIEW IF NOT EXISTS whatsapp_supplier_numbers_mv AS
 SELECT phone, min(supplier_id) AS supplier_id
 FROM (
   SELECT DISTINCT wa_canon_phone(part) AS phone, s.id AS supplier_id
@@ -39,6 +43,23 @@ FROM (
 ) numbers
 GROUP BY phone
 HAVING count(DISTINCT supplier_id) = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_supplier_numbers_phone
+  ON whatsapp_supplier_numbers_mv (phone);
+CREATE OR REPLACE VIEW whatsapp_supplier_numbers AS
+  SELECT phone, supplier_id FROM whatsapp_supplier_numbers_mv;
+
+CREATE OR REPLACE FUNCTION wa_refresh_supplier_numbers() RETURNS trigger AS $wa$
+BEGIN
+  REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;
+  RETURN NULL;
+END
+$wa$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS wa_supplier_numbers_refresh ON suppliers;
+CREATE TRIGGER wa_supplier_numbers_refresh
+  AFTER INSERT OR UPDATE OF phone, phone2 OR DELETE ON suppliers
+  FOR EACH STATEMENT EXECUTE FUNCTION wa_refresh_supplier_numbers();
+
+REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;
 
 -- Same shape as the init-db block, so this script also works before the new
 -- build has booted once.

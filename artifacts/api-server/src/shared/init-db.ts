@@ -4435,11 +4435,17 @@ export async function initDb(): Promise<void> {
   // Which supplier owns which number, read from the supplier's own phone fields.
   // A supplier field may hold several numbers («a / b»), which is exactly the
   // case the old whole-field comparison missed. A number two suppliers share is
-  // left OUT of the view: an automatic answer would be a coin toss, so it stays
-  // for a human to decide in the unlinked list.
+  // left OUT: an automatic answer would be a coin toss, so it stays for a human
+  // to decide in the unlinked list.
+  //
+  // MATERIALISED, not a plain view. Splitting every supplier's phone fields is
+  // cheap ONCE and ruinous per request: as a view it was re-evaluated inside a
+  // join against 10k messages and the unlinked-numbers summary timed out at 20s
+  // on live. The map is now built once, indexed on the number, and rebuilt when
+  // a supplier's phone changes (statement trigger below) and at boot.
   try {
     await client.query(`
-      CREATE OR REPLACE VIEW whatsapp_supplier_numbers AS
+      CREATE MATERIALIZED VIEW IF NOT EXISTS whatsapp_supplier_numbers_mv AS
       SELECT phone, min(supplier_id) AS supplier_id
       FROM (
         SELECT DISTINCT wa_canon_phone(part) AS phone, s.id AS supplier_id
@@ -4453,8 +4459,40 @@ export async function initDb(): Promise<void> {
       ) numbers
       GROUP BY phone
       HAVING count(DISTINCT supplier_id) = 1;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_supplier_numbers_phone
+        ON whatsapp_supplier_numbers_mv (phone);
+      -- The name every caller already uses stays a view over the map, so no
+      -- query had to change to get the speed-up.
+      CREATE OR REPLACE VIEW whatsapp_supplier_numbers AS
+        SELECT phone, supplier_id FROM whatsapp_supplier_numbers_mv;
     `);
   } catch (err) {
-    logger.error({ err }, "init-db: whatsapp_supplier_numbers view FAILED");
+    logger.error({ err }, "init-db: whatsapp_supplier_numbers map FAILED");
+  }
+
+  // Rebuild the map whenever a supplier's numbers change. Statement-level: a
+  // bulk import of 5,000 suppliers must rebuild it once, not 5,000 times.
+  try {
+    await client.query(`
+      CREATE OR REPLACE FUNCTION wa_refresh_supplier_numbers() RETURNS trigger AS $wa$
+      BEGIN
+        REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;
+        RETURN NULL;
+      END
+      $wa$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS wa_supplier_numbers_refresh ON suppliers;
+      CREATE TRIGGER wa_supplier_numbers_refresh
+        AFTER INSERT OR UPDATE OF phone, phone2 OR DELETE ON suppliers
+        FOR EACH STATEMENT EXECUTE FUNCTION wa_refresh_supplier_numbers();
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: whatsapp_supplier_numbers refresh trigger FAILED");
+  }
+
+  // One refresh at boot covers rows written before the map existed.
+  try {
+    await client.query(`REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;`);
+  } catch (err) {
+    logger.warn({ err }, "init-db: whatsapp_supplier_numbers initial refresh failed");
   }
 }

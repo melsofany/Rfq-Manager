@@ -2732,7 +2732,7 @@ router.get("/whatsapp/link-stats", requireAuth, async (_req, res): Promise<void>
           bool_or(w.supplier_id IS NOT NULL) OR v.supplier_id IS NOT NULL AS resolved,
           max(l.status) AS status
         FROM whatsapp_chats w
-        LEFT JOIN whatsapp_supplier_numbers v ON v.phone = wa_canon_phone(w.phone)
+        LEFT JOIN whatsapp_supplier_numbers_mv v ON v.phone = wa_canon_phone(w.phone)
         LEFT JOIN whatsapp_phone_links l ON l.phone = wa_canon_phone(w.phone)
         GROUP BY w.phone, v.supplier_id
       ) p
