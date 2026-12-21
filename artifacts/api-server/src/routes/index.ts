@@ -14,6 +14,7 @@ import { guardFor, ROUTE_GUARDS } from "../shared/permissions";
 import healthRouter from "./health";
 import rfqModule from "../modules/rfq/index";
 import customerRfqModule from "../modules/customer-rfq/index";
+import workOrderModule from "../modules/customer-rfq/work-order";
 import customerPoModule from "../modules/customer-po/index";
 import poModule from "../modules/po/index";
 import accountsBridgeModule from "../modules/accounts-bridge/index";
@@ -81,6 +82,7 @@ router.use("/backup", guardFor("/backup"));
 router.use(usersModule); // auth · suppliers · categories · customers
 router.use(rfqModule); // rfq · offers · pricing · items
 router.use(customerRfqModule); // customer-rfq intake
+router.use(workOrderModule); // أمر الشغل — the employee's own assigned lines (read-only)
 router.use(customerPoModule); // customer purchase orders
 router.use(poModule); // purchase-orders
 // Odoo bridge FIRST: it owns /accounts/sync-status, /accounts/odoo/* and
