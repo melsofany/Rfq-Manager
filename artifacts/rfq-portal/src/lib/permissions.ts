@@ -33,6 +33,10 @@ export interface PermissionNode {
  */
 export const PERMISSION_CATALOG: PermissionNode[] = [
   { key: "dashboard", href: "/dashboard", labelKey: "nav.dashboard" },
+  // أمر الشغل — the employee's own assigned lines. Deliberately a page every
+  // role gets: it shows only the signed-in employee's own work, so it grants no
+  // visibility anyone did not already have.
+  { key: "work-order", href: "/work-order", labelKey: "nav.workOrder" },
   {
     key: "customers",
     href: "/customers",
@@ -302,6 +306,7 @@ export const ROLE_DEFAULTS: Record<Exclude<Role, "admin">, string[]> = {
   ],
   data_entry: [
     "dashboard",
+    "work-order",
     "customers",
     "customer-rfq",
     "customer-po",
