@@ -294,8 +294,10 @@ router.get("/item-categories", requireAuth, async (req, res): Promise<void> => {
 });
 
 // GET /item-categories/tree — the three levels in one payload for the picker:
-// segment (grouping only, never assignable) → family (assignable) → branch
-// (assignable, beats its family). Active rows only.
+// segment (grouping only, never assignable) → family (the unit that carries
+// responsibility) → branch (display only: it inherits its family's owner, so it
+// is never assignable — see the PUT /employees/:id/categories guard). Active
+// rows only.
 router.get("/item-categories/tree", requireAuth, async (_req, res): Promise<void> => {
   const rows = await db
     .select()
@@ -838,7 +840,10 @@ router.put("/employees/:id/categories", async (req, res): Promise<void> => {
     return;
   }
   // Only FUNCTIONAL domains may be owned: an employee's specialisation list
-  // must not contain a subcategory or a brand (a brand never owns work).
+  // must not contain a subcategory or a brand (a brand never owns work, and a
+  // branch inherits its family's owner — it never carries one of its own).
+  // The picker sends only family ids; this guard is what tells a stale client
+  // (or a hand-built request) why a branch cannot be assigned.
   if (categories.length > 0) {
     const ids = [...new Set(categories.map((c) => Number(c.categoryId)).filter(Number.isFinite))];
     const rows = ids.length
@@ -851,7 +856,9 @@ router.put("/employees/:id/categories", async (req, res): Promise<void> => {
       rows.filter((r) => (r.kind ?? "functional") === "functional").map((r) => r.id),
     );
     if (ids.some((id) => !functional.has(id))) {
-      res.status(400).json({ error: "لا يمكن إسناد اختصاص إلا لمجال وظيفي" });
+      res.status(400).json({
+        error: "الإسناد بيتسجل على العيلة (المجال الوظيفي) بس — الفروع بتورث مسؤولية عيلتها",
+      });
       return;
     }
   }
