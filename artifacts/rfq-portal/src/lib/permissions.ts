@@ -86,6 +86,7 @@ export const PERMISSION_CATALOG: PermissionNode[] = [
     children: [
       { key: "items:edit", labelKey: "perm.pageEdit" },
       { key: "items:owners", labelKey: "perm.items.owners" },
+      { key: "items:purchase-price", labelKey: "perm.items.purchasePrice" },
     ],
   },
   {
@@ -198,6 +199,19 @@ export const ASSIGN_PERM = {
  * ride on `employees:edit`, which also opens the staff directory.
  */
 export const CATEGORY_OWNERS_PERM = "items:owners";
+
+/**
+ * Action-permission key that grants typing a purchase price (سعر الشراء) BY HAND
+ * into the items sheet (/items → «سجل البنود والطلبات»).
+ *
+ * The price normally comes from the supplier's purchase order; this key covers
+ * only the manual entry for a line that has none. It exposes the supplier's cost,
+ * so it is EXPLICIT-ONLY: ticking the «items» page must never hand it out, and no
+ * role gets it by default (an admin grants it per employee). Mirrors the
+ * server's `PURCHASE_PRICE_PERM` (`shared/permissions.ts`), which gates
+ * `PUT /api/customer-rfq/purchase-price`.
+ */
+export const PURCHASE_PRICE_PERM = "items:purchase-price";
 
 /**
  * Pages that are NOT granted to non-admin roles by default. An admin can still
@@ -317,6 +331,7 @@ export const EXPLICIT_ONLY_PERMS: string[] = [
   PRICE_PERM.customerRfq,
   ASSIGN_PERM.itemAssign,
   FINANCE_PERM.confirm,
+  PURCHASE_PRICE_PERM,
 ];
 
 export type PermissionMap = Record<string, boolean> | null | undefined;
@@ -445,6 +460,20 @@ export function canManageItemAssignment(
 export function canOwnCategories(role: string | undefined, permissions: PermissionMap): boolean {
   if (role === "admin") return true;
   return resolvePermissions(role, permissions).has(CATEGORY_OWNERS_PERM);
+}
+
+/**
+ * Whether the employee may type a purchase price (سعر الشراء) by hand into the
+ * items sheet. Admin is always privileged; anyone else needs the explicit
+ * `items:purchase-price` grant. Mirrors the backend gate so the sheet never
+ * offers an editable cell the API would reject.
+ */
+export function canEditPurchasePrice(
+  role: string | undefined,
+  permissions: PermissionMap,
+): boolean {
+  if (role === "admin") return true;
+  return resolvePermissions(role, permissions).has(PURCHASE_PRICE_PERM);
 }
 
 /** Is a page (sidebar item) visible/accessible? Accepts a path like "/customer-rfq". */

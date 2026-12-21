@@ -392,6 +392,32 @@ export interface CustomerRfqSheetRow {
   poQty?: string | null;
   /** @nullable */
   poUnitPrice?: string | null;
+  /**
+     * سعر الشراء — the purchase price shown between «المشتري» and «رقم أمر الشراء»: the supplier purchase order's unit price, or a price a person typed in by hand when the line has no supplier order yet.
+     * @nullable
+     */
+  purchasePrice?: string | null;
+  /**
+     * Where the shown price came from: the supplier purchase order (`po`) or a hand entry (`manual`). Null when the line has no price at all.
+     * @nullable
+     */
+  purchasePriceSource?: "po" | "manual" | null;
+  /** Supplier PO number the price was read from (null for a hand entry). @nullable */
+  purchasePricePoNo?: string | null;
+  /** That supplier PO's date (YYYY-MM-DD). @nullable */
+  purchasePricePoDate?: string | null;
+  /** The supplier on that purchase order. @nullable */
+  purchasePriceSupplierName?: string | null;
+  /** How many supplier PO lines priced this line — 2+ means the latest one was used. */
+  purchasePricePoCount?: number;
+  /** The supplier-PO price even when a hand entry currently overrides it. @nullable */
+  poPurchasePrice?: string | null;
+  /** The hand-entered price itself (null = none), so the cell can clear it. @nullable */
+  manualPurchasePrice?: string | null;
+  /** Who typed the hand-entered price. @nullable */
+  manualPurchasePriceBy?: string | null;
+  /** When the hand-entered price was typed (ISO). @nullable */
+  manualPurchasePriceAt?: string | null;
   /** True when the row has an issue (rejected customer delivery OR actual supplier cost exceeded the PO price OR a manual highlight note is set). */
   flagged?: boolean;
   /**
@@ -2023,4 +2049,3 @@ rfqId?: number;
 employeeId?: number;
 limit?: number;
 };
-

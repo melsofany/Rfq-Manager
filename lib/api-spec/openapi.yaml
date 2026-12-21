@@ -696,6 +696,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CustomerRfqSheetView"
+  /customer-rfq/purchase-price:
+    put:
+      operationId: setCustomerRfqPurchasePrice
+      tags: [customer-rfq]
+      summary: Record a hand-entered purchase price (سعر الشراء) for one row of the items sheet
+      description: The price normally comes from the supplier's purchase order. This stores the manual exception for a line that has none, and refuses to replace a supplier-PO price unless `force` is true. Requires the `items:purchase-price` permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rfqItemId:
+                  type: ["integer", "null"]
+                  description: The customer RFQ line of the row (null for a PO-only row).
+                poItemId:
+                  type: ["integer", "null"]
+                  description: The customer PO line of the row, when it has one.
+                price:
+                  type: ["number", "null"]
+                  description: The price to store; null (or "") clears the hand entry.
+                force:
+                  type: boolean
+                  description: Confirm writing a hand price on top of a supplier-PO price.
+      responses:
+        "200":
+          description: Stored (or cleared) — the effective price and its source
+        "409":
+          description: The row already has a supplier-PO price and `force` was not set
   /customer-rfq/sheet-view/facets:
     get:
       operationId: listCustomerRfqSheetViewFacets
@@ -2315,6 +2345,37 @@ components:
           type: ["string", "null"]
         poUnitPrice:
           type: ["string", "null"]
+        purchasePrice:
+          type: ["string", "null"]
+          description: "سعر الشراء — the purchase price shown between «المشتري» and «رقم أمر الشراء»: the supplier purchase order's unit price, or a price a person typed in by hand when the line has no supplier order yet."
+        purchasePriceSource:
+          type: ["string", "null"]
+          enum: [po, manual, null]
+          description: Where the shown price came from — the supplier purchase order, or a hand entry. Null when the line has no price at all.
+        purchasePricePoNo:
+          type: ["string", "null"]
+          description: Supplier PO number the price was read from (null for a hand entry).
+        purchasePricePoDate:
+          type: ["string", "null"]
+          description: That supplier PO's date (YYYY-MM-DD).
+        purchasePriceSupplierName:
+          type: ["string", "null"]
+          description: The supplier on that purchase order.
+        purchasePricePoCount:
+          type: integer
+          description: How many supplier PO lines priced this line — 2+ means the latest one was used.
+        poPurchasePrice:
+          type: ["string", "null"]
+          description: The supplier-PO price even when a hand entry currently overrides it.
+        manualPurchasePrice:
+          type: ["string", "null"]
+          description: The hand-entered price itself (null = none), so the cell can clear it.
+        manualPurchasePriceBy:
+          type: ["string", "null"]
+          description: Who typed the hand-entered price.
+        manualPurchasePriceAt:
+          type: ["string", "null"]
+          description: When the hand-entered price was typed (ISO).
         flagged:
           type: boolean
           description: True when the row has an issue (rejected customer delivery OR actual supplier cost exceeded the PO price OR a manual highlight note is set).

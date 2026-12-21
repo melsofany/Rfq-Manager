@@ -4219,6 +4219,48 @@ export async function initDb(): Promise<void> {
   }
 
   try {
+    // ── سعر الشراء اليدوي (manual purchase price) ────────────────────────────
+    // The items sheet shows each line's purchase price from its supplier
+    // purchase order (`purchase_order_items.reference_price`). A line that has
+    // no supplier order yet had no price at all — the cell was empty with no way
+    // to record what was actually paid. A person holding `items:purchase-price`
+    // can now type it into the cell; that value lives here.
+    //
+    // Only the MANUAL exception is stored: a PO-derived price is still read from
+    // the PO itself on every request, so it can never go stale in a copy, and a
+    // manual row that is deleted immediately falls back to the PO price.
+    //
+    // Keyed by the sheet row: the customer RFQ line, plus the customer-PO line
+    // when the row has one. Two PARTIAL unique indexes keep one manual price per
+    // row — a plain UNIQUE would let the no-PO rows duplicate, because NULLs are
+    // distinct in a unique index.
+    //
+    // Idempotent, because this runs on EVERY boot: CREATE ... IF NOT EXISTS and
+    // CREATE INDEX IF NOT EXISTS only.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS purchase_price_overrides (
+        id SERIAL PRIMARY KEY,
+        customer_rfq_item_id INTEGER REFERENCES customer_rfq_items(id) ON DELETE CASCADE,
+        customer_po_item_id INTEGER REFERENCES customer_po_items(id) ON DELETE CASCADE,
+        price NUMERIC(15,4) NOT NULL,
+        entered_by INTEGER,
+        entered_by_name TEXT,
+        entered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CHECK (customer_rfq_item_id IS NOT NULL OR customer_po_item_id IS NOT NULL)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS purchase_price_overrides_rfq_row_key
+        ON purchase_price_overrides (customer_rfq_item_id)
+        WHERE customer_po_item_id IS NULL AND customer_rfq_item_id IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS purchase_price_overrides_po_row_key
+        ON purchase_price_overrides (customer_po_item_id)
+        WHERE customer_po_item_id IS NOT NULL;
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: purchase price override migration FAILED");
+  }
+
+  try {
     // ── Category from the item code (map + trigger + one backfill) ───────────
     // A line that carries no category is the reason the KPI cannot be measured:
     // 10,525 live lines had none, and 98% of them pointed at an item that already
