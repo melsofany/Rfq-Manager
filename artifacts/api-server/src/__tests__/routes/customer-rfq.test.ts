@@ -85,6 +85,14 @@ const tables = {
   },
   // The sheet's «سعر الشراء» column names the supplier on the purchase order.
   suppliersTable: { _: "suppliers", id: "id", name: "name" },
+  // The supplier purchase-order header the price is read from (PO number + date).
+  purchaseOrdersTable: {
+    _: "purchaseOrders",
+    id: "id",
+    sheetPoNo: "sheetPoNo",
+    internalPoNo: "internalPoNo",
+    createdAt: "createdAt",
+  },
   // Hand-entered purchase prices (the sheet reads the whole, small table).
   purchasePriceOverridesTable: {
     _: "purchasePriceOverrides",
