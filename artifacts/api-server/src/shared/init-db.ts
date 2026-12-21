@@ -4508,6 +4508,169 @@ export async function initDb(): Promise<void> {
     logger.error({ err }, "init-db: whatsapp_supplier_numbers map FAILED");
   }
 
+  // The four counters behind /api/whatsapp/link-stats, precomputed into one row.
+  //
+  // Even with the canonical phone indexed, the summary still read the map on
+  // every request, and the map's refresh takes ACCESS EXCLUSIVE: while another
+  // session's refresh was queued behind a reader, the summary queued behind the
+  // refresh and took 7-10s on live. A cache nobody can be blocked behind is the
+  // only shape that stays fast under load, so the endpoint reads this row and
+  // nothing else.
+  //
+  // Kept fresh by the triggers below (messages, links, phone decisions, supplier
+  // numbers), at most once every 3 seconds so a burst of webhook messages costs
+  // one recompute rather than one per message. A skipped refresh leaves the
+  // counters a few seconds stale and self-heals on the next write.
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS whatsapp_link_stats (
+        id BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+        messages_total INTEGER NOT NULL DEFAULT 0,
+        messages_inbound INTEGER NOT NULL DEFAULT 0,
+        messages_outbound INTEGER NOT NULL DEFAULT 0,
+        linked INTEGER NOT NULL DEFAULT 0,
+        linked_inbound INTEGER NOT NULL DEFAULT 0,
+        linked_outbound INTEGER NOT NULL DEFAULT 0,
+        exact_count INTEGER NOT NULL DEFAULT 0,
+        high_count INTEGER NOT NULL DEFAULT 0,
+        medium_count INTEGER NOT NULL DEFAULT 0,
+        rfqs INTEGER NOT NULL DEFAULT 0,
+        numbers_total INTEGER NOT NULL DEFAULT 0,
+        numbers_resolved INTEGER NOT NULL DEFAULT 0,
+        numbers_unlinked INTEGER NOT NULL DEFAULT 0,
+        numbers_dismissed INTEGER NOT NULL DEFAULT 0,
+        refreshed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE OR REPLACE FUNCTION wa_refresh_link_stats(p_force BOOLEAN DEFAULT false)
+      RETURNS void AS $wa$
+      BEGIN
+        IF NOT p_force AND EXISTS (
+          SELECT 1 FROM whatsapp_link_stats
+          WHERE refreshed_at > now() - interval '5 seconds'
+        ) THEN
+          RETURN;
+        END IF;
+        -- Two requests arriving on a stale row refresh once, not once each.
+        IF NOT pg_try_advisory_xact_lock(918273645) THEN
+          RETURN;
+        END IF;
+        -- The recompute reads the supplier map. If a map refresh is queued, wait
+        -- 2s at most: a stale counter beats a blocked write.
+        SET LOCAL lock_timeout = '2s';
+        INSERT INTO whatsapp_link_stats AS s (
+          id, messages_total, messages_inbound, messages_outbound,
+          linked, linked_inbound, linked_outbound,
+          exact_count, high_count, medium_count, rfqs,
+          numbers_total, numbers_resolved, numbers_unlinked, numbers_dismissed,
+          refreshed_at
+        )
+        SELECT true,
+               m.total, m.inbound, m.outbound,
+               l.linked, l.linked_inbound, l.linked_outbound,
+               l.exact_count, l.high_count, l.medium_count, l.rfqs,
+               n.total, n.resolved, n.unlinked, n.dismissed,
+               now()
+        FROM
+          (SELECT count(*)::int AS total,
+                  count(*) FILTER (WHERE direction = 'inbound')::int AS inbound,
+                  count(*) FILTER (WHERE direction = 'outbound')::int AS outbound
+             FROM whatsapp_chats) m,
+          (SELECT count(*)::int AS linked,
+                  count(*) FILTER (WHERE w.direction = 'inbound')::int AS linked_inbound,
+                  count(*) FILTER (WHERE w.direction = 'outbound')::int AS linked_outbound,
+                  count(*) FILTER (WHERE r.confidence = 'exact')::int AS exact_count,
+                  count(*) FILTER (WHERE r.confidence = 'high')::int AS high_count,
+                  count(*) FILTER (WHERE r.confidence = 'medium')::int AS medium_count,
+                  count(DISTINCT r.rfq_id)::int AS rfqs
+             FROM whatsapp_rfq_links r
+             JOIN whatsapp_chats w ON w.id = r.message_id) l,
+          (SELECT count(*)::int AS total,
+                  count(*) FILTER (WHERE resolved)::int AS resolved,
+                  count(*) FILTER (WHERE NOT resolved AND status IS DISTINCT FROM 'dismissed')::int AS unlinked,
+                  count(*) FILTER (WHERE NOT resolved AND status = 'dismissed')::int AS dismissed
+             FROM (
+               SELECT w.phone_canon,
+                      bool_or(w.supplier_id IS NOT NULL) OR v.supplier_id IS NOT NULL AS resolved,
+                      max(pl.status) AS status
+               FROM whatsapp_chats w
+               LEFT JOIN whatsapp_supplier_numbers_mv v ON v.phone = w.phone_canon
+               LEFT JOIN whatsapp_phone_links pl ON pl.phone = w.phone_canon
+               GROUP BY w.phone_canon, v.supplier_id
+             ) p) n
+        ON CONFLICT (id) DO UPDATE SET
+          messages_total = EXCLUDED.messages_total,
+          messages_inbound = EXCLUDED.messages_inbound,
+          messages_outbound = EXCLUDED.messages_outbound,
+          linked = EXCLUDED.linked,
+          linked_inbound = EXCLUDED.linked_inbound,
+          linked_outbound = EXCLUDED.linked_outbound,
+          exact_count = EXCLUDED.exact_count,
+          high_count = EXCLUDED.high_count,
+          medium_count = EXCLUDED.medium_count,
+          rfqs = EXCLUDED.rfqs,
+          numbers_total = EXCLUDED.numbers_total,
+          numbers_resolved = EXCLUDED.numbers_resolved,
+          numbers_unlinked = EXCLUDED.numbers_unlinked,
+          numbers_dismissed = EXCLUDED.numbers_dismissed,
+          refreshed_at = now();
+      END
+      $wa$ LANGUAGE plpgsql;
+
+      -- Never let a counter refresh fail the write that triggered it.
+      CREATE OR REPLACE FUNCTION wa_link_stats_trigger() RETURNS trigger AS $wa$
+      BEGIN
+        BEGIN
+          PERFORM wa_refresh_link_stats(false);
+        EXCEPTION WHEN OTHERS THEN
+          RAISE WARNING 'wa_link_stats refresh skipped: %', SQLERRM;
+        END;
+        RETURN NULL;
+      END
+      $wa$ LANGUAGE plpgsql;
+
+      -- Messages arrive in webhook transactions that must not wait on a counter.
+      -- This only marks the row stale; the next reader refreshes it.
+      CREATE OR REPLACE FUNCTION wa_link_stats_mark_stale() RETURNS trigger AS $wa$
+      BEGIN
+        BEGIN
+          UPDATE whatsapp_link_stats SET refreshed_at = now() - interval '1 hour' WHERE id;
+        EXCEPTION WHEN OTHERS THEN
+          RAISE WARNING 'wa_link_stats mark stale skipped: %', SQLERRM;
+        END;
+        RETURN NULL;
+      END
+      $wa$ LANGUAGE plpgsql;
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: whatsapp_link_stats FAILED");
+  }
+
+  // Anything that changes a counter marks it stale: new messages, new RFQ links,
+  // an operator's phone decision, and (through the supplier trigger below) a
+  // supplier's numbers. Statement-level, so a bulk import marks it once.
+  //
+  // Marking, not recomputing: a message insert is a webhook transaction and must
+  // never wait on a counter that reads the whole history.
+  try {
+    await client.query(`
+      DROP TRIGGER IF EXISTS wa_link_stats_msg ON whatsapp_chats;
+      CREATE TRIGGER wa_link_stats_msg
+        AFTER INSERT OR UPDATE OF phone, supplier_id OR DELETE ON whatsapp_chats
+        FOR EACH STATEMENT EXECUTE FUNCTION wa_link_stats_mark_stale();
+      DROP TRIGGER IF EXISTS wa_link_stats_rfq ON whatsapp_rfq_links;
+      CREATE TRIGGER wa_link_stats_rfq
+        AFTER INSERT OR UPDATE OR DELETE ON whatsapp_rfq_links
+        FOR EACH STATEMENT EXECUTE FUNCTION wa_link_stats_mark_stale();
+      DROP TRIGGER IF EXISTS wa_link_stats_phone ON whatsapp_phone_links;
+      CREATE TRIGGER wa_link_stats_phone
+        AFTER INSERT OR UPDATE OR DELETE ON whatsapp_phone_links
+        FOR EACH STATEMENT EXECUTE FUNCTION wa_link_stats_mark_stale();
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: whatsapp_link_stats triggers FAILED");
+  }
+
   // Rebuild the map whenever a supplier's numbers change. Statement-level: a
   // bulk import of 5,000 suppliers must rebuild it once, not 5,000 times.
   //
@@ -4528,6 +4691,13 @@ export async function initDb(): Promise<void> {
           REFRESH MATERIALIZED VIEW whatsapp_supplier_numbers_mv;
         EXCEPTION WHEN OTHERS THEN
           RAISE WARNING 'wa_supplier_numbers refresh skipped: %', SQLERRM;
+        END;
+        -- The counters depend on which numbers resolve, so a supplier's phone
+        -- change moves them too. Forced: the map just changed.
+        BEGIN
+          PERFORM wa_refresh_link_stats(true);
+        EXCEPTION WHEN OTHERS THEN
+          RAISE WARNING 'wa_link_stats refresh skipped: %', SQLERRM;
         END;
         RETURN NULL;
       END
@@ -4553,5 +4723,13 @@ export async function initDb(): Promise<void> {
     await client.query(`REFRESH MATERIALIZED VIEW CONCURRENTLY whatsapp_supplier_numbers_mv;`);
   } catch (err) {
     logger.warn({ err }, "init-db: whatsapp_supplier_numbers initial refresh failed");
+  }
+
+  // The counters must exist before the console asks for them, and a failed
+  // refresh must never fail a boot.
+  try {
+    await client.query(`SELECT wa_refresh_link_stats(true);`);
+  } catch (err) {
+    logger.warn({ err }, "init-db: whatsapp_link_stats initial refresh failed");
   }
 }
