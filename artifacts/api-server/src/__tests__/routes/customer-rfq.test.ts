@@ -573,7 +573,11 @@ const dbMock: any = {
         });
       }
       if (table === (tables as any).purchasePriceOverridesTable) {
-        return chainable(manualPurchasePriceRows);
+        const rows = manualPurchasePriceRows;
+        return chainable(rows, {
+          where: vi.fn(() => chainable(rows, { limit: vi.fn(() => chainable(rows)) })),
+          limit: vi.fn(() => chainable(rows)),
+        });
       }
       // Sheet-view supplier cost: select({...}).from(purchaseOrderItems).where()
       if (
@@ -1919,9 +1923,7 @@ describe("DELETE /api/customer-rfq/:id", () => {
     expect(po.action).not.toContain("ألغِ بنوده");
 
     // A supplier RFQ likewise.
-    expect(blockers.find((b) => b.code === "supplier_rfq")!.action).toContain(
-      "طلب التسعير المُرسل",
-    );
+    expect(blockers.find((b) => b.code === "supplier_rfq")!.action).toContain("طلب التسعير المُرسل");
 
     // The old blanket instruction must be gone from the refusal entirely.
     expect(res.body.error).not.toContain("ألغِ بنوده");
