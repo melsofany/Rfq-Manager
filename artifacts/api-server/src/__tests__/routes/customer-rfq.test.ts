@@ -573,7 +573,11 @@ const dbMock: any = {
         });
       }
       if (table === (tables as any).purchasePriceOverridesTable) {
-        return chainable(manualPurchasePriceRows);
+        const rows = manualPurchasePriceRows;
+        return chainable(rows, {
+          where: vi.fn(() => chainable(rows, { limit: vi.fn(() => chainable(rows)) })),
+          limit: vi.fn(() => chainable(rows)),
+        });
       }
       // Sheet-view supplier cost: select({...}).from(purchaseOrderItems).where()
       if (
@@ -2731,8 +2735,8 @@ describe("GET /api/customer-rfq/sheet-view", () => {
   });
 });
 
-describe("GET /api/customer-rfq/sheet-view — supplier PO price precedence", () => {
-  it("shows the PO price and keeps an older manual entry stored but hidden", async () => {
+describe("GET /api/customer-rfq/sheet-view — displayed customer PO price precedence", () => {
+  it("shows the visible customer-PO price over an older manual entry and preserves the entry", async () => {
     sheetRows = [
       {
         rfqItemId: 10,
@@ -2749,11 +2753,12 @@ describe("GET /api/customer-rfq/sheet-view — supplier PO price precedence", ()
         expiryDate: null,
         buyerName: null,
         poItemId: 90,
-        poNo: "SUP-PO-55",
+        poNo: "CUST-PO-55",
         poDate: "2025-01-20",
         poQty: "3",
-        poUnitPrice: null,
-        poReferencePrice: "125.50",
+        poUnitPrice: "125.50",
+        // A supplier reference price must not replace the adjacent visible PO price.
+        poReferencePrice: "300.00",
       },
     ];
     manualPurchasePriceRows = [
@@ -2771,40 +2776,117 @@ describe("GET /api/customer-rfq/sheet-view — supplier PO price precedence", ()
     expect(res.status).toBe(200);
     expect(Number(res.body.rows[0].purchasePrice)).toBe(125.5);
     expect(res.body.rows[0].purchasePriceSource).toBe("po");
+    expect(res.body.rows[0].purchasePricePoNo).toBe("CUST-PO-55");
+    expect(Number(res.body.rows[0].poPurchasePrice)).toBe(125.5);
     expect(Number(res.body.rows[0].manualPurchasePrice)).toBe(99);
   });
 });
 
-describe("PUT /api/customer-rfq/purchase-price — supplier PO prices are locked", () => {
+describe("PUT /api/customer-rfq/purchase-price — displayed customer PO prices are locked", () => {
   it.each([
     ["a new manual price", { price: 99, force: true }],
     ["a request to clear an old manual price", { price: null }],
   ])("refuses %s without changing stored manual entries", async (_label, payload) => {
-    poItemRows = [{ id: 90 }];
-    supplierPurchasePriceRows = [
+    sheetRows = [
       {
-        lineId: 901,
-        referencePrice: "125.50",
-        poNo: "SUP-PO-55",
-        internalPoNo: null,
-        poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+        rfqItemId: 10,
+        lineItem: "A1",
+        partNo: "P-100",
+        description: "Widget",
+        uom: "pc",
+        rfqQty: "5",
+        rfqUnitPrice: null,
+        customerRfqId: 7,
+        customerRfqNo: "CUST-001",
+        customerName: "Acme",
+        entryDate: null,
+        expiryDate: null,
+        buyerName: null,
+        poItemId: 90,
+        poNo: "CUST-PO-55",
+        poDate: "2025-01-20",
+        poQty: "3",
+        poUnitPrice: "125.50",
+      },
+    ];
+    manualPurchasePriceRows = [
+      {
+        rfqItemId: 10,
+        poItemId: 90,
+        price: "99.00",
+        enteredByName: "Tester",
+        enteredAt: new Date("2025-01-15T00:00:00Z"),
       },
     ];
 
     const res = await request(testApp)
       .put("/api/customer-rfq/purchase-price")
-      .send({ poItemId: 90, rfqItemId: null, ...payload });
+      .send({ poItemId: 90, rfqItemId: 10, ...payload });
 
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({
-      error: "السعر مقفول لأنه مسجل على أمر شراء مورد",
+      error: "السعر مقفول لأنه وارد في أمر الشراء المعروض",
       poPrice: "125.50",
-      poNo: "SUP-PO-55",
+      poNo: "CUST-PO-55",
     });
     expect(dbMock.insert).not.toHaveBeenCalled();
     expect(dbMock.update).not.toHaveBeenCalled();
     expect(dbMock.delete).not.toHaveBeenCalled();
     expect(auditInserts).toHaveLength(0);
+  });
+
+  it("rejects an omitted PO item id when the displayed RFQ row has a priced PO", async () => {
+    sheetRows = [
+      {
+        rfqItemId: 10,
+        lineItem: "A1",
+        partNo: "P-100",
+        description: "Widget",
+        uom: "pc",
+        customerRfqId: 7,
+        customerRfqNo: "CUST-001",
+        poItemId: 90,
+        poNo: "CUST-PO-55",
+        poUnitPrice: "125.50",
+      },
+    ];
+
+    const res = await request(testApp)
+      .put("/api/customer-rfq/purchase-price")
+      .send({ rfqItemId: 10, poItemId: null, price: 99 });
+
+    expect(res.status).toBe(409);
+    expect(res.body.poPrice).toBe("125.50");
+    expect(dbMock.insert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a row with no PO", { rfqItemId: 11, poItemId: null, poNo: null, poUnitPrice: null }],
+    [
+      "a PO row without a price",
+      { rfqItemId: 12, poItemId: 92, poNo: "CUST-PO-56", poUnitPrice: null },
+    ],
+  ])("allows a manual price on %s", async (_label, poFields) => {
+    sheetRows = [
+      {
+        lineItem: "A1",
+        partNo: "P-100",
+        description: "Widget",
+        uom: "pc",
+        rfqQty: "5",
+        customerRfqId: 7,
+        customerRfqNo: "CUST-001",
+        ...poFields,
+      },
+    ];
+
+    const res = await request(testApp)
+      .put("/api/customer-rfq/purchase-price")
+      .send({ rfqItemId: poFields.rfqItemId, poItemId: poFields.poItemId, price: 77 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.purchasePrice).toBe("77");
+    expect(dbMock.insert).toHaveBeenCalled();
   });
 });
 

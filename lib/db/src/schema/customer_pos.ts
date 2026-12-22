@@ -93,18 +93,17 @@ export type CustomerPoItem = typeof customerPoItemsTable.$inferSelect;
 
 /**
  * سعر الشراء اليدوي — a purchase price a person typed on the items sheet
- * (`/items` → «سجل البنود والطلبات») for a line that has no supplier purchase
- * order yet.
+ * (`/items` → «سجل البنود والطلبات») for a line whose displayed customer PO
+ * has no unit price (or the row has no PO).
  *
- * The price the sheet shows normally comes from the supplier's own purchase
- * order (`purchase_order_items.reference_price`). This table holds ONLY the
- * manual exception, keyed by the exact sheet row: the customer RFQ line, plus
- * the customer PO line when the row has one (a PO line that could not be
- * matched to an RFQ item is a row of its own, so it is keyed by its PO line
- * alone).
+ * The price the sheet shows normally comes from the displayed customer PO
+ * (`customer_po_items.unit_price`). This table holds ONLY the manual exception,
+ * keyed to the exact sheet row: the customer RFQ line, plus the customer PO line
+ * when the row has one (a PO line that could not be matched to an RFQ item is a
+ * row of its own, so it is keyed by its PO line alone).
  *
- * A manual price never replaces a supplier-PO price silently — the API refuses
- * the write unless the caller explicitly confirms (`force`).
+ * A manual price never replaces a customer-PO price silently — the API refuses
+ * the write for a row whose visible PO already carries a unit price.
  *
  * DDL lives in init-db.ts: two PARTIAL unique indexes keep one manual price per
  * row, because NULLs are distinct in a unique index and a plain UNIQUE would let
@@ -120,7 +119,7 @@ export const purchasePriceOverridesTable = pgTable("purchase_price_overrides", {
   }),
   price: numeric("price", { precision: 15, scale: 4 }).notNull(),
   // Who typed it and when — shown in the cell's tooltip so a hand-entered price
-  // is never mistaken for one that came from a supplier order.
+  // is never mistaken for one that came from a PO.
   enteredBy: integer("entered_by"),
   enteredByName: text("entered_by_name"),
   enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
