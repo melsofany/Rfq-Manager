@@ -82,6 +82,7 @@ const tables = {
     customerPoItemId: "customerPoItemId",
     finalActualCost: "finalActualCost",
     referencePrice: "referencePrice",
+    taxIncluded: "taxIncluded",
   },
   // The sheet's «سعر الشراء» column names the supplier on the purchase order.
   suppliersTable: { _: "suppliers", id: "id", name: "name" },
@@ -2896,6 +2897,61 @@ describe("GET /api/customer-rfq/sheet-view — سعر الشراء comes from th
     expect(Number(res.body.rows[0].purchasePrice)).toBe(300);
     expect(res.body.rows[0].purchasePricePoNo).toBe("SUP-PO-70");
     expect(res.body.rows[0].purchasePricePoCount).toBe(1);
+  });
+
+  it("shows a VAT-inclusive supplier PO price net of VAT (the system rate)", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    // 1,140 شامل ضريبة 14% ⇒ 1,000 صافي.
+    supplierPoRows = [supplierPoLine({ referencePrice: "1140.0000", taxIncluded: true })];
+    manualPurchasePriceRows = [];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(1000);
+    expect(res.body.rows[0].purchasePriceVatIncluded).toBe(true);
+    // The customer PO price is already net and is never touched by this.
+    expect(Number(res.body.rows[0].poUnitPrice)).toBe(125.5);
+  });
+
+  it("leaves a VAT-exclusive supplier PO price untouched", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    supplierPoRows = [supplierPoLine({ referencePrice: "1140.0000", taxIncluded: false })];
+    manualPurchasePriceRows = [];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(1140);
+    expect(res.body.rows[0].purchasePriceVatIncluded).toBe(false);
+  });
+
+  it("facets and filters on the shown سعر الشراء like every other column", async () => {
+    sheetRows = [
+      { ...customerPoRow },
+      { ...customerPoRow, rfqItemId: 11, lineItem: "A2", poItemId: 91, poNo: "CUST-PO-56" },
+    ];
+    supplierPoRows = [
+      supplierPoLine({ poItemId: 90, referencePrice: "300.0000" }),
+      supplierPoLine({ poItemId: 91, lineId: 502, referencePrice: "1998.5000" }),
+    ];
+    manualPurchasePriceRows = [];
+
+    const facets = await request(testApp).get(
+      "/api/customer-rfq/sheet-view/facets?column=purchasePrice",
+    );
+    expect(facets.status).toBe(200);
+    expect(facets.body.column).toBe("purchasePrice");
+    const values = facets.body.values.map((v: any) => v.value).sort();
+    expect(values).toEqual(["1998.5", "300"]);
+
+    const include = encodeURIComponent(JSON.stringify(["1998.5"]));
+    const filtered = await request(testApp).get(
+      `/api/customer-rfq/sheet-view?purchasePriceInclude=${include}`,
+    );
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.total).toBe(1);
+    expect(filtered.body.rows[0].lineItem).toBe("A2");
   });
 });
 
