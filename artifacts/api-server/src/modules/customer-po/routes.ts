@@ -110,13 +110,7 @@ async function resolveRfqNos(
 //                     customer); resolvedPct = 100.
 export interface CustomerPoFulfillmentStatus {
   stage:
-    | "draft"
-    | "sent"
-    | "po_issued"
-    | "ready_to_deliver"
-    | "delivered"
-    | "fulfilled"
-    | "cancelled";
+    "draft" | "sent" | "po_issued" | "ready_to_deliver" | "delivered" | "fulfilled" | "cancelled";
   label: string;
   poIssued: boolean;
   totalItems: number;
