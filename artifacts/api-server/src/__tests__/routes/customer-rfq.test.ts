@@ -1947,7 +1947,9 @@ describe("DELETE /api/customer-rfq/:id", () => {
     expect(po.action).not.toContain("ألغِ بنوده");
 
     // A supplier RFQ likewise.
-    expect(blockers.find((b) => b.code === "supplier_rfq")!.action).toContain("طلب التسعير المُرسل");
+    expect(blockers.find((b) => b.code === "supplier_rfq")!.action).toContain(
+      "طلب التسعير المُرسل",
+    );
 
     // The old blanket instruction must be gone from the refusal entirely.
     expect(res.body.error).not.toContain("ألغِ بنوده");
