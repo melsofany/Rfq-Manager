@@ -648,18 +648,13 @@ function FilterHeader({
 }
 
 // ─── سعر الشراء (purchase price) cell ─────────────────────────────────────────
-// The number normally comes from the supplier's purchase order for the line.
-// When the line has no supplier order yet, someone holding `items:purchase-price`
-// types the price straight into the cell; the cell then says «يدوي» so a
-// hand-entered number is never mistaken for one that came off a PO. Writing a
-// hand price on top of a PO price asks first: the API refuses it (409) until the
-// person confirms.
+// A supplier-PO price is always read-only. When a line has no PO price, someone
+// holding `items:purchase-price` may type a manual price into the cell.
 function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit: boolean }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
-  const [needsConfirm, setNeedsConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const price = row.purchasePrice ?? null;
@@ -669,12 +664,11 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
 
   const startEdit = () => {
     setValue(price ?? "");
-    setNeedsConfirm(false);
     setError(null);
     setEditing(true);
   };
 
-  const save = async (force: boolean, raw?: string) => {
+  const save = async (raw?: string) => {
     const text = (raw ?? value).trim();
     if (text !== "" && !Number.isFinite(Number(text))) {
       setError("سعر غير صالح");
@@ -691,15 +685,8 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
           rfqItemId: row.rfqItemId ?? null,
           poItemId: row.poItemId ?? null,
           price: text === "" ? null : Number(text),
-          force,
         }),
       });
-      if (res.status === 409) {
-        // The line already has a supplier-PO price — ask before replacing it.
-        setNeedsConfirm(true);
-        setSaving(false);
-        return;
-      }
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(body?.error ?? "تعذّر حفظ السعر");
@@ -708,7 +695,6 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
       }
       await queryClient.invalidateQueries({ queryKey: ["sheet-view"] });
       setEditing(false);
-      setNeedsConfirm(false);
       setSaving(false);
     } catch {
       setError("تعذّر حفظ السعر");
@@ -716,7 +702,7 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
     }
   };
 
-  if (editing) {
+  if (editing && poPrice == null) {
     return (
       <div className="flex flex-col gap-0.5">
         <div className="flex items-center gap-1">
@@ -729,7 +715,7 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void save(needsConfirm);
+              if (e.key === "Enter") void save();
               if (e.key === "Escape") setEditing(false);
             }}
             className="h-6 w-20 rounded border border-border bg-background px-1 text-xs"
@@ -737,16 +723,16 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
           />
           <button
             type="button"
-            onClick={() => void save(needsConfirm)}
+            onClick={() => void save()}
             disabled={saving}
             className="text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
           >
-            {saving ? "…" : needsConfirm ? "تأكيد" : "حفظ"}
+            {saving ? "…" : "حفظ"}
           </button>
           {manual != null && (
             <button
               type="button"
-              onClick={() => void save(false, "")}
+              onClick={() => void save("")}
               disabled={saving}
               className="text-[11px] text-destructive hover:underline disabled:opacity-50"
               title="امسح السعر اليدوي ورجّع سعر أمر الشراء"
@@ -762,12 +748,6 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
             إلغاء
           </button>
         </div>
-        {needsConfirm && (
-          <span className="text-[10px] leading-snug text-amber-700 dark:text-amber-400">
-            السعر ده جاي من أمر شراء {row.purchasePricePoNo ?? "مورد"}. لو كتبت سعر بإيدك هيظهر فوقه
-            — اضغط «تأكيد».
-          </span>
-        )}
         {error && <span className="text-[10px] text-red-600 dark:text-red-400">{error}</span>}
       </div>
     );
@@ -821,7 +801,7 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
         >
           {source === "manual" ? "يدوي" : "أمر شراء"}
         </span>
-        {canEdit && (
+        {canEdit && poPrice == null && (
           <button
             type="button"
             onClick={startEdit}

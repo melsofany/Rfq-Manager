@@ -1285,7 +1285,7 @@ interface SheetRow {
   purchasePriceSupplierName?: string | null;
   /** How many supplier PO lines priced this line — 2+ means «الأحدث» was used. */
   purchasePricePoCount?: number;
-  /** The supplier-PO price even when a hand entry currently overrides it. */
+  /** The supplier-PO price, if one exists; it takes display precedence. */
   poPurchasePrice?: string | null;
   /** The hand-entered price itself (null = none), so the cell can clear it. */
   manualPurchasePrice?: string | null;
@@ -1744,8 +1744,8 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       highlightNote: po?.highlightNote ?? null,
       poFinalActualCost: cost?.finalActualCost ?? null,
       poReferencePrice: cost?.referencePrice ?? null,
-      purchasePrice: manual?.price ?? poPrice?.price ?? null,
-      purchasePriceSource: manual ? "manual" : poPrice ? "po" : null,
+      purchasePrice: poPrice?.price ?? manual?.price ?? null,
+      purchasePriceSource: poPrice ? "po" : manual ? "manual" : null,
       purchasePricePoNo: poPrice?.poNo ?? null,
       purchasePricePoDate: poPrice?.poDate ?? null,
       purchasePriceSupplierName: poPrice?.supplierName ?? null,
@@ -1884,8 +1884,8 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       highlightNote: p.highlightNote,
       poFinalActualCost: cost?.finalActualCost ?? null,
       poReferencePrice: cost?.referencePrice ?? null,
-      purchasePrice: manual?.price ?? poPrice?.price ?? null,
-      purchasePriceSource: manual ? "manual" : poPrice ? "po" : null,
+      purchasePrice: poPrice?.price ?? manual?.price ?? null,
+      purchasePriceSource: poPrice ? "po" : manual ? "manual" : null,
       purchasePricePoNo: poPrice?.poNo ?? null,
       purchasePricePoDate: poPrice?.poDate ?? null,
       purchasePriceSupplierName: poPrice?.supplierName ?? null,
@@ -2092,16 +2092,13 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
 // `purchase_price_overrides` and marked «يدوي» in the sheet so nobody mistakes it
 // for a number that came off a PO.
 //
-// A price that DID come from a supplier PO is never replaced silently: without
-// `force: true` the request is refused with 409 plus the PO price and number, so
-// the screen can ask the person first. `price: null` removes the hand entry and
-// the cell falls back to the supplier-PO price.
+// A supplier-PO price locks the row completely. Reject every write, including a
+// request to clear an older manual entry, so existing stored entries are preserved.
 router.put("/customer-rfq/purchase-price", async (req, res): Promise<void> => {
   const body = (req.body ?? {}) as {
     rfqItemId?: number | string | null;
     poItemId?: number | string | null;
     price?: number | string | null;
-    force?: boolean;
   };
 
   const toId = (v: number | string | null | undefined): number | null => {
@@ -2181,9 +2178,9 @@ router.put("/customer-rfq/purchase-price", async (req, res): Promise<void> => {
     }
   }
 
-  if (!clearing && poPrice && body.force !== true) {
+  if (poPrice) {
     res.status(409).json({
-      error: "السعر ده جاي من أمر شراء مورد — أكّد إنك عايز تكتب سعر بإيدك فوقه",
+      error: "السعر مقفول لأنه مسجل على أمر شراء مورد",
       poPrice: poPrice.price,
       poNo: poPrice.poNo,
     });
@@ -2252,7 +2249,7 @@ router.put("/customer-rfq/purchase-price", async (req, res): Promise<void> => {
     employeeId,
     description: clearing
       ? `Cleared the hand-entered purchase price on sheet row (rfq item ${rfqItemId ?? "-"}, PO item ${poItemId ?? "-"})`
-      : `Entered purchase price ${price} by hand on sheet row (rfq item ${rfqItemId ?? "-"}, PO item ${poItemId ?? "-"})${poPrice ? ` over supplier PO price ${poPrice.price} (${poPrice.poNo})` : ""}`,
+      : `Entered purchase price ${price} by hand on sheet row (rfq item ${rfqItemId ?? "-"}, PO item ${poItemId ?? "-"})`,
     ipAddress: req.ip,
     userAgent: req.get("user-agent"),
   });
@@ -2261,8 +2258,8 @@ router.put("/customer-rfq/purchase-price", async (req, res): Promise<void> => {
     ok: true,
     rfqItemId,
     poItemId,
-    purchasePrice: clearing ? (poPrice?.price ?? null) : String(price),
-    purchasePriceSource: clearing ? (poPrice ? "po" : null) : "manual",
+    purchasePrice: clearing ? null : String(price),
+    purchasePriceSource: clearing ? null : "manual",
   });
 });
 
