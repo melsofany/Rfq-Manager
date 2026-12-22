@@ -382,11 +382,11 @@ export default function CustomerPoDetailPage() {
   // The cancelled fields are part of the API response but not of the generated
   // CustomerPo type yet, so read them through a narrow view of the same object
   // instead of widening the generated client by hand.
-  const cancelInfo: {
+  const cancelInfo = po as unknown as {
     cancelledAt?: string | null;
     cancelledByName?: string | null;
     cancelReason?: string | null;
-  } = po;
+  };
 
   const grandTotalStr = (() => {
     const sum = (po.items ?? []).reduce(
