@@ -559,22 +559,6 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       const T_ROW_H = 20;
       y += 4;
 
-      // Say it on the document itself: the printed prices are net.
-      ensureSpace(14);
-      doc
-        .font("Amiri")
-        .fontSize(7.5)
-        .fillColor("#8899aa")
-        .text(
-          rtl(
-            "الأسعار المعروضة بدون ضريبة القيمة المضافة — تُضاف الضريبة على البنود المعلَّمة فقط",
-          ),
-          M,
-          y,
-          { width: CW, align: "left", lineBreak: false },
-        );
-      y += 14;
-
       type TotalRow = { label: string; value: string; bold?: boolean; highlight?: boolean };
       const totalRows: TotalRow[] = [];
 
@@ -593,6 +577,24 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       });
 
       ensureSpace(totalRows.length * T_ROW_H + 8);
+
+      // Say it on the document itself: the printed prices are net. It shares the
+      // totals band's first line, to the right of the block, so it costs the page
+      // no height — a line of its own pushed the receiver box onto a second,
+      // otherwise empty page.
+      doc
+        .font("Amiri")
+        .fontSize(7.5)
+        .fillColor("#8899aa")
+        .text(
+          rtl(
+            "الأسعار المعروضة بدون ضريبة القيمة المضافة — تُضاف الضريبة على البنود المعلَّمة فقط",
+          ),
+          TOTALS_X + TOTALS_W + 10,
+          y + 6,
+          { width: CW - TOTALS_W - 20, align: "right", lineBreak: false },
+        );
+
       for (const row of totalRows) {
         const bg = row.highlight ? BLUE : row.bold ? LGREY : "#ffffff";
         const fg = row.highlight ? "#ffffff" : row.bold ? BLUE : "#333333";
