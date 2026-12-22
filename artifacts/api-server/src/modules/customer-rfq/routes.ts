@@ -2258,8 +2258,8 @@ router.put("/customer-rfq/purchase-price", async (req, res): Promise<void> => {
     ok: true,
     rfqItemId,
     poItemId,
-    purchasePrice: clearing ? (poPrice?.price ?? null) : String(price),
-    purchasePriceSource: clearing ? (poPrice ? "po" : null) : "manual",
+    purchasePrice: clearing ? null : String(price),
+    purchasePriceSource: clearing ? null : "manual",
   });
 });
 
