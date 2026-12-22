@@ -1,6 +1,101 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// ── drizzle-orm sentinels ───────────────────────────────────────────────────
+// ── The database handle, hoisted ────────────────────────────────────────────
+// `vi.mock` is hoisted above every import, so the mock (and the rows it serves)
+// must be created inside `vi.hoisted` — a plain top-level `const` is still in
+// its temporal dead zone when the factory runs.
+const h = vi.hoisted(() => {
+  const auditLogTable = { _: "auditLog", id: "id" };
+  const customerRfqItemsTable = {
+    _: "customerRfqItems",
+    id: "id",
+    customerRfqId: "customerRfqId",
+    lineItem: "lineItem",
+    partNo: "partNo",
+    description: "description",
+    itemMasterId: "itemMasterId",
+    isCancelled: "isCancelled",
+  };
+  const customerRfqsTable = {
+    _: "customerRfqs",
+    id: "id",
+    customerId: "customerId",
+    customerName: "customerName",
+  };
+  const itemMasterTable = {
+    _: "itemMaster",
+    id: "id",
+    displayDescription: "displayDescription",
+    normalizedDescription: "normalizedDescription",
+  };
+
+  const state = {
+    rfqRows: [] as any[],
+    itemRows: [] as any[],
+    masterRows: [] as any[],
+    itemUpdates: [] as Array<{ vals: any; id: number }>,
+    masterUpdates: [] as Array<{ vals: any; id: number }>,
+    audits: [] as any[],
+  };
+
+  function thenable(value: any): any {
+    const p = Promise.resolve(value);
+    return { then: p.then.bind(p), catch: p.catch.bind(p) };
+  }
+
+  /** A select chain: every method returns itself and awaiting it yields `rows`. */
+  function chain(rows: any[]): any {
+    const self: any = thenable(rows);
+    self.from = () => self;
+    self.innerJoin = () => self;
+    self.where = () => self;
+    self.limit = () => self;
+    return self;
+  }
+
+  const dbMock: any = {
+    select: () => ({
+      from: (table: any) => {
+        if (table === customerRfqsTable) return chain(state.rfqRows);
+        if (table === itemMasterTable) return chain(state.masterRows);
+        return chain(state.itemRows);
+      },
+    }),
+    update: (table: any) => ({
+      set: (vals: any) => ({
+        where: (cond: any) => {
+          const id = cond?.right;
+          if (table === customerRfqItemsTable) {
+            state.itemUpdates.push({ vals, id });
+            const row = state.itemRows.find((r) => r.id === id);
+            if (row) Object.assign(row, vals);
+          } else if (table === itemMasterTable) {
+            state.masterUpdates.push({ vals, id });
+            const row = state.masterRows.find((r) => r.id === id);
+            if (row) Object.assign(row, vals);
+          }
+          return thenable(undefined);
+        },
+      }),
+    }),
+    insert: () => ({
+      values: (vals: any) => {
+        state.audits.push(vals);
+        return thenable(undefined);
+      },
+    }),
+  };
+
+  return {
+    auditLogTable,
+    customerRfqItemsTable,
+    customerRfqsTable,
+    itemMasterTable,
+    dbMock,
+    state,
+  };
+});
+
 vi.mock("drizzle-orm", () => ({
   eq: (left: any, right: any) => ({ __op: "eq", left, right }),
   ne: (left: any, right: any) => ({ __op: "ne", left, right }),
@@ -12,91 +107,12 @@ vi.mock("drizzle-orm", () => ({
   }),
 }));
 
-const auditLogTable = { _: "auditLog", id: "id" };
-const customerRfqItemsTable = {
-  _: "customerRfqItems",
-  id: "id",
-  customerRfqId: "customerRfqId",
-  lineItem: "lineItem",
-  partNo: "partNo",
-  description: "description",
-  itemMasterId: "itemMasterId",
-  isCancelled: "isCancelled",
-};
-const customerRfqsTable = {
-  _: "customerRfqs",
-  id: "id",
-  customerId: "customerId",
-  customerName: "customerName",
-};
-const itemMasterTable = {
-  _: "itemMaster",
-  id: "id",
-  displayDescription: "displayDescription",
-  normalizedDescription: "normalizedDescription",
-};
-
-let rfqRows: any[] = [];
-let itemRows: any[] = [];
-let masterRows: any[] = [];
-const itemUpdates: Array<{ vals: any; id: number }> = [];
-const masterUpdates: Array<{ vals: any; id: number }> = [];
-const audits: any[] = [];
-
-function thenable(value: any): any {
-  const p = Promise.resolve(value);
-  return { then: p.then.bind(p), catch: p.catch.bind(p) };
-}
-
-/** A select chain: every method returns itself and awaiting it yields `rows`. */
-function chain(rows: any[]): any {
-  const self: any = thenable(rows);
-  self.from = () => self;
-  self.innerJoin = () => self;
-  self.where = () => self;
-  self.limit = () => self;
-  return self;
-}
-
-const dbMock: any = {
-  select: vi.fn(() => ({
-    from: (table: any) => {
-      if (table === customerRfqsTable) return chain(rfqRows);
-      if (table === itemMasterTable) return chain(masterRows);
-      return chain(itemRows);
-    },
-  })),
-  update: vi.fn((table: any) => ({
-    set: (vals: any) => ({
-      where: (cond: any) => {
-        const id = cond?.right;
-        if (table === customerRfqItemsTable) {
-          itemUpdates.push({ vals, id });
-          const row = itemRows.find((r) => r.id === id);
-          if (row) Object.assign(row, vals);
-        } else if (table === itemMasterTable) {
-          masterUpdates.push({ vals, id });
-          const row = masterRows.find((r) => r.id === id);
-          if (row) Object.assign(row, vals);
-        }
-        return thenable(undefined);
-      },
-    }),
-  })),
-  insert: vi.fn(() => ({
-    values: (vals: any) => {
-      audits.push(vals);
-      return thenable(undefined);
-    },
-  })),
-};
-
 vi.mock("@workspace/db", () => ({
-  db: dbMock,
-  auditLogTable,
-  customerRfqItemsTable,
-  customerRfqsTable,
-  itemMasterTable,
+  db: h.dbMock,
+  auditLogTable: h.auditLogTable,
+  customerRfqItemsTable: h.customerRfqItemsTable,
+  customerRfqsTable: h.customerRfqsTable,
+  itemMasterTable: h.itemMasterTable,
 }));
 
 vi.mock("../../shared/logger", () => ({
@@ -111,15 +127,15 @@ import {
 } from "../../modules/rfq/identity-propagation";
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  itemUpdates.length = 0;
-  masterUpdates.length = 0;
-  audits.length = 0;
-  rfqRows = [{ customerId: 1, customerName: "EDC" }];
-  masterRows = [
+  const s = h.state;
+  s.itemUpdates.length = 0;
+  s.masterUpdates.length = 0;
+  s.audits.length = 0;
+  s.rfqRows = [{ customerId: 1, customerName: "EDC" }];
+  s.masterRows = [
     { id: 20859, displayDescription: "MEGAPHONE, OLD", normalizedDescription: "megaphone old" },
   ];
-  itemRows = [
+  s.itemRows = [
     // The line being edited.
     {
       id: 23826,
@@ -195,7 +211,11 @@ describe("findIdentitySiblings", () => {
   });
 
   it("never treats a line without a number as an identity", async () => {
-    const siblings = await findIdentitySiblings({ id: 23826, customerRfqId: 5922, lineItem: null });
+    const siblings = await findIdentitySiblings({
+      id: 23826,
+      customerRfqId: 5922,
+      lineItem: null,
+    });
     expect(siblings).toEqual([]);
   });
 });
@@ -208,10 +228,10 @@ describe("relinkIdentitySiblings", () => {
       716,
     );
     expect(changed).toEqual([20511]);
-    expect(itemUpdates).toEqual([{ id: 20511, vals: { itemMasterId: 20859 } }]);
-    expect(audits).toHaveLength(1);
-    expect(audits[0].action).toBe("customer_rfq.item_code_propagated");
-    expect(audits[0].employeeId).toBe(716);
+    expect(h.state.itemUpdates).toEqual([{ id: 20511, vals: { itemMasterId: 20859 } }]);
+    expect(h.state.audits).toHaveLength(1);
+    expect(h.state.audits[0].action).toBe("customer_rfq.item_code_propagated");
+    expect(h.state.audits[0].employeeId).toBe(716);
   });
 });
 
@@ -229,11 +249,11 @@ describe("propagateDescriptionToIdentity", () => {
       716,
     );
     expect(changed).toEqual([20511]);
-    expect(itemUpdates).toEqual([{ id: 20511, vals: { description: "MEGAPHONE, NEW" } }]);
-    expect(masterUpdates[0]).toMatchObject({
+    expect(h.state.itemUpdates).toEqual([{ id: 20511, vals: { description: "MEGAPHONE, NEW" } }]);
+    expect(h.state.masterUpdates[0]).toMatchObject({
       id: 20859,
       vals: { displayDescription: "MEGAPHONE, NEW" },
     });
-    expect(audits[0].action).toBe("customer_rfq.description_propagated");
+    expect(h.state.audits[0].action).toBe("customer_rfq.description_propagated");
   });
 });
