@@ -67,9 +67,18 @@ export default function NewSupplierPage() {
         navigate(`/suppliers/${supplier.id}`);
       },
       onError: (err: unknown) => {
-        const data = (err as { response?: { data?: { error?: string; field?: string } } })?.response
+        // The generated client throws ApiError, whose parsed body is `err.data`;
+        // `err.response` is the raw Response, so the Axios-shaped read that used to
+        // be here always came back empty and every refusal rendered as the generic
+        // English fallback. The server's own Arabic reason — the number is not on
+        // WhatsApp, the category is a parent, the email is taken — never reached the
+        // operator.
+        const data = (err as { data?: { error?: string; field?: string; whatsapp?: string } })
           ?.data;
         const msg = data?.error;
+        // The create re-reads the number's welcome row, so it can refuse a number
+        // the form had just accepted: say so beside the field, not only in the banner.
+        if (data?.whatsapp === "not_on_whatsapp") setWaState("not_on_whatsapp");
         // A number the provider says is not on WhatsApp belongs beside the field.
         if (data?.field === "phone" || data?.field === "phone2") {
           if (data.field === "phone") {
