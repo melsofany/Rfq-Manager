@@ -205,12 +205,18 @@ export default function CustomerDeliveriesPage() {
                 </div>
                 <span
                   className={`inline-block px-2 py-0.5 rounded text-[10px] font-medium ${
-                    po.status === "sent"
-                      ? "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400"
-                      : "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400"
+                    po.status === "cancelled"
+                      ? "bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-400"
+                      : po.status === "sent"
+                        ? "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400"
+                        : "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400"
                   }`}
                 >
-                  {po.status === "sent" ? "تم الإرسال" : "مسودة"}
+                  {po.status === "cancelled"
+                    ? "ملغي"
+                    : po.status === "sent"
+                      ? "تم الإرسال"
+                      : "مسودة"}
                 </span>
                 {expandedPo === po.id && (
                   <Button
