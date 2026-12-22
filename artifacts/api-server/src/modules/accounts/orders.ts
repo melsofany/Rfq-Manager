@@ -33,7 +33,7 @@ import {
   supplierInvoicesTable,
   poItemChargesTable,
 } from "@workspace/db";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, ne } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { round2, netOfTax } from "./tax";
 import { num, numOr as toNum, trimNum as fmt, loadTaxSettings } from "./helpers";
@@ -92,9 +92,12 @@ router.get("/accounts/collected-orders", requireAuth, async (_req, res): Promise
   const vatRate = settings.vatRate;
 
   // ── Customer orders ───────────────────────────────────────────────────────
+  // Cancelled customer POs are not invoiceable orders: they are excluded here so
+  // nobody issues an invoice against an order the customer withdrew.
   const customerPos = await db
     .select()
     .from(customerPosTable)
+    .where(ne(customerPosTable.status, "cancelled"))
     .orderBy(desc(customerPosTable.createdAt));
   const customerItems = await db.select().from(customerPoItemsTable);
   const postedSales = await db
