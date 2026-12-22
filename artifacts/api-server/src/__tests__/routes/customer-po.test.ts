@@ -123,7 +123,9 @@ const tables = {
 let listRows: any[]; // GET /customer-po list rows: { po: {...} }
 let listWhereCond: any; // the WHERE the list route built (proves SQL-side filtering)
 let countRows: any[]; // item-count aggregate: { customerPoId, cnt }
-let countRow: { maxNo: string | null }; // generateInternalPoNo: { maxNo }
+let countRow: { maxNo: string | null }; // legacy MAX probe (no longer used by numbering)
+// What the permanent counter (document_number_sequences) answers next.
+let counterValue: number;
 let insertedPo: any; // base row returned by insert().returning()
 let detailRow: any | null; // the customer PO itself (bare select)
 let detailItems: any[]; // customer_po_items for a PO
@@ -362,7 +364,11 @@ const dbMock: any = {
   })),
   // POST now runs in a transaction; the tx is the same mock handle.
   transaction: vi.fn(async (fn: any) => fn(dbMock)),
-  execute: vi.fn(async () => ({ rows: [{ ts: "2026-01-01T00:00:00.000Z" }] })),
+  // `execute` carries the permanent counter's last_value (numbering) and a
+  // timestamp for the advisory-lock probes.
+  execute: vi.fn(async () => ({
+    rows: [{ ts: "2026-01-01T00:00:00.000Z", last_value: counterValue++ }],
+  })),
 };
 
 vi.mock("@workspace/db", () => ({ ...tables, db: dbMock }));
@@ -387,6 +393,7 @@ beforeEach(() => {
   listWhereCond = undefined;
   countRows = [];
   countRow = { maxNo: null };
+  counterValue = 497;
   duplicatePoRows = [];
   insertedPo = {
     id: 7,
@@ -1291,5 +1298,35 @@ describe("Cancelling a customer PO (ملغي)", () => {
     detailRow = { ...insertedPo };
     const res = await request(testApp).post("/api/customer-po/7/reopen").send({});
     expect(res.status).toBe(409);
+  });
+});
+
+describe("customer PO numbering", () => {
+  const createDraft = (poNo: string) =>
+    request(testApp)
+      .post("/api/customer-po")
+      .send({
+        customerPoNo: poNo,
+        customerName: "Acme",
+        items: [{ partNo: "P1", qty: 1, unitPrice: 1 }],
+      });
+
+  it("never reissues the number of a deleted draft", async () => {
+    // Live bug (2026-12-22): CPO-2026-000496 belonged to the deleted P26E20855
+    // record and was handed to P26E20844 the same day. The number must come
+    // from the permanent counter, so deleting the newest record frees nothing.
+    const first = await createDraft("PO-DEL-1");
+    expect(first.status).toBe(201);
+    const firstNo = first.body.internalPoNo as string;
+
+    detailRow = { ...insertedPo, id: 7, internalPoNo: firstNo, status: "draft" };
+    const del = await request(testApp).delete("/api/customer-po/7");
+    expect(del.status).toBe(204);
+
+    const second = await createDraft("PO-DEL-2");
+    expect(second.status).toBe(201);
+    const secondNo = second.body.internalPoNo as string;
+    expect(secondNo).not.toBe(firstNo);
+    expect(Number(secondNo.slice(-6))).toBeGreaterThan(Number(firstNo.slice(-6)));
   });
 });

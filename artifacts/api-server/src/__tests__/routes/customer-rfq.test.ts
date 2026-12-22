@@ -157,6 +157,8 @@ let countRows: any[];
 let countRow: { cnt: number };
 // Row returned by generateInternalNo's MAX lookup: { maxNo: string | null }.
 let maxNoRow: { maxNo: string | null };
+// What the permanent counter (document_number_sequences) answers next.
+let counterValue: number;
 // Rows returned by the customer-RFQ-number uniqueness probe (assertRfqNoIsUnique):
 // each is { id: number } and a non-empty result marks the number as taken.
 let existingIdRows: any[];
@@ -872,7 +874,10 @@ const dbMock: any = {
   })),
   // The footprint probe is one raw EXISTS query, so it is keyed on `execute`
   // rather than a table. Defaults to "no footprint" (deletable).
-  execute: vi.fn(async () => ({ rows: [footprintRow] })),
+  // Two raw queries share `execute`: the delete footprint probe (reads the
+  // boolean columns) and the number counter (reads last_value). One row carries
+  // both so neither caller sees an empty result.
+  execute: vi.fn(async () => ({ rows: [{ ...footprintRow, last_value: counterValue++ }] })),
   // The category editor runs its replace inside a transaction; hand the same
   // mock handle to the callback so its tx.delete/tx.insert are exercised. The
   // delete route uses it too, and `transactionError` lets a test inject a
@@ -943,6 +948,7 @@ beforeEach(() => {
   countRows = [];
   countRow = { cnt: 5 };
   maxNoRow = { maxNo: null };
+  counterValue = 43;
   existingIdRows = [];
   insertedRfq = {
     id: 42,
@@ -1121,9 +1127,11 @@ describe("POST /api/customer-rfq (create)", () => {
     expect(dbMock.insert).not.toHaveBeenCalled();
   });
 
-  it("generates a MAX-based internal number (survives deletions)", async () => {
+  it("takes the number from the permanent counter, not from MAX(existing)", async () => {
     const YEAR = new Date().getFullYear();
-    maxNoRow = { maxNo: `CRFQ-${YEAR}-000042` };
+    // No row carries 42 any more (the newest record was deleted) — the counter
+    // still answers 43, so the deleted number is never handed out again.
+    maxNoRow = { maxNo: null };
     const res = await request(testApp)
       .post("/api/customer-rfq")
       .send({ customerName: "Acme", customerRfqNo: "" });
