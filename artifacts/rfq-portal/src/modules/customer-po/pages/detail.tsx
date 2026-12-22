@@ -379,6 +379,15 @@ export default function CustomerPoDetailPage() {
     );
   }
 
+  // The cancelled fields are part of the API response but not of the generated
+  // CustomerPo type yet, so read them through a narrow view of the same object
+  // instead of widening the generated client by hand.
+  const cancelInfo: {
+    cancelledAt?: string | null;
+    cancelledByName?: string | null;
+    cancelReason?: string | null;
+  } = po;
+
   const grandTotalStr = (() => {
     const sum = (po.items ?? []).reduce(
       (acc, it) => acc + Number(formatLineTotal(it.qty, it.unitPrice) || 0),
@@ -446,14 +455,14 @@ export default function CustomerPoDetailPage() {
             <div className="space-y-0.5">
               <p className="font-medium">أمر الشراء ملغي، وكميات بنوده مصفّرة</p>
               <p className="text-xs">
-                {po.cancelledByName ? `ألغاه ${po.cancelledByName}` : "ملغي"}
-                {po.cancelledAt
-                  ? ` في ${new Date(po.cancelledAt).toLocaleString("ar-EG", {
+                {cancelInfo.cancelledByName ? `ألغاه ${cancelInfo.cancelledByName}` : "ملغي"}
+                {cancelInfo.cancelledAt
+                  ? ` في ${new Date(cancelInfo.cancelledAt).toLocaleString("ar-EG", {
                       dateStyle: "short",
                       timeStyle: "short",
                     })}`
                   : ""}
-                {po.cancelReason ? `، السبب: ${po.cancelReason}` : ""}
+                {cancelInfo.cancelReason ? `، السبب: ${cancelInfo.cancelReason}` : ""}
               </p>
             </div>
           </div>
