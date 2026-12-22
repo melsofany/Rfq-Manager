@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { DataTable } from "@/components/DataTable";
 import { CategoryPathCell } from "@/components/CategoryPath";
 import { useAuth } from "@/contexts/AuthContext";
+import { EmployeeKpiPanel } from "@/modules/reports/components/EmployeeKpiPanel";
 import { useDebounced } from "@/hooks/use-debounced";
 import { cn } from "@/lib/utils";
 import {
@@ -462,6 +463,13 @@ export default function WorkOrderPage() {
             .
           </p>
         </section>
+
+        {/* ── عدادات الفترة: البنود اللي جاتله / أسعار جابها / بقت أوامر شراء ── */}
+        {employee?.id != null && (
+          <div className="no-print">
+            <EmployeeKpiPanel employeeId={employee.id} title="عدادات الفترة" />
+          </div>
+        )}
 
         {/* ── Search + filters ────────────────────────────────────────── */}
         <section className="no-print rounded-lg border border-border bg-card p-3">
