@@ -4092,7 +4092,8 @@ export async function loadRfqFootprintDetailed(id: number): Promise<RfqFootprint
         // The ONLY reason an item action clears. Say so precisely: clearing the
         // assignment does NOT clear it — the frozen achievement is stamped at the
         // first customer PO and survives unassignment.
-        action: "ألغِ البنود المنجزة (إلغاء الإسناد وحده لا يكفي — الإنجاز مُثبَّت عند أول أمر شراء)",
+        action:
+          "ألغِ البنود المنجزة (إلغاء الإسناد وحده لا يكفي — الإنجاز مُثبَّت عند أول أمر شراء)",
       },
     ],
   ];
