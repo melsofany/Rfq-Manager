@@ -33,9 +33,11 @@ import { requirePermission } from "../../shared/permissions";
 import {
   approveItemMaster,
   normalizeItemDescription,
+  recodeItemMaster,
   searchTerms,
   searchUnspsc,
 } from "../rfq/item-master";
+import { relinkIdentitySiblings } from "../rfq/identity-propagation";
 
 const router: IRouter = Router();
 
@@ -297,16 +299,25 @@ router.patch(
           .update(customerRfqItemsTable)
           .set({ itemMasterId: master.id })
           .where(eq(customerRfqItemsTable.id, itemId));
+        // The same item in every other request follows the code — the operator's
+        // rule that a change on one line applies to the item everywhere.
+        const propagatedItemIds = await relinkIdentitySiblings(line, master.id, employeeId);
         await db.insert(auditLogTable).values({
           action: "customer_rfq.item_code_linked",
           entityType: "customer_rfq",
           entityId: line.customerRfqId,
           employeeId,
-          description: `Linked line ${itemId} to item ${master.code}`,
+          description: `Linked line ${itemId} to item ${master.code}${propagatedItemIds.length ? ` and propagated to ${propagatedItemIds.length} line(s) of the same item: ${propagatedItemIds.join(", ")}` : ""}`,
           ipAddress: req.ip,
           userAgent: req.get("user-agent"),
         });
-        res.json({ itemId, itemMasterId: master.id, itemCode: master.code, created: false });
+        res.json({
+          itemId,
+          itemMasterId: master.id,
+          itemCode: master.code,
+          created: false,
+          propagatedItemIds,
+        });
         return;
       }
 
@@ -322,6 +333,42 @@ router.patch(
         .where(eq(unspscCodeTable.code, unspsc));
       if (!ref) {
         res.status(400).json({ error: `الكود ${unspsc} غير موجود في دليل UNSPSC` });
+        return;
+      }
+
+      // ── Re-code the item this line already carries ───────────────────────
+      // The code belongs to the ITEM, not to the line, so a line that already
+      // has an active item is re-coded IN PLACE: every line of the same item
+      // follows at once, and no second item is created for the same description
+      // (the old behaviour left the other requests on the old code).
+      const linkedMaster = await loadMaster(line.itemMasterId);
+      if (linkedMaster && linkedMaster.status === "active" && linkedMaster.code) {
+        const recoded = await recodeItemMaster(linkedMaster.id, {
+          unspscCode: unspsc,
+          approvedBy: employeeId,
+        });
+        if (!recoded) {
+          res.status(400).json({ error: "تعذّر تعديل كود الصنف" });
+          return;
+        }
+        const propagatedItemIds = await relinkIdentitySiblings(line, linkedMaster.id, employeeId);
+        await db.insert(auditLogTable).values({
+          action: "customer_rfq.item_code_recoded",
+          entityType: "customer_rfq",
+          entityId: line.customerRfqId,
+          employeeId,
+          description: `Re-coded item ${linkedMaster.id} from line ${itemId}: ${recoded.previousCode} → ${recoded.code} (UNSPSC ${unspsc})${propagatedItemIds.length ? `; propagated to ${propagatedItemIds.length} line(s) of the same item: ${propagatedItemIds.join(", ")}` : ""}`,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        });
+        res.json({
+          itemId,
+          itemMasterId: linkedMaster.id,
+          itemCode: recoded.code,
+          created: false,
+          recodedFrom: recoded.previousCode,
+          propagatedItemIds,
+        });
         return;
       }
 
@@ -386,12 +433,13 @@ router.patch(
         .update(customerRfqItemsTable)
         .set({ itemMasterId: masterId })
         .where(eq(customerRfqItemsTable.id, itemId));
+      const propagatedItemIds = await relinkIdentitySiblings(line, masterId, employeeId);
       await db.insert(auditLogTable).values({
         action: "customer_rfq.item_code_created",
         entityType: "customer_rfq",
         entityId: line.customerRfqId,
         employeeId,
-        description: `Allocated item code ${approved.code} (UNSPSC ${unspsc}) for line ${itemId}`,
+        description: `Allocated item code ${approved.code} (UNSPSC ${unspsc}) for line ${itemId}${propagatedItemIds.length ? `; propagated to ${propagatedItemIds.length} line(s) of the same item: ${propagatedItemIds.join(", ")}` : ""}`,
         ipAddress: req.ip,
         userAgent: req.get("user-agent"),
       });
@@ -400,6 +448,7 @@ router.patch(
         itemMasterId: masterId,
         itemCode: approved.code,
         created: !existing,
+        propagatedItemIds,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
