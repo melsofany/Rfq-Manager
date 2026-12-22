@@ -719,6 +719,67 @@ export async function approveItemMaster(
   return { code };
 }
 
+/**
+ * Re-code an ALREADY ACTIVE item onto a different UNSPSC commodity.
+ *
+ * `approveItemMaster` is deliberately idempotent on an active row: it returns the
+ * existing code untouched, because approval must never re-allocate a code by
+ * accident. That left the catalogue with no way to correct a wrong commodity —
+ * the only exit the UI had was «create a new item», which produced a SECOND item
+ * for the same description and left the older requests on the old code.
+ *
+ * This is the explicit, operator-driven correction: it allocates the next suffix
+ * for the NEW commodity and rewrites the item's code in place, so every line
+ * linked to the item follows at once. The previous code is returned so the caller
+ * can audit «52161512.0026 → 52161533.0001». Codes are never reused: the sequence
+ * for the new commodity only moves forward.
+ */
+export async function recodeItemMaster(
+  itemMasterId: number,
+  opts: { unspscCode: string; approvedBy?: number | null },
+): Promise<{ code: string; previousCode: string | null } | null> {
+  const [master] = await db
+    .select({
+      id: itemMasterTable.id,
+      status: itemMasterTable.status,
+      code: itemMasterTable.code,
+      unspscCode: itemMasterTable.unspscCode,
+    })
+    .from(itemMasterTable)
+    .where(eq(itemMasterTable.id, itemMasterId));
+  if (!master) return null;
+  if (master.status !== "active" || !master.code) return null;
+
+  const unspsc = opts.unspscCode.trim();
+  const [ref] = await db
+    .select({ code: unspscCodeTable.code })
+    .from(unspscCodeTable)
+    .where(eq(unspscCodeTable.code, unspsc));
+  // Never store a code that is not in the codeset.
+  if (!ref) throw new Error(`UNSPSC code ${unspsc} is not in the codeset`);
+
+  // Same commodity: the item already carries the right classification.
+  if (master.unspscCode === unspsc) {
+    return { code: master.code, previousCode: master.code };
+  }
+
+  const [seqRow] = await db
+    .insert(unspscCodeSeqTable)
+    .values({ unspscCode: unspsc, lastSeq: ITEM_CODE_FORMAT.startAt })
+    .onConflictDoUpdate({
+      target: unspscCodeSeqTable.unspscCode,
+      set: { lastSeq: sql`${unspscCodeSeqTable.lastSeq} + 1` },
+    })
+    .returning({ lastSeq: unspscCodeSeqTable.lastSeq });
+
+  const code = formatItemCode(unspsc, Number(seqRow.lastSeq));
+  await db
+    .update(itemMasterTable)
+    .set({ code, unspscCode: unspsc, proposedUnspscCode: unspsc })
+    .where(eq(itemMasterTable.id, itemMasterId));
+  return { code, previousCode: master.code };
+}
+
 /** The review queue: everything waiting for a human, newest first. */
 export async function listPendingItems(limit = 100) {
   return db
