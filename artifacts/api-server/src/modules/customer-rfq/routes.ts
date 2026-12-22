@@ -55,6 +55,7 @@ import {
 } from "../rfq/customer-assignment";
 import { rememberClassification } from "../rfq/classification-memory";
 import { ensureItemMasterForRfqSafe } from "../rfq/item-master";
+import { propagateDescriptionToIdentity } from "../rfq/identity-propagation";
 import { approveCustomerItem } from "../rfq/customer-assignment";
 import { classifyItem, normalizeText } from "../rfq/classification";
 import { loadClassifierVocabulary } from "../rfq/keywords";
@@ -3717,6 +3718,7 @@ router.patch("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> =
     lineItem: string | null;
     description: string | null;
     unitPrice: string | null;
+    itemMasterId: number | null;
   }> | null = null;
   const loadCurrentDbItemsForPricing = async () => {
     if (currentDbItemsForPricing) return currentDbItemsForPricing;
@@ -3727,6 +3729,7 @@ router.patch("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> =
         lineItem: customerRfqItemsTable.lineItem,
         description: customerRfqItemsTable.description,
         unitPrice: customerRfqItemsTable.unitPrice,
+        itemMasterId: customerRfqItemsTable.itemMasterId,
       })
       .from(customerRfqItemsTable)
       .where(
@@ -3899,6 +3902,22 @@ router.patch("/customer-rfq/:id", requireAuth, async (req, res): Promise<void> =
           .update(customerRfqItemsTable)
           .set(fields)
           .where(eq(customerRfqItemsTable.id, existing.id));
+        // A description edit follows the same rule as a classification: the same
+        // item is described the same way in every request, old ones included.
+        // Best-effort — a propagation failure must never fail the save.
+        if ((existing.description ?? null) !== (fields.description ?? null)) {
+          await propagateDescriptionToIdentity(
+            {
+              id: existing.id,
+              customerRfqId: id,
+              lineItem: fields.lineItem ?? existing.lineItem,
+              description: existing.description,
+              itemMasterId: existing.itemMasterId,
+            },
+            fields.description,
+            req.session.employeeId ?? null,
+          ).catch(() => null);
+        }
       } else {
         toInsert.push({ customerRfqId: id, ...fields });
       }
