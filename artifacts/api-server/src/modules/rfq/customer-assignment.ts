@@ -25,7 +25,7 @@ import {
   itemCategoryKeywordsTable,
   itemMasterTable,
 } from "@workspace/db";
-import { eq, and, inArray, asc, desc, isNull, isNotNull, ne, sql } from "drizzle-orm";
+import { eq, and, inArray, asc, desc, isNull, isNotNull, sql } from "drizzle-orm";
 import {
   classifyItem,
   isFunctionalCategory,
@@ -60,6 +60,7 @@ import {
   freezeOnDelivery,
   lockItemRows,
 } from "./attribution";
+import { findIdentitySiblings } from "./identity-propagation";
 
 /** At most this many learned keywords are added per confirmed correction. */
 const LEARN_KEYWORD_LIMIT = 5;
@@ -1130,37 +1131,19 @@ export async function approveCustomerItem(params: {
     reviewStatus: "approved",
   });
 
+  // Every OTHER line of the same item (same customer + same line-item number)
+  // takes the approved category and owner too — the operator's rule that a
+  // change approved on one line applies to the same item in every request, old
+  // ones included. The key lives in `findIdentitySiblings` so approval, the item
+  // code and the description all agree on what «the same item» means; the old
+  // inline comparison normalised the two sides differently and therefore never
+  // matched a line item containing a dot (every EDC line), so this propagation
+  // used to be a silent no-op.
   const propagatedItemIds: number[] = [];
-  const li = normalizeText(item.lineItem).replace(/ /g, "");
-  if (li.length >= 3) {
-    const [rfqRow] = await db
-      .select({
-        customerId: customerRfqsTable.customerId,
-        customerName: customerRfqsTable.customerName,
-      })
-      .from(customerRfqsTable)
-      .where(eq(customerRfqsTable.id, item.customerRfqId));
-    const scope = customerScopeOf(rfqRow ?? { customerId: null, customerName: "" });
-
-    const siblings = await db
-      .select({
-        id: customerRfqItemsTable.id,
-        customerId: customerRfqsTable.customerId,
-        customerName: customerRfqsTable.customerName,
-      })
-      .from(customerRfqItemsTable)
-      .innerJoin(customerRfqsTable, eq(customerRfqItemsTable.customerRfqId, customerRfqsTable.id))
-      .where(
-        and(
-          sql`lower(regexp_replace(${customerRfqItemsTable.lineItem}, '\\s', '', 'g')) = ${li}`,
-          eq(customerRfqItemsTable.isCancelled, false),
-          ne(customerRfqItemsTable.id, customerRfqItemId),
-        ),
-      );
-
+  const siblings = await findIdentitySiblings(item);
+  if (siblings.length > 0) {
     const ctx = await buildContext();
     for (const sib of siblings) {
-      if (customerScopeOf(sib) !== scope) continue;
       const owner = employeeId ?? pickOwner(categoryId, ctx);
       await assignCustomerItemManually({
         customerRfqItemId: sib.id,
