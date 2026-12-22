@@ -2126,9 +2126,7 @@ router.put("/customer-rfq/purchase-price", async (req, res): Promise<void> => {
   }
 
   const poPrice =
-    row.poNo != null && row.poUnitPrice != null
-      ? { price: row.poUnitPrice, poNo: row.poNo }
-      : null;
+    row.poNo != null && row.poUnitPrice != null ? { price: row.poUnitPrice, poNo: row.poNo } : null;
   if (poPrice) {
     res.status(409).json({
       error: "السعر مقفول لأنه وارد في أمر الشراء المعروض",
@@ -4094,8 +4092,7 @@ export async function loadRfqFootprintDetailed(id: number): Promise<RfqFootprint
         // The ONLY reason an item action clears. Say so precisely: clearing the
         // assignment does NOT clear it — the frozen achievement is stamped at the
         // first customer PO and survives unassignment.
-        action:
-          "ألغِ البنود المنجزة (إلغاء الإسناد وحده لا يكفي — الإنجاز مُثبَّت عند أول أمر شراء)",
+        action: "ألغِ البنود المنجزة (إلغاء الإسناد وحده لا يكفي — الإنجاز مُثبَّت عند أول أمر شراء)",
       },
     ],
   ];
