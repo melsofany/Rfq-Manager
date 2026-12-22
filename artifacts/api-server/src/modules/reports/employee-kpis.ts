@@ -29,10 +29,9 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
-import { guardFor } from "../../shared/permissions";
+import { allowsAny, requestAccess } from "../../shared/permissions";
 
 const router = Router();
-router.use("/analytics", guardFor("/analytics"));
 
 const TZ = "Africa/Cairo";
 
@@ -86,6 +85,16 @@ function num(v: unknown): number {
 }
 
 router.get("/analytics/employee-kpis", requireAuth, async (req, res): Promise<void> => {
+  const access = await requestAccess(req);
+  if (!access) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  // A manager who can open the employees screen (or analytics) sees the whole
+  // roster; everyone else sees their own three numbers and nothing else — the
+  // employee's own page must work without the analytics permission.
+  const seesEveryone = allowsAny(access.access, ["analytics", "employees"]);
+
   const period = resolvePeriod(req.query as Record<string, unknown>);
   if ("error" in period) {
     res.status(400).json({ error: period.error });
@@ -186,22 +195,24 @@ router.get("/analytics/employee-kpis", requireAuth, async (req, res): Promise<vo
     bucket(num(r.employee_id)).poLines = num(r.n);
   }
 
-  const employees = (roster.rows as Array<{ employee_id: number; employee_name: string }>).map(
-    (e) => {
-      const b = byEmployee.get(num(e.employee_id)) ?? {
-        assignedLines: 0,
-        pricesObtained: 0,
-        poLines: 0,
-      };
-      return {
-        employeeId: num(e.employee_id),
-        employeeName: e.employee_name,
-        assignedLines: b.assignedLines,
-        pricesObtained: b.pricesObtained,
-        poLines: b.poLines,
-      };
-    },
+  const rosterRows = (roster.rows as Array<{ employee_id: number; employee_name: string }>).filter(
+    (e) => seesEveryone || num(e.employee_id) === access.employeeId,
   );
+
+  const employees = rosterRows.map((e) => {
+    const b = byEmployee.get(num(e.employee_id)) ?? {
+      assignedLines: 0,
+      pricesObtained: 0,
+      poLines: 0,
+    };
+    return {
+      employeeId: num(e.employee_id),
+      employeeName: e.employee_name,
+      assignedLines: b.assignedLines,
+      pricesObtained: b.pricesObtained,
+      poLines: b.poLines,
+    };
+  });
 
   const totals = employees.reduce(
     (acc, e) => ({
@@ -239,6 +250,7 @@ router.get("/analytics/employee-kpis", requireAuth, async (req, res): Promise<vo
   }
 
   res.json({
+    scope: seesEveryone ? "all" : "self",
     period: { ...period, timezone: TZ },
     definitions: EMPLOYEE_KPI_DEFINITIONS,
     employees,
