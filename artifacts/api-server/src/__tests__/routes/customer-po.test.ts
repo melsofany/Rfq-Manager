@@ -145,6 +145,9 @@ let activePeriodRows: any[]; // [{ employeeId, employeeName }]
 // Approved-offer attribution: select({employeeId}).from(offer_items).innerJoin(...)
 let approvedOfferRows: any[]; // [{ employeeId }]
 const attributionUpdates: any[] = []; // customer_rfq_items attribution UPDATE values
+// Audit rows written by the route (so a state change can be proven audited).
+const auditInserts: any[] = [];
+const insertedAuditActions = () => auditInserts.map((v) => v?.action);
 // Tracks exact values written to customer_po_items so tests can assert
 // links (insert) or updates (update).
 const insertedItems: any[] = [];
@@ -312,8 +315,12 @@ const dbMock: any = {
         else insertedItems.push(vals);
         return chainable(undefined);
       }
-      // audit insert (no returning) — just resolve.
-      if (table === auditTable) return chainable(undefined);
+      // audit insert (no returning) — record the action so a test can assert the
+      // state change was audited, then resolve.
+      if (table === auditTable) {
+        auditInserts.push(vals);
+        return chainable(undefined);
+      }
       // PO insert: reflect values over the default row so tests can assert.
       return { returning: vi.fn(() => chainable([{ ...insertedPo, ...vals }])) };
     }),
@@ -415,6 +422,7 @@ beforeEach(() => {
   activePeriodRows = [];
   approvedOfferRows = [];
   attributionUpdates.length = 0;
+  auditInserts.length = 0;
 });
 
 describe("POST /api/customer-po (create)", () => {
@@ -1157,5 +1165,131 @@ describe("PATCH /api/customer-po/items/:itemId/highlight", () => {
       expect(res.status).toBe(200);
       expect(res.body.available).toBe(true);
     });
+  });
+});
+
+// A customer can cancel an order after it was entered (EDC cancelled P26E20855
+// two hours later). The record is kept and marked «ملغي» with zeroed lines, so
+// nothing downstream can quote, invoice or deliver against a withdrawn order.
+describe("Cancelling a customer PO (ملغي)", () => {
+  const item = (id: number, over: Record<string, any> = {}) => ({
+    id,
+    customerPoId: 7,
+    customerRfqId: null,
+    customerRfqItemId: null,
+    partNo: `P${id}`,
+    lineItem: `L${id}`,
+    description: "بند",
+    uom: "pc",
+    qty: "5.0000",
+    unitPrice: "10.0000",
+    deliveryDate: null,
+    deliveryStatus: "pending",
+    totalDeliveredQty: null,
+    createdAt: new Date("2025-01-03"),
+    ...over,
+  });
+
+  it("marks the PO cancelled, zeroes every line, and records who/when/why", async () => {
+    detailRow = { ...insertedPo, status: "sent" };
+    detailItems = [item(11), item(12)];
+
+    const res = await request(testApp)
+      .post("/api/customer-po/7/cancel")
+      .send({ reason: "العميل ألغى الأمر" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("cancelled");
+    expect(res.body.cancelReason).toBe("العميل ألغى الأمر");
+    expect(res.body.cancelledByName).toBe("Tester");
+    expect(res.body.cancelledAt).toBeTruthy();
+    // The derived status must never present a cancelled order as a draft.
+    expect(res.body.fulfillmentStatus.stage).toBe("cancelled");
+    expect(res.body.fulfillmentStatus.label).toBe("ملغي");
+    // Every line of the PO is zeroed, and the status it had is kept for reopen.
+    expect(updateItemIds.sort((a, b) => a - b)).toEqual([11, 12]);
+    expect(updateItemCalls.filter((u) => u.vals.qty === "0")).toHaveLength(2);
+    expect(updateCalls).toContainEqual(expect.objectContaining({ statusBeforeCancel: "sent" }));
+    // The cancellation is audited like the other state changes.
+    expect(insertedAuditActions()).toContain("customer_po.cancelled");
+  });
+
+  it("refuses to cancel a PO with a delivered line (delivery history must add up)", async () => {
+    detailRow = { ...insertedPo, status: "sent" };
+    detailItems = [item(11, { deliveryStatus: "delivered", totalDeliveredQty: "5.0000" })];
+
+    const res = await request(testApp).post("/api/customer-po/7/cancel").send({});
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain("تسليمات العميل");
+    expect(updateCalls).toHaveLength(0);
+    expect(updateItemCalls).toHaveLength(0);
+  });
+
+  it("refuses to cancel an already-cancelled PO", async () => {
+    detailRow = { ...insertedPo, status: "cancelled" };
+    const res = await request(testApp).post("/api/customer-po/7/cancel").send({});
+    expect(res.status).toBe(409);
+    expect(updateCalls).toHaveLength(0);
+  });
+
+  it("returns 404 when the PO does not exist", async () => {
+    detailRow = null;
+    const res = await request(testApp).post("/api/customer-po/999/cancel").send({});
+    expect(res.status).toBe(404);
+  });
+
+  it("PATCH refuses a cancelled PO: no drift back to active, no re-quantifying", async () => {
+    detailRow = { ...insertedPo, status: "cancelled" };
+    detailItems = [item(11)];
+
+    const res = await request(testApp)
+      .patch("/api/customer-po/7")
+      .send({ status: "sent", items: [{ id: 11, partNo: "P11", qty: 3 }] });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain("ملغي");
+    expect(updateCalls).toHaveLength(0);
+    expect(updateItemCalls).toHaveLength(0);
+  });
+
+  it("PATCH refuses status:cancelled — cancelling goes through the audited action", async () => {
+    detailRow = { ...insertedPo };
+    const res = await request(testApp).patch("/api/customer-po/7").send({ status: "cancelled" });
+    expect(res.status).toBe(400);
+    expect(updateCalls).toHaveLength(0);
+  });
+
+  it("DELETE refuses a cancelled PO (its record is kept)", async () => {
+    detailRow = { ...insertedPo, status: "cancelled" };
+    const res = await request(testApp).delete("/api/customer-po/7");
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("ملغي");
+  });
+
+  it("reopen restores the status the PO had before and clears the cancellation", async () => {
+    detailRow = {
+      ...insertedPo,
+      status: "cancelled",
+      statusBeforeCancel: "sent",
+      cancelReason: "العميل ألغى الأمر",
+      cancelledByName: "Tester",
+      cancelledAt: new Date("2025-02-01"),
+    };
+
+    const res = await request(testApp).post("/api/customer-po/7/reopen").send({});
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("sent");
+    expect(res.body.cancelReason).toBeNull();
+    expect(res.body.cancelledByName).toBeNull();
+    expect(res.body.cancelledAt).toBeNull();
+    expect(insertedAuditActions()).toContain("customer_po.reopened");
+  });
+
+  it("reopen refuses a PO that is not cancelled", async () => {
+    detailRow = { ...insertedPo };
+    const res = await request(testApp).post("/api/customer-po/7/reopen").send({});
+    expect(res.status).toBe(409);
   });
 });

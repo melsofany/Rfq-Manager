@@ -176,6 +176,9 @@ router.get("/collections", requireAuth, async (req, res): Promise<void> => {
   const now = today();
   const out: any[] = [];
   for (const p of pos) {
+    // A cancelled PO has nothing to collect: its record still exists (with
+    // zeroed quantities) but it is not a receivable.
+    if (p.status === "cancelled") continue;
     const name = p.customerName ?? p.storedCustomerName ?? null;
     if (customerName && !(name ?? "").toLowerCase().includes(customerName.toLowerCase())) {
       continue;

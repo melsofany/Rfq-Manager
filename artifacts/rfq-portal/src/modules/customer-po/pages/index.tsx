@@ -12,6 +12,16 @@ import CustomerDeliveriesPage from "./deliveries";
 
 const CPO_TABS = ["orders", "deliveries"] as const;
 
+// Status tabs mirror the supplier PO list (كل / مسودة / تم الإرسال / ملغي), so a
+// cancelled order is reachable through its own filter instead of sitting in the
+// live list as if it were still an order.
+const CPO_STATUS_TABS = [
+  { value: "all", label: "الكل" },
+  { value: "draft", label: "مسودة" },
+  { value: "sent", label: "تم الإرسال" },
+  { value: "cancelled", label: "ملغي" },
+] as const;
+
 // Colored badge for the derived customer-PO fulfillment status. The stage
 // reflects: draft → sent → po_issued → ready_to_deliver → delivered → fulfilled.
 function FulfillmentStatusBadge({ status }: { status?: CustomerPoFulfillmentStatus | null }) {
@@ -25,6 +35,7 @@ function FulfillmentStatusBadge({ status }: { status?: CustomerPoFulfillmentStat
     ready_to_deliver: "bg-cyan-100 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-400",
     delivered: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400",
     fulfilled: "bg-green-200 text-green-800 dark:bg-green-900/50 dark:text-green-300",
+    cancelled: "bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-400",
   };
   const cls = stageStyles[status.stage] ?? stageStyles.draft;
   const titleParts: string[] = [];
@@ -46,6 +57,7 @@ export default function CustomerPoPage() {
   const [, navigate] = useLocation();
   const allowedTabs = CPO_TABS;
   const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<string>("all");
   const [tab, setTab] = useState<string>(allowedTabs[0] ?? "orders");
 
   const debouncedSearch = useDebounced(search);
@@ -59,9 +71,14 @@ export default function CustomerPoPage() {
     isLoadingMore,
     loadMore,
   } = usePagedList({
-    queryKey: ["customer-pos", debouncedSearch],
+    queryKey: ["customer-pos", debouncedSearch, status],
     fetchPage: ({ limit, offset }) =>
-      listCustomerPos({ search: debouncedSearch || undefined, limit, offset }),
+      listCustomerPos({
+        search: debouncedSearch || undefined,
+        status: status !== "all" ? status : undefined,
+        limit,
+        offset,
+      }),
   });
 
   return (
@@ -99,17 +116,28 @@ export default function CustomerPoPage() {
           <CustomerDeliveriesPage />
         ) : (
           <>
-            <div className="relative max-w-xs">
-              <Search
-                size={15}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="بحث بالرقم أو المشتري..."
-                className="pl-8 h-8 text-sm"
-              />
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="relative max-w-xs flex-1">
+                <Search
+                  size={15}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="بحث بالرقم أو المشتري..."
+                  className="pl-8 h-8 text-sm"
+                />
+              </div>
+              <Tabs value={status} onValueChange={setStatus}>
+                <TabsList>
+                  {CPO_STATUS_TABS.map((s) => (
+                    <TabsTrigger key={s.value} value={s.value} className="text-xs">
+                      {s.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
             </div>
 
             <div className="bg-card border border-border rounded-lg overflow-hidden">
@@ -162,7 +190,9 @@ export default function CustomerPoPage() {
                       {pos.map((po) => (
                         <tr
                           key={po.id}
-                          className="border-b border-border last:border-0 hover:bg-muted/20 cursor-pointer"
+                          className={`border-b border-border last:border-0 hover:bg-muted/20 cursor-pointer ${
+                            po.status === "cancelled" ? "bg-red-50/50 dark:bg-red-950/10" : ""
+                          }`}
                           onClick={() => navigate(`/customer-po/${po.id}`)}
                         >
                           <td className="px-4 py-3">
@@ -193,7 +223,13 @@ export default function CustomerPoPage() {
                             </span>
                           </td>
                           <td className="px-4 py-3 text-center">
-                            <FulfillmentStatusBadge status={po.fulfillmentStatus} />
+                            {po.status === "cancelled" ? (
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-medium whitespace-nowrap bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-400">
+                                ملغي
+                              </span>
+                            ) : (
+                              <FulfillmentStatusBadge status={po.fulfillmentStatus} />
+                            )}
                           </td>
                         </tr>
                       ))}

@@ -92,10 +92,11 @@ router.get("/accounts/collected-orders", requireAuth, async (_req, res): Promise
   const vatRate = settings.vatRate;
 
   // ── Customer orders ───────────────────────────────────────────────────────
-  const customerPos = await db
-    .select()
-    .from(customerPosTable)
-    .orderBy(desc(customerPosTable.createdAt));
+  // Cancelled customer POs are not invoiceable orders: they are filtered out so
+  // nobody issues an invoice against an order the customer withdrew.
+  const customerPos = (
+    await db.select().from(customerPosTable).orderBy(desc(customerPosTable.createdAt))
+  ).filter((p) => p.status !== "cancelled");
   const customerItems = await db.select().from(customerPoItemsTable);
   const postedSales = await db
     .select({

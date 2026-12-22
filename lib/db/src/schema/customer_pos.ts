@@ -23,7 +23,22 @@ export const customerPosTable = pgTable("customer_pos", {
   employeeId: integer("employee_id").references(() => employeesTable.id),
   employeeName: text("employee_name"),
   notes: text("notes"),
+  // draft | sent | cancelled
   status: text("status").notNull().default("draft"),
+  // ── Cancelled (ملغي) ───────────────────────────────────────────────────────
+  // A customer can cancel an order AFTER sending it (EDC cancelled P26E20855
+  // two hours after it was entered). The record is never deleted — it is the
+  // evidence that the order existed and what it was — so cancellation is a
+  // state change: the status flips to "cancelled", every line's quantity is
+  // zeroed, and who/when/why is kept here.
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  cancelledByEmployeeId: integer("cancelled_by_employee_id").references(() => employeesTable.id),
+  cancelledByName: text("cancelled_by_name"),
+  cancelReason: text("cancel_reason"),
+  // The status the PO had before it was cancelled ("draft" | "sent"), so an
+  // explicit un-cancel restores it faithfully instead of guessing. Null while
+  // the PO is not cancelled.
+  statusBeforeCancel: text("status_before_cancel"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()

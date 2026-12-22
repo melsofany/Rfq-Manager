@@ -24,6 +24,8 @@ import {
   Lock,
   Highlighter,
   Eraser,
+  Ban,
+  RotateCcw,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
@@ -105,6 +107,12 @@ export default function CustomerPoDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmFinalize, setConfirmFinalize] = useState(false);
+  // Cancellation (ملغي). The customer can withdraw an order after sending it, so
+  // the record is marked cancelled and its lines zeroed. It is never deleted.
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelPending, setCancelPending] = useState(false);
+  const [confirmReopen, setConfirmReopen] = useState(false);
 
   const poNoAvailability = useCheckNumberAvailability(
     customerPoNo,
@@ -197,6 +205,57 @@ export default function CustomerPoDetailPage() {
       },
     },
   });
+
+  const cancelPo = async () => {
+    setCancelPending(true);
+    try {
+      const res = await fetch(`/api/customer-po/${id}/cancel`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: cancelReason.trim() || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "فشل إلغاء أمر الشراء");
+        return;
+      }
+      toast.success("تم إلغاء أمر الشراء وتصفير كميات بنوده");
+      setConfirmCancel(false);
+      setCancelReason("");
+      queryClient.invalidateQueries({ queryKey: getGetCustomerPoQueryKey(id) });
+      queryClient.invalidateQueries({ queryKey: getListCustomerPosQueryKey() });
+    } catch {
+      toast.error("فشل إلغاء أمر الشراء");
+    } finally {
+      setCancelPending(false);
+    }
+  };
+
+  const reopenPo = async () => {
+    setCancelPending(true);
+    try {
+      const res = await fetch(`/api/customer-po/${id}/reopen`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "فشل إعادة تفعيل أمر الشراء");
+        return;
+      }
+      toast.success("تم إعادة تفعيل أمر الشراء، أدخل الكميات من جديد");
+      setConfirmReopen(false);
+      queryClient.invalidateQueries({ queryKey: getGetCustomerPoQueryKey(id) });
+      queryClient.invalidateQueries({ queryKey: getListCustomerPosQueryKey() });
+    } catch {
+      toast.error("فشل إعادة تفعيل أمر الشراء");
+    } finally {
+      setCancelPending(false);
+    }
+  };
 
   const startEdit = () => {
     if (!po) return;
@@ -320,6 +379,15 @@ export default function CustomerPoDetailPage() {
     );
   }
 
+  // The cancelled fields are part of the API response but not of the generated
+  // CustomerPo type yet, so read them through a narrow view of the same object
+  // instead of widening the generated client by hand.
+  const cancelInfo = po as unknown as {
+    cancelledAt?: string | null;
+    cancelledByName?: string | null;
+    cancelReason?: string | null;
+  };
+
   const grandTotalStr = (() => {
     const sum = (po.items ?? []).reduce(
       (acc, it) => acc + Number(formatLineTotal(it.qty, it.unitPrice) || 0),
@@ -343,12 +411,14 @@ export default function CustomerPoDetailPage() {
             </h1>
             <span
               className={`inline-block px-2 py-0.5 rounded text-[10px] font-medium ${
-                po.status === "sent"
-                  ? "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400"
-                  : "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400"
+                po.status === "cancelled"
+                  ? "bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-400"
+                  : po.status === "sent"
+                    ? "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400"
+                    : "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400"
               }`}
             >
-              {po.status === "sent" ? "تم الإرسال" : "مسودة"}
+              {po.status === "cancelled" ? "ملغي" : po.status === "sent" ? "تم الإرسال" : "مسودة"}
             </span>
             {po.fulfillmentStatus ? (
               <span
@@ -364,6 +434,7 @@ export default function CustomerPoDetailPage() {
                       "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400",
                     fulfilled:
                       "bg-green-200 text-green-800 dark:bg-green-900/50 dark:text-green-300",
+                    cancelled: "bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-400",
                   }[po.fulfillmentStatus.stage] ?? "bg-muted text-muted-foreground"
                 }`}
                 title={
@@ -377,6 +448,25 @@ export default function CustomerPoDetailPage() {
             ) : null}
           </div>
         </div>
+
+        {po.status === "cancelled" && (
+          <div className="flex items-start gap-2 text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-lg px-4 py-3">
+            <Ban size={16} className="mt-0.5 flex-shrink-0" />
+            <div className="space-y-0.5">
+              <p className="font-medium">أمر الشراء ملغي، وكميات بنوده مصفّرة</p>
+              <p className="text-xs">
+                {cancelInfo.cancelledByName ? `ألغاه ${cancelInfo.cancelledByName}` : "ملغي"}
+                {cancelInfo.cancelledAt
+                  ? ` في ${new Date(cancelInfo.cancelledAt).toLocaleString("ar-EG", {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    })}`
+                  : ""}
+                {cancelInfo.cancelReason ? `، السبب: ${cancelInfo.cancelReason}` : ""}
+              </p>
+            </div>
+          </div>
+        )}
 
         {!editing ? (
           <>
@@ -629,6 +719,70 @@ export default function CustomerPoDetailPage() {
               <div className="flex items-center gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
                 <AlertCircle size={14} />
                 <span>{error}</span>
+              </div>
+            )}
+
+            {po.status === "cancelled" && canEdit && (
+              <div className="flex gap-3 justify-end">
+                {confirmReopen ? (
+                  <>
+                    <Button variant="ghost" onClick={() => setConfirmReopen(false)}>
+                      إلغاء
+                    </Button>
+                    <Button disabled={cancelPending} onClick={reopenPo}>
+                      {cancelPending ? "جارٍ التنفيذ..." : "تأكيد إعادة التفعيل"}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                      <AlertTriangle size={13} className="text-amber-500" />
+                      إعادة التفعيل تعيد الأمر لحالته السابقة، والكميات تبقى صفراً لحد ما تدخلها من
+                      جديد.
+                    </p>
+                    <Button
+                      variant="outline"
+                      onClick={() => setConfirmReopen(true)}
+                      className="gap-1.5"
+                    >
+                      <RotateCcw size={15} /> إعادة تفعيل الأمر
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {po.status !== "cancelled" && canEdit && (
+              <div className="flex justify-end">
+                {confirmCancel ? (
+                  <div className="w-full max-w-md space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                    <p className="text-xs text-foreground">
+                      الإلغاء يعلّم الأمر «ملغي» ويصفّر كميات كل بنوده، والسجل يبقى محفوظاً.
+                    </p>
+                    <Textarea
+                      value={cancelReason}
+                      onChange={(e) => setCancelReason(e.target.value)}
+                      placeholder="سبب الإلغاء (اختياري)"
+                      className="min-h-[60px] text-sm"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button variant="ghost" onClick={() => setConfirmCancel(false)}>
+                        رجوع
+                      </Button>
+                      <Button variant="destructive" disabled={cancelPending} onClick={cancelPo}>
+                        {cancelPending ? "جارٍ الإلغاء..." : "تأكيد إلغاء الأمر"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <Button
+                    variant="outline"
+                    onClick={() => setConfirmCancel(true)}
+                    className="gap-1.5 text-destructive hover:text-destructive"
+                  >
+                    <Ban size={15} /> إلغاء أمر الشراء
+                  </Button>
+                )}
               </div>
             )}
 

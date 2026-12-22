@@ -341,6 +341,11 @@ export async function initDb(): Promise<void> {
         employee_id INTEGER REFERENCES employees(id),
         employee_name TEXT,
         notes TEXT,
+        status_before_cancel TEXT,
+        cancelled_at TIMESTAMPTZ,
+        cancelled_by_employee_id INTEGER REFERENCES employees(id),
+        cancelled_by_name TEXT,
+        cancel_reason TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
@@ -674,6 +679,17 @@ export async function initDb(): Promise<void> {
     await client.query(`
       ALTER TABLE customer_pos ADD COLUMN IF NOT EXISTS customer_id INTEGER REFERENCES customers(id);
       ALTER TABLE customer_pos ADD COLUMN IF NOT EXISTS customer_name TEXT;
+    `);
+
+    // Cancelled state for customer POs (ملغي). A customer cancels an order after
+    // it was entered; the record keeps its history, its lines are zeroed, and the
+    // who/when/why is stored beside it. Safe migration — skipped if present.
+    await client.query(`
+      ALTER TABLE customer_pos ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
+      ALTER TABLE customer_pos ADD COLUMN IF NOT EXISTS cancelled_by_employee_id INTEGER REFERENCES employees(id);
+      ALTER TABLE customer_pos ADD COLUMN IF NOT EXISTS cancelled_by_name TEXT;
+      ALTER TABLE customer_pos ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+      ALTER TABLE customer_pos ADD COLUMN IF NOT EXISTS status_before_cancel TEXT;
     `);
 
     // Add delivery_days and notes to offer_items (safe migration — skipped if already present)
