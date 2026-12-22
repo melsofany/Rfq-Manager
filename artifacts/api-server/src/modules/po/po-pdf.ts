@@ -3,8 +3,10 @@ import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { existsSync } from "fs";
 import { activePoLines } from "./line-status";
+import { netOfTax, round2 } from "../accounts/tax";
 
 const VAT_RATE = 0.14; // Egyptian standard VAT 14%
+const VAT_PCT = 14; // the same rate as a percentage, as `tax_settings` stores it
 
 export interface PoPdfOptions {
   poNo: string;
@@ -66,6 +68,59 @@ function fmt(v: string | number | null | undefined): string {
 
 function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/**
+ * One printed line's money, on a VAT-exclusive basis.
+ *
+ * The document prints every line WITHOUT VAT and adds VAT back only on the
+ * lines whose stored price carries it (Ahmed, 23 Dec 2026): the price column,
+ * the «الإجمالي» column, the subtotal, the VAT row and the grand total are all
+ * built from these numbers, so they cannot disagree with each other or with
+ * each line's own tax flag.
+ */
+export interface PoLineMoney {
+  qty: number;
+  /** The stored unit price, untouched (VAT-inclusive when `hasTax`). */
+  grossUnitPrice: number;
+  hasTax: boolean;
+  /** Unit price as printed: always VAT-exclusive. */
+  netUnitPrice: number;
+  /** qty × netUnitPrice — the value the «الإجمالي» column carries. */
+  net: number;
+  /** VAT to add back for this line; 0 when the line's price carries none. */
+  vat: number;
+}
+
+export function poLineMoney(
+  item: { qty?: string | number | null; unitPrice?: string | number | null; taxIncluded?: boolean },
+  vatRatePct: number = VAT_PCT,
+): PoLineMoney {
+  const qty = parseFloat(String(item.qty ?? 0)) || 0;
+  const grossUnitPrice = parseFloat(String(item.unitPrice ?? 0)) || 0;
+  const hasTax = !!item.taxIncluded;
+  const netUnitPrice = round2(netOfTax(grossUnitPrice, hasTax, vatRatePct));
+  const net = round2(qty * netUnitPrice);
+  const gross = round2(qty * grossUnitPrice);
+  const vat = hasTax ? round2(gross - net) : 0;
+  return { qty, grossUnitPrice, hasTax, netUnitPrice, net, vat };
+}
+
+/** The three numbers at the bottom of the document, summed line by line. */
+export function poTotals(
+  items: PoPdfOptions["items"],
+  vatRatePct: number = VAT_PCT,
+): { subtotal: number; vat: number; total: number } {
+  let subtotal = 0;
+  let vat = 0;
+  for (const item of items) {
+    const m = poLineMoney(item, vatRatePct);
+    subtotal += m.net;
+    vat += m.vat;
+  }
+  subtotal = round2(subtotal);
+  vat = round2(vat);
+  return { subtotal, vat, total: round2(subtotal + vat) };
 }
 
 // The bundle resolves `assets/` beside the entry module; running from source
@@ -296,8 +351,12 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
 
       // ════════════════════════════════════════════════════════════════
       // ITEMS TABLE
-      // Columns (RTL, right→left): # | رقم القطعة | الوصف | الكمية | الوحدة | سعر الوحدة | الإجمالي | ض.ق.م
-      // Physical order (left→right): ض.ق.م | الإجمالي | السعر | الوحدة | الكمية | الوصف | رقم القطعة | #
+      // Columns (RTL reading order, right→left):
+      //   # | كود الصنف | رقم القطعة | الوصف | الكمية | الوحدة | سعر الوحدة | ض.ق.م | الإجمالي
+      // Physical order (left→right):
+      //   الإجمالي | ض.ق.م | سعر الوحدة | الوحدة | الكمية | الوصف | رقم القطعة | كود الصنف | #
+      // «الإجمالي» sits at the left edge and carries the line's own value; both
+      // money columns print net of VAT.
       // ════════════════════════════════════════════════════════════════
       const C_NUM = 26;
       const C_PART = 70;
@@ -306,10 +365,10 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       const C_UOM = 40;
       const C_PRICE = 64;
       const C_TOTAL = 70;
-      const C_TAX = 46; // "شامل ض.ق.م" badge column
+      const C_TAX = 46; // "+ ض.ق.م" badge column
       const C_DESC = CW - C_NUM - C_PART - C_CODE - C_QTY - C_UOM - C_PRICE - C_TOTAL - C_TAX;
 
-      const colWArr = [C_NUM, C_CODE, C_PART, C_DESC, C_QTY, C_UOM, C_PRICE, C_TOTAL, C_TAX];
+      const colWArr = [C_NUM, C_CODE, C_PART, C_DESC, C_QTY, C_UOM, C_PRICE, C_TAX, C_TOTAL];
       const colLbls = [
         "#",
         rtl("كود الصنف"),
@@ -318,8 +377,8 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
         rtl("الكمية"),
         rtl("الوحدة"),
         rtl("سعر الوحدة"),
-        rtl("الإجمالي"),
         rtl("ض.ق.م"),
+        rtl("الإجمالي"),
       ];
 
       function colX(idx: number): number {
@@ -400,11 +459,12 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
         const bg = idx % 2 === 0 ? "#ffffff" : "#f4f7fb";
         doc.rect(M, y, CW, rowH).fill(bg).stroke("#d8e2ee");
 
-        // Calculate line total
-        const qty = parseFloat(String(item.qty ?? 0)) || 0;
-        const price = parseFloat(String(item.unitPrice ?? 0)) || 0;
-        const lineTotal = qty * price;
-        const hasTax = !!item.taxIncluded;
+        // Line money, VAT-exclusive. The price column and the «الإجمالي» column
+        // both print net of VAT; the badge marks the lines whose VAT is added
+        // back in the totals block below.
+        const m = poLineMoney(item);
+        const hasTax = m.hasTax;
+        const priceText = m.grossUnitPrice > 0 ? fmtMoney(m.netUnitPrice) : fmt(item.unitPrice);
 
         const vals: string[] = [
           String(idx + 1),
@@ -413,9 +473,9 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
           descText,
           fmt(item.qty),
           fmt(item.uom),
-          fmt(item.unitPrice),
-          lineTotal > 0 ? fmtMoney(lineTotal) : "—",
+          priceText,
           "", // tax badge drawn separately
+          m.net > 0 ? fmtMoney(m.net) : "—",
         ];
 
         // Where the description actually ended on the page. pdfkit moves its own
@@ -451,10 +511,11 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
           doc.fillColor("#2c3e50").fontSize(FONT_SIZE);
         }
 
-        // Tax badge in last column
+        // Tax badge: this line's price carries VAT, so VAT is added back for it
+        // (and only for it) in the totals block.
         if (hasTax) {
-          const badgeX = colX(8) + 4;
-          const badgeW = colWArr[8] - 8;
+          const badgeX = colX(7) + 4;
+          const badgeW = colWArr[7] - 8;
           const badgeH = 13;
           const badgeY = y + (rowH - badgeH) / 2;
           doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 3).fill("#e8f5e9");
@@ -462,7 +523,7 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
             .font("Amiri")
             .fontSize(7)
             .fillColor("#2e7d32")
-            .text(rtl("شامل ض.ق.م"), badgeX, badgeY + 2.5, {
+            .text(rtl("+ ض.ق.م"), badgeX, badgeY + 2.5, {
               width: badgeW,
               align: "center",
               lineBreak: false,
@@ -484,45 +545,49 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
       });
 
       // ════════════════════════════════════════════════════════════════
-      // TOTALS SECTION
-      // For items with taxIncluded=true:  price already contains 14% VAT
-      //   → preTax = price / 1.14,  vat = price - preTax
-      // For items with taxIncluded=false: no VAT in price
-      //   → preTax = price,          vat = 0
+      // TOTALS SECTION — every number below is summed line by line from
+      // `poLineMoney`, so the tax block follows each line's own tax flag:
+      //   net (printed)      = qty × netOfTax(unit price)
+      //   VAT                = the VAT embedded in the tax-carrying lines only
+      //   الإجمالي الكلي    = net + VAT
       // ════════════════════════════════════════════════════════════════
-      let grandTotal = 0;
-      let totalVat = 0;
-
-      for (const item of items) {
-        const qty = parseFloat(String(item.qty ?? 0)) || 0;
-        const price = parseFloat(String(item.unitPrice ?? 0)) || 0;
-        const lineTotal = qty * price;
-        grandTotal += lineTotal;
-        if (item.taxIncluded && lineTotal > 0) {
-          // Extract VAT already embedded in price
-          totalVat += lineTotal - lineTotal / (1 + VAT_RATE);
-        }
-      }
-      const preTaxTotal = grandTotal - totalVat;
+      const totals = poTotals(items);
 
       const TOTALS_W = 220;
-      const TOTALS_X = M + CW - TOTALS_W;
+      // Left side of the page, as Ahmed asked (23 Dec).
+      const TOTALS_X = M;
       const T_ROW_H = 20;
       y += 4;
+
+      // Say it on the document itself: the printed prices are net.
+      ensureSpace(14);
+      doc
+        .font("Amiri")
+        .fontSize(7.5)
+        .fillColor("#8899aa")
+        .text(
+          rtl(
+            "الأسعار المعروضة بدون ضريبة القيمة المضافة — تُضاف الضريبة على البنود المعلَّمة فقط",
+          ),
+          M,
+          y,
+          { width: CW, align: "left", lineBreak: false },
+        );
+      y += 14;
 
       type TotalRow = { label: string; value: string; bold?: boolean; highlight?: boolean };
       const totalRows: TotalRow[] = [];
 
-      if (totalVat > 0) {
-        totalRows.push({ label: rtl("الإجمالي قبل الضريبة"), value: fmtMoney(preTaxTotal) });
+      if (totals.vat > 0) {
+        totalRows.push({ label: rtl("الإجمالي قبل الضريبة"), value: fmtMoney(totals.subtotal) });
         totalRows.push({
-          label: `${rtl("ضريبة القيمة المضافة")} (14%)`,
-          value: fmtMoney(totalVat),
+          label: `${rtl("ضريبة القيمة المضافة")} (${VAT_PCT}%)`,
+          value: fmtMoney(totals.vat),
         });
       }
       totalRows.push({
         label: rtl("الإجمالي الكلي"),
-        value: fmtMoney(grandTotal),
+        value: fmtMoney(totals.total),
         bold: true,
         highlight: true,
       });
