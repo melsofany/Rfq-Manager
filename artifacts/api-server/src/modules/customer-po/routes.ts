@@ -16,6 +16,7 @@ import {
 import { eq, count, inArray, desc, sql, and, or, ilike, isNotNull, ne } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { lockItemRows } from "../rfq/attribution";
+import { nextDocumentNumber } from "../../shared/number-sequence";
 
 const router = Router();
 // Every `:id` on this router is a row id: a non-numeric segment is a 404, not
@@ -25,20 +26,12 @@ router.use("/customer-po", guardFor("/customer-po"));
 router.use("/customer-po", guardFor("/customer-po"));
 
 // Generate internal customer-PO number: CPO-YYYY-NNNNNN.
-// Uses MAX of existing numbers (not COUNT) so deletions never cause collisions.
-async function generateInternalPoNo(): Promise<string> {
-  const year = new Date().getFullYear();
-  const prefix = `CPO-${year}-`;
-  const [result] = await db
-    .select({ maxNo: sql<string | null>`max(${customerPosTable.internalPoNo})` })
-    .from(customerPosTable)
-    .where(sql`${customerPosTable.internalPoNo} like ${prefix + "%"}`);
-  let seq = 1;
-  if (result?.maxNo) {
-    const lastSeq = parseInt(result.maxNo.slice(prefix.length), 10);
-    if (!isNaN(lastSeq) && lastSeq > 0) seq = lastSeq + 1;
-  }
-  return `${prefix}${String(seq).padStart(6, "0")}`;
+// The number comes from the permanent counter (shared/number-sequence.ts), NOT
+// from MAX(existing): MAX freed a number as soon as the newest record was
+// deleted (CPO-2026-000496 was issued to P26E20844 after the P26E20855 record
+// was deleted) and handed the same number to two concurrent saves.
+function generateInternalPoNo(): Promise<string> {
+  return nextDocumentNumber("customer_po");
 }
 
 // Enforce a unique customer-PO number (رقم أمر شراء العميل): the same number

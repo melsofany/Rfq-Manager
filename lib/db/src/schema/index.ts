@@ -5,6 +5,7 @@ export * from "./supplier_registration";
 export * from "./customers";
 export * from "./customer_rfqs";
 export * from "./customer_pos";
+export * from "./document_number_sequences";
 export * from "./rfq";
 export * from "./sent_log";
 export * from "./offers";
