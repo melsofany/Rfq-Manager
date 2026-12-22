@@ -364,6 +364,23 @@ export async function initDb(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
+    // ── Permanent document numbering ─────────────────────────────────────────
+    // One counter per document series per year, never decremented: a number is
+    // never reused after a delete (CPO-2026-000496 was handed to a second order
+    // the same day the first one was deleted) and a restart cannot reset the
+    // series. Allocation is ONE atomic statement (INSERT ... ON CONFLICT DO
+    // UPDATE ... RETURNING, shared/number-sequence.ts) that seeds itself from
+    // the highest number already in customer_pos/customer_rfqs.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS document_number_sequences (
+        series TEXT NOT NULL,
+        year INTEGER NOT NULL,
+        last_value BIGINT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (series, year)
+      );
+    `);
+
     // Add tax_included to purchase_order_items (safe migration — skipped if already present)
     await client.query(`
       ALTER TABLE purchase_order_items
@@ -2851,13 +2868,15 @@ export async function initDb(): Promise<void> {
          FROM ${table} cat`,
       );
       const plan = planCategoryDedupe(
-        (rows as Array<Record<string, unknown>>).map((r): CategoryRow => ({
-          id: Number(r.id),
-          name: String(r.name),
-          parentId: r.parent_id == null ? null : Number(r.parent_id),
-          isActive: r.is_active as boolean,
-          refCount: Number(r.ref_count ?? 0),
-        })),
+        (rows as Array<Record<string, unknown>>).map(
+          (r): CategoryRow => ({
+            id: Number(r.id),
+            name: String(r.name),
+            parentId: r.parent_id == null ? null : Number(r.parent_id),
+            isActive: r.is_active as boolean,
+            refCount: Number(r.ref_count ?? 0),
+          }),
+        ),
       );
       for (const stmt of categoryDedupeSql(table, [...refs], plan, { parentColumn: parent })) {
         await client.query(stmt);
