@@ -527,7 +527,8 @@ export default function SupplierDetailPage() {
         setServerError(null);
       },
       onError: (err: unknown) => {
-        const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+        // ApiError carries the parsed body on `err.data` — see getApiErrorMessage.
+        const msg = (err as { data?: { error?: string } })?.data?.error;
         setServerError(msg ?? t("supD.saveError"));
       },
     },
