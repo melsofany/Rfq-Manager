@@ -94,6 +94,9 @@ const tables = {
     internalPoNo: "internalPoNo",
     createdAt: "createdAt",
   },
+  // VAT settings: the sheet normalizes a tax-inclusive supplier price with the
+  // rate the system already uses (`tax_settings`, statutory 14%).
+  taxSettingsTable: { _: "taxSettings", id: "id", vatRate: "vatRate" },
   // Hand-entered purchase prices (the sheet reads the whole, small table).
   purchasePriceOverridesTable: {
     _: "purchasePriceOverrides",
@@ -246,6 +249,8 @@ let ownerRows: Array<{ categoryId: number; employeeId: number; isPrimary: boolea
 const junctionInserts: any[] = [];
 // Classification-memory rows written by the PUT (the manager's decision).
 const memoryInserts: any[] = [];
+// tax_settings rows: empty ⇒ the statutory 14% VAT default.
+let taxSettingsRows: any[] = [];
 // Rows returned by GET /customer-rfq/item-categories (the «تصنيفات البنود» tab).
 let itemCategoryListRows: any[] = [];
 // Rows returned by GET /customer-rfq/unowned-categories (categories with no owner).
@@ -777,6 +782,13 @@ const dbMock: any = {
           where: vi.fn(() => chainable(supplierCategoryRows)),
         });
       }
+      // tax_settings: loadTaxSettings() reads the single row (`.limit(1)`).
+      if (table === (tables as any).taxSettingsTable) {
+        return chainable(taxSettingsRows, {
+          limit: vi.fn(() => chainable(taxSettingsRows)),
+          where: vi.fn(() => chainable(taxSettingsRows)),
+        });
+      }
       // customer name resolution (select {id}).from(customers).where().limit()
       // Also the generic fallback for tables this suite does not model (e.g. the
       // assignment tables touched by the fire-and-forget auto-assign): return an
@@ -990,6 +1002,7 @@ beforeEach(() => {
   poItemRows = [];
   supplierPurchasePriceRows = [];
   supplierPoRows = [];
+  taxSettingsRows = [];
   manualPurchasePriceRows = [];
   sheetRows = [];
   sheetRfqHeaders = null;
@@ -2924,6 +2937,20 @@ describe("GET /api/customer-rfq/sheet-view — سعر الشراء comes from th
     expect(res.status).toBe(200);
     expect(Number(res.body.rows[0].purchasePrice)).toBe(1140);
     expect(res.body.rows[0].purchasePriceVatIncluded).toBe(false);
+  });
+
+  it("uses the rate stored in tax_settings, not a hard-coded one", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    taxSettingsRows = [{ vatRate: "10" }];
+    supplierPoRows = [supplierPoLine({ referencePrice: "1100.0000", taxIncluded: true })];
+    manualPurchasePriceRows = [];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    // 1,100 شامل 10% ⇒ 1,000 صافي.
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(1000);
+    expect(res.body.rows[0].purchasePriceVatIncluded).toBe(true);
   });
 
   it("facets and filters on the shown سعر الشراء like every other column", async () => {
