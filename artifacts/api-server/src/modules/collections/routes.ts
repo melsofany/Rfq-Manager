@@ -38,7 +38,7 @@ import {
   COLLECTION_STATUS,
   DUE_SOON_DAYS,
 } from "@workspace/db";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, ne } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
 import { postJournalEntry } from "../accounts/posting";
 import { ACCOUNT_CODES } from "@workspace/db";
@@ -170,6 +170,9 @@ router.get("/collections", requireAuth, async (req, res): Promise<void> => {
     })
     .from(customerPosTable)
     .leftJoin(customersTable, eq(customerPosTable.customerId, customersTable.id))
+    // A cancelled PO has nothing to collect: it is out of the receivables list
+    // (its record still exists, with zeroed quantities).
+    .where(ne(customerPosTable.status, "cancelled"))
     .orderBy(desc(customerPosTable.createdAt));
 
   // Batch-load receivables, payments, and terms.
