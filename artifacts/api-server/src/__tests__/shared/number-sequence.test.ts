@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { formatDocumentNumber, nextDocumentNumber } from "../../shared/number-sequence";
 
 /** A handle that records the statement it was handed and answers with `rows`. */
@@ -11,8 +12,9 @@ function counterHandle(rows: unknown[]) {
   return { execute, queries };
 }
 
+// Render the drizzle SQL the helper built into the statement Postgres would see.
 function statementOf(query: any): { sql: string; params: unknown[] } {
-  return query.toSQL();
+  return new PgDialect().sqlToQuery(query);
 }
 
 describe("formatDocumentNumber", () => {
