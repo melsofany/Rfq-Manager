@@ -58,6 +58,8 @@ import { ensureItemMasterForRfqSafe } from "../rfq/item-master";
 import { propagateDescriptionToIdentity } from "../rfq/identity-propagation";
 import { approveCustomerItem } from "../rfq/customer-assignment";
 import { classifyItem, normalizeText } from "../rfq/classification";
+import { netOfTax, round2 } from "../accounts/tax";
+import { loadTaxSettings } from "../accounts/helpers";
 import { loadClassifierVocabulary } from "../rfq/keywords";
 import { assignReviewGroup, resolveConflictItems, listReviewGroups } from "../rfq/review-groups";
 import { generateQuotationPdf } from "./quotation-pdf";
@@ -1209,6 +1211,9 @@ const SHEET_FILTER_COLUMNS: { param: string; field: keyof EnrichedSheetRow }[] =
   { param: "entryDate", field: "entryDate" },
   { param: "expiryDate", field: "expiryDate" },
   { param: "buyerName", field: "buyerName" },
+  // سعر الشراء is a computed column (supplier PO price / hand entry), not a raw
+  // DB field — registered so it facets and filters like every other column.
+  { param: "purchasePrice", field: "purchasePrice" },
   { param: "poNo", field: "poNo" },
   { param: "poDate", field: "poDate" },
   { param: "rfqQty", field: "rfqQty" },
@@ -1279,6 +1284,8 @@ interface SheetRow {
   purchasePriceSupplierName?: string | null;
   /** How many supplier PO lines priced this line (2+ ⇒ the latest was used). */
   purchasePricePoCount?: number;
+  /** True when the supplier PO line was VAT-inclusive and the shown price is net. */
+  purchasePriceVatIncluded?: boolean;
   /** The supplier-PO price even when a hand entry currently shows instead. */
   poPurchasePrice?: string | null;
   /** The hand-entered price itself (null = none), so the cell can clear it. */
@@ -1500,6 +1507,9 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
           lineId: purchaseOrderItemsTable.id,
           finalActualCost: purchaseOrderItemsTable.finalActualCost,
           referencePrice: purchaseOrderItemsTable.referencePrice,
+          // Whether the supplier line's price already carries VAT — سعر الشراء
+          // is shown NET of it (see supplierPriceByPoItemId below).
+          taxIncluded: purchaseOrderItemsTable.taxIncluded,
           poNo: purchaseOrdersTable.sheetPoNo,
           internalPoNo: purchaseOrdersTable.internalPoNo,
           poCreatedAt: purchaseOrdersTable.createdAt,
@@ -1527,12 +1537,20 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
     number,
     {
       price: string;
+      /** The supplier line was marked VAT-inclusive and the shown price is net. */
+      vatStripped: boolean;
       poNo: string | null;
       poDate: string | null;
       supplierName: string | null;
       poCount: number;
     }
   >();
+  // A supplier PO line can be stored VAT-INCLUSIVE (`tax_included`), while the
+  // customer's own price is always VAT-exclusive. سعر الشراء is therefore shown
+  // NET of VAT, converted with the rate the system already uses (`tax_settings`,
+  // statutory 14%) — the same `netOfTax` the margin math applies, so the two
+  // columns are compared on one basis.
+  const { vatRate } = await loadTaxSettings();
   const supplierPricesByPoItemId = new Map<number, (typeof supplierCosts)[number][]>();
   for (const c of supplierCosts) {
     if (c.poItemId == null || c.referencePrice == null) continue;
@@ -1548,8 +1566,14 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       if (aAt !== bAt) return bAt - aAt;
       return b.lineId - a.lineId;
     })[0];
+    const rawPrice = Number(latest.referencePrice);
+    const taxIncluded = latest.taxIncluded === true;
+    const shownPrice = Number.isFinite(rawPrice)
+      ? String(taxIncluded ? round2(netOfTax(rawPrice, true, vatRate)) : rawPrice)
+      : (latest.referencePrice as string);
     supplierPriceByPoItemId.set(poItemId, {
-      price: latest.referencePrice as string,
+      price: shownPrice,
+      vatStripped: taxIncluded && Number.isFinite(rawPrice),
       poNo: latest.poNo ?? latest.internalPoNo ?? null,
       poDate: latest.poCreatedAt ? latest.poCreatedAt.toISOString().slice(0, 10) : null,
       supplierName: latest.supplierName ?? null,
@@ -1747,6 +1771,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       purchasePricePoDate: poPrice?.poDate ?? null,
       purchasePriceSupplierName: poPrice?.supplierName ?? null,
       purchasePricePoCount: poPrice?.poCount ?? 0,
+      purchasePriceVatIncluded: poPrice?.vatStripped ?? false,
       poPurchasePrice: poPrice?.price ?? null,
       manualPurchasePrice: manual?.price ?? null,
       manualPurchasePriceBy: manual?.enteredByName ?? null,
@@ -1839,6 +1864,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       purchasePricePoDate: null,
       purchasePriceSupplierName: null,
       purchasePricePoCount: 0,
+      purchasePriceVatIncluded: false,
       poPurchasePrice: null,
       manualPurchasePrice: null,
       manualPurchasePriceBy: null,
@@ -1888,6 +1914,7 @@ async function loadSheetRowsRaw(): Promise<SheetRow[]> {
       purchasePricePoDate: poPrice?.poDate ?? null,
       purchasePriceSupplierName: poPrice?.supplierName ?? null,
       purchasePricePoCount: poPrice?.poCount ?? 0,
+      purchasePriceVatIncluded: poPrice?.vatStripped ?? false,
       poPurchasePrice: poPrice?.price ?? null,
       manualPurchasePrice: manual?.price ?? null,
       manualPurchasePriceBy: manual?.enteredByName ?? null,
@@ -1994,6 +2021,9 @@ async function loadSheetRows(
         const names = r.categories.map((c) => c.categoryName).filter((n): n is string => n != null);
         return names.length > 0 ? names : r.categoryName != null ? [r.categoryName] : [""];
       }
+      // سعر الشراء goes out through formatQty, so the filter compares the same
+      // string the cell displays.
+      if (param === "purchasePrice") return [formatQty(r.purchasePrice ?? null) ?? ""];
       const v = r[field];
       return [v == null ? "" : String(v)];
     };
@@ -2064,6 +2094,7 @@ router.get("/customer-rfq/sheet-view", requireAuth, async (req, res): Promise<vo
         purchasePricePoDate: r.purchasePricePoDate ?? null,
         purchasePriceSupplierName: r.purchasePriceSupplierName ?? null,
         purchasePricePoCount: r.purchasePricePoCount ?? 0,
+        purchasePriceVatIncluded: r.purchasePriceVatIncluded === true,
         poPurchasePrice: formatQty(r.poPurchasePrice ?? null),
         manualPurchasePrice: formatQty(r.manualPurchasePrice ?? null),
         manualPurchasePriceBy: r.manualPurchasePriceBy ?? null,
@@ -2255,6 +2286,9 @@ router.get("/customer-rfq/sheet-view/facets", requireAuth, async (req, res): Pro
       // Every category the item belongs to is a distinct facet value.
       const names = r.categories.map((c) => c.categoryName).filter((n): n is string => n != null);
       keys = names.length > 0 ? names : r.categoryName != null ? [r.categoryName] : [""];
+    } else if (column === "purchasePrice") {
+      // Same formatted string the sheet row carries, so a picked value matches.
+      keys = [formatQty(r.purchasePrice ?? null) ?? ""];
     } else {
       const v = r[field];
       keys = [v == null ? "" : String(v)];
