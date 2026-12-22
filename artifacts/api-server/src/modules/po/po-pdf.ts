@@ -566,7 +566,9 @@ export function generatePoPdf(opts: PoPdfOptions): Promise<Buffer> {
         .fontSize(7.5)
         .fillColor("#8899aa")
         .text(
-          rtl("الأسعار المعروضة بدون ضريبة القيمة المضافة — تُضاف الضريبة على البنود المعلَّمة فقط"),
+          rtl(
+            "الأسعار المعروضة بدون ضريبة القيمة المضافة — تُضاف الضريبة على البنود المعلَّمة فقط",
+          ),
           M,
           y,
           { width: CW, align: "left", lineBreak: false },
