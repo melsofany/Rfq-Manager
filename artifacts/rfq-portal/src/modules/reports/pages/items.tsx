@@ -37,7 +37,6 @@ import {
 import { ItemCategoriesTab } from "./item-categories";
 import { ItemAnalysisTab } from "./item-analysis";
 import { cn } from "@/lib/utils";
-import { arabicPath, officialPath, shortPath } from "@/components/CategoryPath";
 import { useAuth } from "@/contexts/AuthContext";
 import { canEditPurchasePrice } from "@/lib/permissions";
 
@@ -786,6 +785,8 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
     if (row.purchasePricePoDate) titleParts.push(row.purchasePricePoDate);
     if ((row.purchasePricePoCount ?? 0) > 1)
       titleParts.push(`آخر أمر شراء من ${row.purchasePricePoCount}`);
+    // The supplier line was stored VAT-inclusive; the number shown is the net.
+    if (row.purchasePriceVatIncluded) titleParts.push("شامل الضريبة أصلاً — معروض بدون ضريبة");
   }
 
   return (
@@ -926,14 +927,14 @@ function SheetViewTab() {
       {/* Table */}
       <div className="bg-card border border-border rounded-lg overflow-hidden">
         <div className="overflow-auto max-h-[calc(100vh-200px)]">
-          <table className="w-full min-w-[2650px] table-fixed text-xs">
+          <table className="w-full min-w-[2450px] table-fixed text-xs">
             <colgroup>
               {/* أوزان صريحة: التوصيف واخد الباقي، والأعمدة القصيرة أوزان ثابتة */}
-              <col style={{ width: 120 }} />
+              {/* Line Item واخد عرض يقفّل الرقم كامل (20+ حرف) قبل اللف */}
+              <col style={{ width: 175 }} />
               <col style={{ width: 100 }} />
               <col style={{ width: 100 }} />
               <col />
-              <col style={{ width: 200 }} />
               <col style={{ width: 60 }} />
               <col style={{ width: 110 }} />
               <col style={{ width: 100 }} />
@@ -958,7 +959,6 @@ function SheetViewTab() {
                     ["itemCode", "table.itemCode"],
                     ["partNo", "Part No"],
                     ["description", "التوصيف"],
-                    ["categoryName", "التصنيف"],
                     ["uom", "UOM"],
                     ["customerRfqNo", "طلب التسعير"],
                     ["entryDate", "تاريخ الطلب"],
@@ -982,22 +982,14 @@ function SheetViewTab() {
                       col === "poNo" && "border-r border-border/60",
                     )}
                   >
-                    {col === "purchasePrice" ? (
-                      // سعر الشراء has no autofilter: a price is a number, not a
-                      // pick-list. The tooltip says where the number comes from.
-                      <span title="سعر الشراء: من أمر الشراء الصادر للمورد، أو سعر مكتوب بإيد">
-                        {label}
-                      </span>
-                    ) : (
-                      <FilterHeader
-                        col={col}
-                        label={label.startsWith("table.") ? t(label) : label}
-                        applied={filters[col] ?? emptyFilter()}
-                        facetParams={includeParams}
-                        onApply={(filter) => applyColumnFilter(col, filter)}
-                        onClearColumn={() => clearColumn(col)}
-                      />
-                    )}
+                    <FilterHeader
+                      col={col}
+                      label={label.startsWith("table.") ? t(label) : label}
+                      applied={filters[col] ?? emptyFilter()}
+                      facetParams={includeParams}
+                      onApply={(filter) => applyColumnFilter(col, filter)}
+                      onClearColumn={() => clearColumn(col)}
+                    />
                   </th>
                 ))}
               </tr>
@@ -1005,7 +997,7 @@ function SheetViewTab() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td colSpan={19} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={18} className="px-4 py-10 text-center text-muted-foreground">
                     <div className="flex flex-col items-center gap-2">
                       <div className="h-5 w-5 border-2 border-muted border-t-primary rounded-full animate-spin" />
                       <span>جارٍ التحميل…</span>
@@ -1015,14 +1007,14 @@ function SheetViewTab() {
               )}
               {isError && (
                 <tr>
-                  <td colSpan={19} className="px-4 py-10 text-center text-destructive">
+                  <td colSpan={18} className="px-4 py-10 text-center text-destructive">
                     فشل تحميل البيانات. حاول مرة أخرى.
                   </td>
                 </tr>
               )}
               {!isLoading && !isError && rows.length === 0 && (
                 <tr>
-                  <td colSpan={19} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={18} className="px-4 py-10 text-center text-muted-foreground">
                     {search ? `لا توجد نتائج لـ «${search}»` : "لا توجد بيانات بعد"}
                   </td>
                 </tr>
@@ -1039,8 +1031,9 @@ function SheetViewTab() {
                         : r.flagged && "bg-red-50 dark:bg-red-950/30",
                     )}
                   >
+                    {/* Line Item كامل: يلف على أكتر من سطر بدل ما يتقص */}
                     <td
-                      className="px-2 py-1.5 font-mono overflow-hidden text-ellipsis whitespace-nowrap"
+                      className="px-2 py-1.5 font-mono break-words whitespace-normal"
                       dir="ltr"
                       title={r.lineItem ?? undefined}
                     >
@@ -1072,31 +1065,6 @@ function SheetViewTab() {
                           {r.descriptionTranslation}
                         </span>
                       )}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      {(() => {
-                        const list = r.categories ?? [];
-                        const primary = list.find((c) => c.isPrimary) ?? list[0];
-                        const name = primary?.categoryName ?? r.categoryName ?? null;
-                        const path = primary?.categoryPath ?? r.categoryPath ?? null;
-                        if (!name && !path) {
-                          return (
-                            <span className="text-amber-600 dark:text-amber-400">غير مصنّف</span>
-                          );
-                        }
-                        const title = [
-                          officialPath(path) ?? name,
-                          primary?.employeeName ? `المسؤول: ${primary.employeeName}` : null,
-                          list.length > 1 ? `+${list.length - 1} تصنيف` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" — ");
-                        return (
-                          <span className="block truncate" title={title}>
-                            {shortPath(path, 2) ?? name}
-                          </span>
-                        );
-                      })()}
                     </td>
                     <td className="px-2 py-1.5 whitespace-nowrap text-center">{cell(r.uom)}</td>
                     <td className="px-2 py-1.5 whitespace-nowrap">

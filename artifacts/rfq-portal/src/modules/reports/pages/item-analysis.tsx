@@ -253,7 +253,7 @@ function ItemRow({
             {pn}
           </span>
         ))}
-        {item.lineItems.slice(0, 1).map((li) => (
+        {item.lineItems.map((li) => (
           <span
             key={li}
             className="text-[11px] font-mono bg-muted text-muted-foreground rounded px-1.5 py-0.5"
@@ -381,7 +381,7 @@ function DetailPanel({ detail, loading }: { detail: AnalysisDetail | null; loadi
                   {pn}
                 </span>
               ))}
-              {detail.lineItems.slice(0, 2).map((li) => (
+              {detail.lineItems.map((li) => (
                 <span
                   key={li}
                   className="text-xs font-mono bg-muted text-muted-foreground rounded px-2 py-0.5"
