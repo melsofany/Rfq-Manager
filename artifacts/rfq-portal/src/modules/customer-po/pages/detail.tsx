@@ -592,8 +592,9 @@ export default function CustomerPoDetailPage() {
                           >
                             {it.partNo ?? "—"}
                           </td>
+                          {/* Line Item كامل — يلف بدل ما يتقص */}
                           <td
-                            className="px-4 py-2.5 font-mono text-xs overflow-hidden text-ellipsis whitespace-nowrap"
+                            className="px-4 py-2.5 font-mono text-xs break-words whitespace-normal"
                             dir="ltr"
                             title={it.lineItem ?? undefined}
                           >

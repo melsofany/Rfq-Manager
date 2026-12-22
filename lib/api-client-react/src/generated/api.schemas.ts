@@ -410,6 +410,8 @@ export interface CustomerRfqSheetRow {
   purchasePriceSupplierName?: string | null;
   /** How many supplier PO lines priced this line — 2+ means the latest one was used. */
   purchasePricePoCount?: number;
+  /** True when the supplier PO line was stored VAT-inclusive and the shown price is net of VAT. */
+  purchasePriceVatIncluded?: boolean;
   /** The supplier-PO price even when a hand entry currently overrides it. @nullable */
   poPurchasePrice?: string | null;
   /** The hand-entered price itself (null = none), so the cell can clear it. @nullable */

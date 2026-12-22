@@ -82,6 +82,7 @@ const tables = {
     customerPoItemId: "customerPoItemId",
     finalActualCost: "finalActualCost",
     referencePrice: "referencePrice",
+    taxIncluded: "taxIncluded",
   },
   // The sheet's «سعر الشراء» column names the supplier on the purchase order.
   suppliersTable: { _: "suppliers", id: "id", name: "name" },
@@ -93,6 +94,9 @@ const tables = {
     internalPoNo: "internalPoNo",
     createdAt: "createdAt",
   },
+  // VAT settings: the sheet normalizes a tax-inclusive supplier price with the
+  // rate the system already uses (`tax_settings`, statutory 14%).
+  taxSettingsTable: { _: "taxSettings", id: "id", vatRate: "vatRate" },
   // Hand-entered purchase prices (the sheet reads the whole, small table).
   purchasePriceOverridesTable: {
     _: "purchasePriceOverrides",
@@ -245,6 +249,8 @@ let ownerRows: Array<{ categoryId: number; employeeId: number; isPrimary: boolea
 const junctionInserts: any[] = [];
 // Classification-memory rows written by the PUT (the manager's decision).
 const memoryInserts: any[] = [];
+// tax_settings rows: empty ⇒ the statutory 14% VAT default.
+let taxSettingsRows: any[] = [];
 // Rows returned by GET /customer-rfq/item-categories (the «تصنيفات البنود» tab).
 let itemCategoryListRows: any[] = [];
 // Rows returned by GET /customer-rfq/unowned-categories (categories with no owner).
@@ -776,6 +782,13 @@ const dbMock: any = {
           where: vi.fn(() => chainable(supplierCategoryRows)),
         });
       }
+      // tax_settings: loadTaxSettings() reads the single row (`.limit(1)`).
+      if (table === (tables as any).taxSettingsTable) {
+        return chainable(taxSettingsRows, {
+          limit: vi.fn(() => chainable(taxSettingsRows)),
+          where: vi.fn(() => chainable(taxSettingsRows)),
+        });
+      }
       // customer name resolution (select {id}).from(customers).where().limit()
       // Also the generic fallback for tables this suite does not model (e.g. the
       // assignment tables touched by the fire-and-forget auto-assign): return an
@@ -989,6 +1002,7 @@ beforeEach(() => {
   poItemRows = [];
   supplierPurchasePriceRows = [];
   supplierPoRows = [];
+  taxSettingsRows = [];
   manualPurchasePriceRows = [];
   sheetRows = [];
   sheetRfqHeaders = null;
@@ -2896,6 +2910,75 @@ describe("GET /api/customer-rfq/sheet-view — سعر الشراء comes from th
     expect(Number(res.body.rows[0].purchasePrice)).toBe(300);
     expect(res.body.rows[0].purchasePricePoNo).toBe("SUP-PO-70");
     expect(res.body.rows[0].purchasePricePoCount).toBe(1);
+  });
+
+  it("shows a VAT-inclusive supplier PO price net of VAT (the system rate)", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    // 1,140 شامل ضريبة 14% ⇒ 1,000 صافي.
+    supplierPoRows = [supplierPoLine({ referencePrice: "1140.0000", taxIncluded: true })];
+    manualPurchasePriceRows = [];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(1000);
+    expect(res.body.rows[0].purchasePriceVatIncluded).toBe(true);
+    // The customer PO price is already net and is never touched by this.
+    expect(Number(res.body.rows[0].poUnitPrice)).toBe(125.5);
+  });
+
+  it("leaves a VAT-exclusive supplier PO price untouched", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    supplierPoRows = [supplierPoLine({ referencePrice: "1140.0000", taxIncluded: false })];
+    manualPurchasePriceRows = [];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(1140);
+    expect(res.body.rows[0].purchasePriceVatIncluded).toBe(false);
+  });
+
+  it("uses the rate stored in tax_settings, not a hard-coded one", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    taxSettingsRows = [{ vatRate: "10" }];
+    supplierPoRows = [supplierPoLine({ referencePrice: "1100.0000", taxIncluded: true })];
+    manualPurchasePriceRows = [];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    // 1,100 شامل 10% ⇒ 1,000 صافي.
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(1000);
+    expect(res.body.rows[0].purchasePriceVatIncluded).toBe(true);
+  });
+
+  it("facets and filters on the shown سعر الشراء like every other column", async () => {
+    sheetRows = [
+      { ...customerPoRow },
+      { ...customerPoRow, rfqItemId: 11, lineItem: "A2", poItemId: 91, poNo: "CUST-PO-56" },
+    ];
+    supplierPoRows = [
+      supplierPoLine({ poItemId: 90, referencePrice: "300.0000" }),
+      supplierPoLine({ poItemId: 91, lineId: 502, referencePrice: "1998.5000" }),
+    ];
+    manualPurchasePriceRows = [];
+
+    const facets = await request(testApp).get(
+      "/api/customer-rfq/sheet-view/facets?column=purchasePrice",
+    );
+    expect(facets.status).toBe(200);
+    expect(facets.body.column).toBe("purchasePrice");
+    const values = facets.body.values.map((v: any) => v.value).sort();
+    expect(values).toEqual(["1998.5", "300"]);
+
+    const include = encodeURIComponent(JSON.stringify(["1998.5"]));
+    const filtered = await request(testApp).get(
+      `/api/customer-rfq/sheet-view?purchasePriceInclude=${include}`,
+    );
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.total).toBe(1);
+    expect(filtered.body.rows[0].lineItem).toBe("A2");
   });
 });
 

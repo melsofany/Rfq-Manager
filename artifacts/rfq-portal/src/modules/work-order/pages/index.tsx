@@ -666,7 +666,7 @@ export default function WorkOrderPage() {
                       {r.partNo ?? "—"}
                     </td>
                     <td
-                      className="truncate px-3 py-3 font-mono text-xs"
+                      className="px-3 py-3 font-mono text-xs break-words whitespace-normal"
                       dir="ltr"
                       title={r.lineItem ?? undefined}
                     >
