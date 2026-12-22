@@ -178,6 +178,12 @@ let approvedRows: any[];
 let poItemRows: any[];
 // Supplier PO lines selected by the purchase-price write guard.
 let supplierPurchasePriceRows: any[];
+// Supplier PO lines backing the sheet's «سعر الشراء» column: the price comes
+// from the PO issued to the supplier, so these are what a row reads — not the
+// customer PO's own unit price. Each row: { poItemId, lineId, referencePrice,
+// finalActualCost, poNo, internalPoNo, poCreatedAt, supplierName, poStatus,
+// lineStatus }. Empty ⇒ derived from `sheetRows` (see the mock).
+let supplierPoRows: any[];
 let manualPurchasePriceRows: any[];
 // DELETE pre-check: customer_po_items joined to the RFQ's items. Empty ⇒ the
 // RFQ may be deleted; non-empty ⇒ 409 (its items are linked to a customer PO).
@@ -581,25 +587,34 @@ const dbMock: any = {
           limit: vi.fn(() => chainable(rows)),
         });
       }
-      // Sheet-view supplier cost: select({...}).from(purchaseOrderItems).where()
+      // Sheet-view supplier PO lines: select({...}).from(purchaseOrderItems)
+      // .innerJoin(purchaseOrders).leftJoin(suppliers).where(). One query feeds
+      // both the «التكلفة الفعلية» columns and the «سعر الشراء» column — the
+      // latter reads `referencePrice`, the price of the PO issued to the
+      // supplier. `supplierPoRows` sets them explicitly; otherwise one derived
+      // row per sheet row carries that row's declared supplier cost.
       if (
         table === (tables as any).purchaseOrderItemsTable &&
         arg &&
         typeof arg === "object" &&
         "finalActualCost" in arg
       ) {
-        const costRows = sheetRows
-          .filter((r: any) => r.poItemId != null)
-          .map((r: any) => ({
-            poItemId: r.poItemId,
-            lineId: r.poItemId,
-            finalActualCost: r.poFinalActualCost ?? null,
-            referencePrice: r.poReferencePrice ?? null,
-            poNo: r.poNo ?? null,
-            internalPoNo: r.poNo ?? null,
-            poCreatedAt: new Date("2025-01-20T00:00:00Z"),
-            supplierName: null,
-          }));
+        const costRows = supplierPoRows.length
+          ? supplierPoRows
+          : sheetRows
+              .filter((r: any) => r.poItemId != null)
+              .map((r: any) => ({
+                poItemId: r.poItemId,
+                lineId: r.poItemId,
+                finalActualCost: r.poFinalActualCost ?? null,
+                referencePrice: r.poReferencePrice ?? null,
+                poNo: r.supplierPoNo ?? null,
+                internalPoNo: r.supplierPoNo ?? null,
+                poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+                supplierName: null,
+                poStatus: "sent",
+                lineStatus: "pending",
+              }));
         // The purchase-price column joins the supplier PO header and the
         // supplier row; both joins return the same cost rows.
         return chainable(costRows, {
@@ -973,6 +988,7 @@ beforeEach(() => {
   approvedRows = [];
   poItemRows = [];
   supplierPurchasePriceRows = [];
+  supplierPoRows = [];
   manualPurchasePriceRows = [];
   sheetRows = [];
   sheetRfqHeaders = null;
@@ -2743,32 +2759,45 @@ describe("GET /api/customer-rfq/sheet-view", () => {
   });
 });
 
-describe("GET /api/customer-rfq/sheet-view — displayed customer PO price precedence", () => {
-  it("shows the visible customer-PO price over an older manual entry and preserves the entry", async () => {
-    sheetRows = [
-      {
-        rfqItemId: 10,
-        lineItem: "A1",
-        partNo: "P-100",
-        description: "Widget",
-        uom: "pc",
-        rfqQty: "5",
-        rfqUnitPrice: null,
-        customerRfqId: 7,
-        customerRfqNo: "CUST-001",
-        customerName: "Acme",
-        entryDate: null,
-        expiryDate: null,
-        buyerName: null,
-        poItemId: 90,
-        poNo: "CUST-PO-55",
-        poDate: "2025-01-20",
-        poQty: "3",
-        poUnitPrice: "125.50",
-        // A supplier reference price must not replace the adjacent visible PO price.
-        poReferencePrice: "300.00",
-      },
-    ];
+describe("GET /api/customer-rfq/sheet-view — سعر الشراء comes from the supplier PO", () => {
+  const customerPoRow = {
+    rfqItemId: 10,
+    lineItem: "A1",
+    partNo: "P-100",
+    description: "Widget",
+    uom: "pc",
+    rfqQty: "5",
+    rfqUnitPrice: null,
+    customerRfqId: 7,
+    customerRfqNo: "CUST-001",
+    customerName: "Acme",
+    entryDate: null,
+    expiryDate: null,
+    buyerName: null,
+    poItemId: 90,
+    poNo: "CUST-PO-55",
+    poDate: "2025-01-20",
+    poQty: "3",
+    // The customer's own PO price — never the purchase price.
+    poUnitPrice: "125.50",
+  };
+  const supplierPoLine = (over: Record<string, unknown> = {}) => ({
+    poItemId: 90,
+    lineId: 501,
+    finalActualCost: null,
+    referencePrice: "300.00",
+    poNo: "SUP-PO-77",
+    internalPoNo: "PO-2025-0012",
+    poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+    supplierName: "Delta Welding",
+    poStatus: "sent",
+    lineStatus: "pending",
+    ...over,
+  });
+
+  it("shows the supplier-PO price, not the customer PO price, over an older manual entry", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    supplierPoRows = [supplierPoLine()];
     manualPurchasePriceRows = [
       {
         rfqItemId: 10,
@@ -2782,15 +2811,95 @@ describe("GET /api/customer-rfq/sheet-view — displayed customer PO price prece
     const res = await request(testApp).get("/api/customer-rfq/sheet-view");
 
     expect(res.status).toBe(200);
-    expect(Number(res.body.rows[0].purchasePrice)).toBe(125.5);
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(300);
     expect(res.body.rows[0].purchasePriceSource).toBe("po");
-    expect(res.body.rows[0].purchasePricePoNo).toBe("CUST-PO-55");
-    expect(Number(res.body.rows[0].poPurchasePrice)).toBe(125.5);
+    expect(res.body.rows[0].purchasePricePoNo).toBe("SUP-PO-77");
+    expect(res.body.rows[0].purchasePriceSupplierName).toBe("Delta Welding");
+    expect(res.body.rows[0].purchasePricePoDate).toBe("2025-01-20");
+    expect(res.body.rows[0].purchasePricePoCount).toBe(1);
+    expect(Number(res.body.rows[0].poPurchasePrice)).toBe(300);
+    // The customer PO price stays where it belongs, in the PO columns.
+    expect(Number(res.body.rows[0].poUnitPrice)).toBe(125.5);
+    // A hand entry is hidden but preserved.
     expect(Number(res.body.rows[0].manualPurchasePrice)).toBe(99);
+  });
+
+  it("keeps the cell empty and editable when the line has a customer PO but no supplier PO", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    supplierPoRows = [];
+    manualPurchasePriceRows = [];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    expect(res.body.rows[0].purchasePrice).toBeNull();
+    expect(res.body.rows[0].purchasePriceSource).toBeNull();
+    expect(res.body.rows[0].purchasePricePoNo).toBeNull();
+    expect(res.body.rows[0].purchasePricePoCount).toBe(0);
+    // No fallback to the customer PO price or the approved supplier offer.
+    expect(Number(res.body.rows[0].poUnitPrice)).toBe(125.5);
+  });
+
+  it("uses the newest supplier PO when a line was ordered more than once, and reports the count", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    supplierPoRows = [
+      supplierPoLine({
+        lineId: 501,
+        referencePrice: "300.00",
+        poNo: "SUP-PO-70",
+        poCreatedAt: new Date("2024-11-02T00:00:00Z"),
+      }),
+      supplierPoLine({
+        lineId: 640,
+        referencePrice: "288.40",
+        poNo: "SUP-PO-77",
+        poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+      }),
+    ];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(288.4);
+    expect(res.body.rows[0].purchasePricePoNo).toBe("SUP-PO-77");
+    expect(res.body.rows[0].purchasePricePoCount).toBe(2);
+  });
+
+  it("ignores a cancelled supplier PO line, falling back to the live one", async () => {
+    sheetRows = [{ ...customerPoRow }];
+    supplierPoRows = [
+      supplierPoLine({
+        lineId: 501,
+        referencePrice: "300.00",
+        poNo: "SUP-PO-70",
+        poCreatedAt: new Date("2024-11-02T00:00:00Z"),
+      }),
+      supplierPoLine({
+        lineId: 640,
+        referencePrice: "288.40",
+        poNo: "SUP-PO-77",
+        poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+        lineStatus: "cancelled",
+      }),
+      supplierPoLine({
+        lineId: 700,
+        referencePrice: "999.00",
+        poNo: "SUP-PO-80",
+        poCreatedAt: new Date("2025-02-10T00:00:00Z"),
+        poStatus: "cancelled",
+      }),
+    ];
+
+    const res = await request(testApp).get("/api/customer-rfq/sheet-view");
+
+    expect(res.status).toBe(200);
+    expect(Number(res.body.rows[0].purchasePrice)).toBe(300);
+    expect(res.body.rows[0].purchasePricePoNo).toBe("SUP-PO-70");
+    expect(res.body.rows[0].purchasePricePoCount).toBe(1);
   });
 });
 
-describe("PUT /api/customer-rfq/purchase-price — displayed customer PO prices are locked", () => {
+describe("PUT /api/customer-rfq/purchase-price — a supplier PO price locks the cell", () => {
   it.each([
     ["a new manual price", { price: 99, force: true }],
     ["a request to clear an old manual price", { price: null }],
@@ -2817,6 +2926,21 @@ describe("PUT /api/customer-rfq/purchase-price — displayed customer PO prices 
         poUnitPrice: "125.50",
       },
     ];
+    // The supplier's PO prices the line; the customer PO price (125.50) does not.
+    supplierPoRows = [
+      {
+        poItemId: 90,
+        lineId: 501,
+        finalActualCost: null,
+        referencePrice: "118.75",
+        poNo: "SUP-PO-77",
+        internalPoNo: "PO-2025-0012",
+        poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+        supplierName: "Delta Welding",
+        poStatus: "sent",
+        lineStatus: "pending",
+      },
+    ];
     manualPurchasePriceRows = [
       {
         rfqItemId: 10,
@@ -2833,9 +2957,9 @@ describe("PUT /api/customer-rfq/purchase-price — displayed customer PO prices 
 
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({
-      error: "السعر مقفول لأنه وارد في أمر الشراء المعروض",
-      poPrice: "125.50",
-      poNo: "CUST-PO-55",
+      error: "السعر مقفول لأنه وارد في أمر الشراء الصادر للمورد",
+      poPrice: "118.75",
+      poNo: "SUP-PO-77",
     });
     expect(dbMock.insert).not.toHaveBeenCalled();
     expect(dbMock.update).not.toHaveBeenCalled();
@@ -2843,7 +2967,7 @@ describe("PUT /api/customer-rfq/purchase-price — displayed customer PO prices 
     expect(auditInserts).toHaveLength(0);
   });
 
-  it("rejects an omitted PO item id when the displayed RFQ row has a priced PO", async () => {
+  it("rejects an omitted PO item id when the row is priced by a supplier PO", async () => {
     sheetRows = [
       {
         rfqItemId: 10,
@@ -2858,14 +2982,57 @@ describe("PUT /api/customer-rfq/purchase-price — displayed customer PO prices 
         poUnitPrice: "125.50",
       },
     ];
+    supplierPoRows = [
+      {
+        poItemId: 90,
+        lineId: 501,
+        finalActualCost: null,
+        referencePrice: "118.75",
+        poNo: "SUP-PO-77",
+        internalPoNo: "PO-2025-0012",
+        poCreatedAt: new Date("2025-01-20T00:00:00Z"),
+        supplierName: "Delta Welding",
+        poStatus: "sent",
+        lineStatus: "pending",
+      },
+    ];
 
     const res = await request(testApp)
       .put("/api/customer-rfq/purchase-price")
       .send({ rfqItemId: 10, poItemId: null, price: 99 });
 
     expect(res.status).toBe(409);
-    expect(res.body.poPrice).toBe("125.50");
+    expect(res.body.poPrice).toBe("118.75");
     expect(dbMock.insert).not.toHaveBeenCalled();
+  });
+
+  it("allows a manual price on a line whose only PO is the customer's", async () => {
+    sheetRows = [
+      {
+        rfqItemId: 10,
+        lineItem: "A1",
+        partNo: "P-100",
+        description: "Widget",
+        uom: "pc",
+        rfqQty: "5",
+        customerRfqId: 7,
+        customerRfqNo: "CUST-001",
+        poItemId: 90,
+        poNo: "CUST-PO-55",
+        poDate: "2025-01-20",
+        poQty: "3",
+        poUnitPrice: "125.50",
+      },
+    ];
+    supplierPoRows = [];
+
+    const res = await request(testApp)
+      .put("/api/customer-rfq/purchase-price")
+      .send({ rfqItemId: 10, poItemId: 90, price: 77 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.purchasePrice).toBe("77");
+    expect(dbMock.insert).toHaveBeenCalled();
   });
 
   it.each([

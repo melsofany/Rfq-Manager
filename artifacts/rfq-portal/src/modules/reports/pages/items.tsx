@@ -647,8 +647,9 @@ function FilterHeader({
   );
 }
 
-// سعر الشراء (purchase price) cell. A priced customer-PO row is read-only.
-// Without a price on that row's PO, an authorized user may type a manual price.
+// سعر الشراء (purchase price) cell. The price is the unit price on the purchase
+// order issued to the SUPPLIER; a row a supplier PO prices is read-only. Without
+// such a price, an authorized user may type a manual one.
 function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit: boolean }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -657,11 +658,13 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
   const [error, setError] = useState<string | null>(null);
 
   const manual = row.manualPurchasePrice ?? null;
-  // Read the lock and display value from the same customer-PO fields that
-  // populate «رقم أمر الشراء» and «السعر» in this row.
-  const poPrice = row.poNo != null && row.poUnitPrice != null ? row.poUnitPrice : null;
-  const price = poPrice ?? manual;
-  const source = poPrice != null ? "po" : manual != null ? "manual" : null;
+  // The server resolves both the value and its source: the supplier PO line's
+  // unit price when the line is on a PO issued to a supplier, otherwise a
+  // retained hand entry. The customer's PO price («السعر» in the adjacent
+  // columns) is never the source here, so it must not be read from poUnitPrice.
+  const price = row.purchasePrice ?? null;
+  const source = row.purchasePriceSource ?? null;
+  const lockedBySupplierPo = source === "po" && price != null;
 
   const startEdit = () => {
     setValue(price ?? "");
@@ -703,7 +706,7 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
     }
   };
 
-  if (editing && poPrice == null) {
+  if (editing && !lockedBySupplierPo) {
     return (
       <div className="flex flex-col gap-0.5">
         <div className="flex items-center gap-1">
@@ -776,8 +779,13 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
     if (row.manualPurchasePriceAt)
       titleParts.push(new Date(row.manualPurchasePriceAt).toLocaleDateString("en-GB"));
   } else {
-    titleParts.push(`من أمر الشراء${row.poNo ? ` ${row.poNo}` : ""}`);
-    if (row.poDate) titleParts.push(row.poDate);
+    titleParts.push(
+      `من أمر شراء المورد${row.purchasePricePoNo ? ` ${row.purchasePricePoNo}` : ""}`,
+    );
+    if (row.purchasePriceSupplierName) titleParts.push(row.purchasePriceSupplierName);
+    if (row.purchasePricePoDate) titleParts.push(row.purchasePricePoDate);
+    if ((row.purchasePricePoCount ?? 0) > 1)
+      titleParts.push(`آخر أمر شراء من ${row.purchasePricePoCount}`);
   }
 
   return (
@@ -796,7 +804,7 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
         >
           {source === "manual" ? "يدوي" : "أمر شراء"}
         </span>
-        {canEdit && poPrice == null && (
+        {canEdit && !lockedBySupplierPo && (
           <button
             type="button"
             onClick={startEdit}
@@ -977,7 +985,9 @@ function SheetViewTab() {
                     {col === "purchasePrice" ? (
                       // سعر الشراء has no autofilter: a price is a number, not a
                       // pick-list. The tooltip says where the number comes from.
-                      <span title="سعر الشراء: من أمر شراء المورد، أو سعر مكتوب بإيد">{label}</span>
+                      <span title="سعر الشراء: من أمر الشراء الصادر للمورد، أو سعر مكتوب بإيد">
+                        {label}
+                      </span>
                     ) : (
                       <FilterHeader
                         col={col}
