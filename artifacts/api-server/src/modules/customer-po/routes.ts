@@ -116,7 +116,8 @@ async function resolveRfqNos(
 //   fulfilled       — every line item is resolved (delivered OR rejected by the
 //                     customer); resolvedPct = 100.
 export interface CustomerPoFulfillmentStatus {
-  stage: "draft" | "sent" | "po_issued" | "ready_to_deliver" | "delivered" | "fulfilled";
+  stage:
+    "draft" | "sent" | "po_issued" | "ready_to_deliver" | "delivered" | "fulfilled" | "cancelled";
   label: string;
   poIssued: boolean;
   totalItems: number;
@@ -144,6 +145,22 @@ function buildFulfillmentStatus(input: {
 
   let stage: CustomerPoFulfillmentStatus["stage"] = "draft";
   let label = "مسودة";
+
+  // A cancelled PO is settled, not in progress. Its quantities are zeroed, so the
+  // progress stages below would all read as "draft", which is exactly the stale
+  // state this feature removes.
+  if (storedStatus === "cancelled") {
+    return {
+      stage: "cancelled",
+      label: "ملغي",
+      poIssued,
+      totalItems,
+      receivedItems,
+      receivedPct,
+      deliveredItems,
+      deliveredPct: resolvedPct,
+    };
+  }
 
   if (storedStatus === "draft" && !poIssued && receivedItems === 0 && resolvedItems === 0) {
     stage = "draft";
@@ -479,6 +496,10 @@ function serialize(
     status: r.status,
     fulfillmentStatus: fulfillmentStatus ?? null,
     notes: r.notes,
+    cancelledAt: r.cancelledAt ? r.cancelledAt.toISOString() : null,
+    cancelledByEmployeeId: r.cancelledByEmployeeId ?? null,
+    cancelledByName: r.cancelledByName ?? null,
+    cancelReason: r.cancelReason ?? null,
     itemCount,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
@@ -495,7 +516,15 @@ router.get("/customer-po", requireAuth, async (req, res): Promise<void> => {
   // ILIKE and the result is paged, newest first. `offset` keeps every row
   // reachable, so a bounded page is never a silent truncation.
   const conditions = [];
-  if (status) conditions.push(eq(customerPosTable.status, status));
+  // `all` = no status filter; `live` = every PO that is still an order (a
+  // cancelled PO is out of the live view and out of every live count).
+  if (status && status !== "all") {
+    conditions.push(
+      status === "live"
+        ? ne(customerPosTable.status, "cancelled")
+        : eq(customerPosTable.status, status),
+    );
+  }
   if (search) {
     const term = `%${search}%`;
     conditions.push(
@@ -781,6 +810,13 @@ router.patch("/customer-po/:id", requireAuth, async (req, res): Promise<void> =>
     res.status(404).json({ error: "Not found" });
     return;
   }
+  // A cancelled PO is closed. It cannot be edited, re-quantified, or moved back
+  // to an active status by an ordinary update: only the explicit un-cancel
+  // (POST /customer-po/:id/reopen) reopens it, and it starts from zeroed lines.
+  if (existing.status === "cancelled") {
+    res.status(409).json({ error: "أمر الشراء ملغي، أعد تفعيله أولاً" });
+    return;
+  }
   // Admins/managers may fully edit a sent PO (the portal gates the edit UI the
   // same way); everyone else is restricted to drafts. The role comes from the
   // database, so a demotion applies without a re-login.
@@ -829,6 +865,10 @@ router.patch("/customer-po/:id", requireAuth, async (req, res): Promise<void> =>
   if (poDate !== undefined) updates.poDate = poDate || null;
   if (buyerName !== undefined) updates.buyerName = buyerName?.trim() || null;
   if (notes !== undefined) updates.notes = notes?.trim() || null;
+  if (status === "cancelled") {
+    res.status(400).json({ error: "الإلغاء له إجراء خاص، استخدم «إلغاء أمر الشراء»" });
+    return;
+  }
   if (status === "sent") updates.status = "sent";
   else if (status !== undefined) updates.status = status;
 
@@ -978,6 +1018,184 @@ router.patch("/customer-po/:id", requireAuth, async (req, res): Promise<void> =>
   });
 });
 
+// ── Cancellation (ملغي) ─────────────────────────────────────────────────────
+// A customer can cancel an order after we entered it. The record is never
+// deleted: the header keeps its number, customer and buyer, the lines keep their
+// description and price, and the status becomes «ملغي» with zeroed quantities
+// plus who cancelled it, when, and why. The supplier PO list works the same way
+// (`status = "cancelled"` with a filter), so the two pages read alike.
+
+/** Name of the employee acting on a request, for the audit row and the chip. */
+async function actingEmployeeName(employeeId: number | undefined): Promise<string | null> {
+  if (!employeeId) return null;
+  const [emp] = await db
+    .select({ name: employeesTable.name })
+    .from(employeesTable)
+    .where(eq(employeesTable.id, employeeId));
+  return emp?.name ?? null;
+}
+
+// POST /customer-po/:id/cancel — mark the PO «ملغي» and zero every line quantity.
+router.post("/customer-po/:id/cancel", requireAuth, async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = parseInt(raw, 10);
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+
+  const [existing] = await db.select().from(customerPosTable).where(eq(customerPosTable.id, id));
+  if (!existing) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  if (existing.status === "cancelled") {
+    res.status(409).json({ error: "أمر الشراء ملغي بالفعل" });
+    return;
+  }
+
+  const items = await db
+    .select()
+    .from(customerPoItemsTable)
+    .where(eq(customerPoItemsTable.customerPoId, id));
+
+  // A line that already reached the customer cannot be un-ordered by zeroing it:
+  // that would leave a delivered quantity above the ordered one and the delivery
+  // history would stop adding up. Such a PO is settled from the deliveries page.
+  const deliveredLines = items.filter(
+    (i) =>
+      (i.totalDeliveredQty ? Number(i.totalDeliveredQty) : 0) > 0 ||
+      i.deliveryStatus === "delivered",
+  );
+  if (deliveredLines.length > 0) {
+    res.status(409).json({
+      error: `لا يمكن إلغاء أمر شراء تم تسليم ${deliveredLines.length} من بنوده، راجع تسليمات العميل أولاً`,
+    });
+    return;
+  }
+
+  const cancelledByName = await actingEmployeeName(req.session.employeeId);
+  const cancelledAt = new Date();
+  const itemIds = items.map((i) => i.id);
+
+  // The status, the zeroed lines and the audit row are ONE transaction: a PO can
+  // never be marked cancelled while its quantities still read as an order.
+  await db.transaction(async (tx) => {
+    await tx
+      .update(customerPosTable)
+      .set({
+        status: "cancelled",
+        statusBeforeCancel: existing.status,
+        cancelledAt,
+        cancelledByEmployeeId: req.session.employeeId ?? null,
+        cancelledByName,
+        cancelReason: reason || null,
+      })
+      .where(eq(customerPosTable.id, id));
+
+    if (itemIds.length > 0) {
+      await tx
+        .update(customerPoItemsTable)
+        .set({ qty: "0" })
+        .where(inArray(customerPoItemsTable.id, itemIds));
+    }
+
+    await tx.insert(auditLogTable).values({
+      action: "customer_po.cancelled",
+      entityType: "customer_po",
+      entityId: id,
+      employeeId: req.session.employeeId,
+      description: `Cancelled customer PO ${existing.internalPoNo} (customer PO ${existing.customerPoNo}); zeroed ${itemIds.length} line(s)${reason ? `; reason: ${reason}` : ""}`,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent"),
+    });
+  });
+
+  const [updated] = await db.select().from(customerPosTable).where(eq(customerPosTable.id, id));
+  const itemRows = await db
+    .select()
+    .from(customerPoItemsTable)
+    .where(eq(customerPoItemsTable.customerPoId, id));
+  const rfqNoMap = await resolveRfqNos(itemRows);
+  const translationByRfqItemId = await resolveTranslations(itemRows);
+  res.json({
+    ...serialize(
+      updated,
+      itemRows.length,
+      buildFulfillmentStatus({
+        storedStatus: "cancelled",
+        poIssued: false,
+        totalItems: itemRows.length,
+        receivedItems: 0,
+        deliveredItems: 0,
+        rejectedItems: 0,
+      }),
+    ),
+    items: itemRows.map((i) => serializeItem(i, rfqNoMap, translationByRfqItemId)),
+  });
+});
+
+// POST /customer-po/:id/reopen — the explicit un-cancel. It restores the status
+// the PO had before (draft or sent) and clears the cancellation fields. The
+// quantities stay zeroed: reopening says "this order is live again", and what is
+// actually being ordered is re-entered deliberately.
+router.post("/customer-po/:id/reopen", requireAuth, async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = parseInt(raw, 10);
+
+  const [existing] = await db.select().from(customerPosTable).where(eq(customerPosTable.id, id));
+  if (!existing) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  if (existing.status !== "cancelled") {
+    res.status(409).json({ error: "أمر الشراء غير ملغي" });
+    return;
+  }
+
+  const restored = existing.statusBeforeCancel === "sent" ? "sent" : "draft";
+  const reopenedByName = await actingEmployeeName(req.session.employeeId);
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(customerPosTable)
+      .set({
+        status: restored,
+        statusBeforeCancel: null,
+        cancelledAt: null,
+        cancelledByEmployeeId: null,
+        cancelledByName: null,
+        cancelReason: null,
+      })
+      .where(eq(customerPosTable.id, id));
+
+    await tx.insert(auditLogTable).values({
+      action: "customer_po.reopened",
+      entityType: "customer_po",
+      entityId: id,
+      employeeId: req.session.employeeId,
+      description: `Reopened cancelled customer PO ${existing.internalPoNo} as ${restored}${reopenedByName ? ` (by ${reopenedByName})` : ""}; line quantities stay zeroed until re-entered`,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent"),
+    });
+  });
+
+  const [updated] = await db.select().from(customerPosTable).where(eq(customerPosTable.id, id));
+  const itemRows = await db
+    .select()
+    .from(customerPoItemsTable)
+    .where(eq(customerPoItemsTable.customerPoId, id));
+  const rfqNoMap = await resolveRfqNos(itemRows);
+  const translationByRfqItemId = await resolveTranslations(itemRows);
+  const fulfillment = await computeFulfillmentStatus(
+    id,
+    updated.status,
+    updated.customerPoNo,
+    itemRows,
+  );
+  res.json({
+    ...serialize(updated, itemRows.length, fulfillment),
+    items: itemRows.map((i) => serializeItem(i, rfqNoMap, translationByRfqItemId)),
+  });
+});
+
 // DELETE /customer-po/:id — delete a draft
 router.delete("/customer-po/:id", requireAuth, async (req, res): Promise<void> => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
@@ -985,6 +1203,10 @@ router.delete("/customer-po/:id", requireAuth, async (req, res): Promise<void> =
   const [existing] = await db.select().from(customerPosTable).where(eq(customerPosTable.id, id));
   if (!existing) {
     res.status(404).json({ error: "Not found" });
+    return;
+  }
+  if (existing.status === "cancelled") {
+    res.status(400).json({ error: "أمر الشراء ملغي، وسجله محفوظ ولا يُحذف" });
     return;
   }
   if (existing.status !== "draft") {
