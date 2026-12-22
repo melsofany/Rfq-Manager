@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { canOwnCategories, hasPermission } from "@/lib/permissions";
+import { EmployeeKpiPanel } from "@/modules/reports/components/EmployeeKpiPanel";
 import PermissionsEditor, { type PermissionsValue } from "./permissions-editor";
 import {
   Plus,
@@ -716,6 +717,9 @@ export default function EmployeesPage() {
                 </div>
               </div>
             )}
+
+            {/* عدادات الموظفين على الإسناد الموجود */}
+            <EmployeeKpiPanel />
 
             {/* Employees Table */}
             <div className="bg-card border border-border rounded-lg overflow-hidden">
