@@ -806,7 +806,12 @@ router.get("/analytics/overview", requireAuth, async (_req, res): Promise<void> 
     db.select({ cnt: count() }).from(purchaseOrdersTable),
     db.select({ cnt: count() }).from(rfqItemsTable),
     db.select({ cnt: count() }).from(customerRfqsTable),
-    db.select({ cnt: count() }).from(customerPosTable),
+    // Cancelled customer POs are not live orders: they are kept for the history
+    // but must not inflate the dashboard's PO count.
+    db
+      .select({ cnt: count() })
+      .from(customerPosTable)
+      .where(ne(customerPosTable.status, "cancelled")),
     db.select({ cnt: count() }).from(customersTable).where(eq(customersTable.isActive, true)),
     db
       .select({ cnt: count() })
