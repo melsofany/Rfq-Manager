@@ -2868,15 +2868,13 @@ export async function initDb(): Promise<void> {
          FROM ${table} cat`,
       );
       const plan = planCategoryDedupe(
-        (rows as Array<Record<string, unknown>>).map(
-          (r): CategoryRow => ({
-            id: Number(r.id),
-            name: String(r.name),
-            parentId: r.parent_id == null ? null : Number(r.parent_id),
-            isActive: r.is_active as boolean,
-            refCount: Number(r.ref_count ?? 0),
-          }),
-        ),
+        (rows as Array<Record<string, unknown>>).map((r): CategoryRow => ({
+          id: Number(r.id),
+          name: String(r.name),
+          parentId: r.parent_id == null ? null : Number(r.parent_id),
+          isActive: r.is_active as boolean,
+          refCount: Number(r.ref_count ?? 0),
+        })),
       );
       for (const stmt of categoryDedupeSql(table, [...refs], plan, { parentColumn: parent })) {
         await client.query(stmt);
