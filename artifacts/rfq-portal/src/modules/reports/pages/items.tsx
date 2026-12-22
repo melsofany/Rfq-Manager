@@ -647,9 +647,8 @@ function FilterHeader({
   );
 }
 
-// ─── سعر الشراء (purchase price) cell ─────────────────────────────────────────
-// A supplier-PO price is always read-only. When a line has no PO price, someone
-// holding `items:purchase-price` may type a manual price into the cell.
+// سعر الشراء (purchase price) cell. A priced customer-PO row is read-only.
+// Without a price on that row's PO, an authorized user may type a manual price.
 function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit: boolean }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -657,10 +656,12 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const price = row.purchasePrice ?? null;
-  const source = row.purchasePriceSource ?? null;
   const manual = row.manualPurchasePrice ?? null;
-  const poPrice = row.poPurchasePrice ?? null;
+  // Read the lock and display value from the same customer-PO fields that
+  // populate «رقم أمر الشراء» and «السعر» in this row.
+  const poPrice = row.poNo != null && row.poUnitPrice != null ? row.poUnitPrice : null;
+  const price = poPrice ?? manual;
+  const source = poPrice != null ? "po" : manual != null ? "manual" : null;
 
   const startEdit = () => {
     setValue(price ?? "");
@@ -774,15 +775,9 @@ function PurchasePriceCell({ row, canEdit }: { row: CustomerRfqSheetRow; canEdit
     if (row.manualPurchasePriceBy) titleParts.push(row.manualPurchasePriceBy);
     if (row.manualPurchasePriceAt)
       titleParts.push(new Date(row.manualPurchasePriceAt).toLocaleDateString("en-GB"));
-    if (poPrice != null) titleParts.push(`أمر الشراء يقول ${fmtPrice(Number(poPrice))}`);
   } else {
-    titleParts.push(
-      `من أمر شراء المورد${row.purchasePricePoNo ? ` ${row.purchasePricePoNo}` : ""}`,
-    );
-    if (row.purchasePriceSupplierName) titleParts.push(row.purchasePriceSupplierName);
-    if (row.purchasePricePoDate) titleParts.push(row.purchasePricePoDate);
-    if ((row.purchasePricePoCount ?? 0) > 1)
-      titleParts.push(`الأحدث من ${row.purchasePricePoCount} أوامر شراء`);
+    titleParts.push(`من أمر الشراء${row.poNo ? ` ${row.poNo}` : ""}`);
+    if (row.poDate) titleParts.push(row.poDate);
   }
 
   return (
