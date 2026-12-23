@@ -2059,10 +2059,13 @@ router.get("/whatsapp/chats/:phone", requireAuth, async (req, res): Promise<void
     .where(eq(whatsappChatsTable.phone, phone))
     .orderBy(desc(whatsappChatsTable.createdAt))
     .limit(200);
+  // Mark the conversation read. Only the unread rows: rewriting every message on
+  // the number turned a chat open into a wide UPDATE that deadlocked against the
+  // WhatsApp ingest writer and timed out under load (500 on GET /whatsapp/chats/:phone).
   await db
     .update(whatsappChatsTable)
     .set({ isRead: true })
-    .where(eq(whatsappChatsTable.phone, phone));
+    .where(and(eq(whatsappChatsTable.phone, phone), eq(whatsappChatsTable.isRead, false)));
 
   // Attach reactions to each message
   const msgIds = messages.map((m) => m.waMessageId).filter(Boolean) as string[];
