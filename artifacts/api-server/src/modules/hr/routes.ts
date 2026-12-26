@@ -157,6 +157,25 @@ function minutesOf(hhmmss: string): number {
   return h * 60 + m;
 }
 
+/** Today on the company calendar (Cairo) as YYYY-MM-DD — not the server's UTC day. */
+function cairoTodayYmd(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+}
+
+/**
+ * Was this employee on the books on `date`?
+ *
+ * Someone hired on the 24th was not absent on the 1st. Payroll has always
+ * started its absence window at the hire date (`absenceDates`), so attendance
+ * that counted from the start of the month reported a brand-new hire as absent
+ * for every working day before they joined — and the screen and the payroll
+ * disagreed about the same person. A record with no hire date predates the
+ * field and is treated as always employed.
+ */
+function employedOn(hireDate: string | null, date: string): boolean {
+  return !hireDate || hireDate <= date;
+}
+
 router.use("/hr", requireAuth, requireHr, requireHrWrite);
 
 // ── Employees ───────────────────────────────────────────────────────────────
@@ -460,11 +479,13 @@ export async function buildAttendance(date: string): Promise<AttendanceOutcome> 
   next.setUTCDate(next.getUTCDate() + 1);
   const nextDate = next.toISOString().slice(0, 10);
 
-  const employees = await db
-    .select()
-    .from(hrEmployeesTable)
-    .where(eq(hrEmployeesTable.status, "active"))
-    .orderBy(asc(hrEmployeesTable.employeeNo));
+  const employees = (
+    await db
+      .select()
+      .from(hrEmployeesTable)
+      .where(eq(hrEmployeesTable.status, "active"))
+      .orderBy(asc(hrEmployeesTable.employeeNo))
+  ).filter((e) => employedOn(e.hireDate, date));
   const punches = await db
     .select()
     .from(hrAttendancePunchesTable)
@@ -728,10 +749,18 @@ export async function buildAttendanceRange(
     return { ok: false, error: "تاريخ البداية أو النهاية غير صالح" };
   }
   if (from > to) return { ok: false, error: "تاريخ البداية بعد تاريخ النهاية" };
-  const days = daysBetween(from, to);
-  if (days.length > 62) {
+  const requestedDays = daysBetween(from, to);
+  if (requestedDays.length > 62) {
     return { ok: false, error: "المدة أطول من 62 يوم — قسّم التقرير لفترات أقصر" };
   }
+  // A day that has not happened yet cannot be missed. The window stops at
+  // today, the same rule payroll's absenceDates() applies — asking for the
+  // whole of a month that is still running must not charge the rest of it.
+  const days = requestedDays.filter((d) => d <= cairoTodayYmd());
+  if (!days.length) {
+    return { ok: true, body: { from, to, rows: [], employees: [], totals: emptyRangeTotals() } };
+  }
+  const lastDay = days[days.length - 1];
 
   const configured = await loadWorkShift();
   const shiftStart = configured?.start ?? "09:00";
@@ -753,7 +782,9 @@ export async function buildAttendanceRange(
         : eq(hrEmployeesTable.status, "active"),
     )
     .orderBy(asc(hrEmployeesTable.employeeNo));
-  if (!employees.length) {
+  // Nobody hired after the last day of the report belongs in it.
+  const onBooks = employees.filter((e) => employedOn(e.hireDate, lastDay));
+  if (!onBooks.length) {
     return { ok: true, body: { from, to, rows: [], employees: [], totals: emptyRangeTotals() } };
   }
 
@@ -814,10 +845,13 @@ export async function buildAttendanceRange(
   const exceptionRows = await db.select().from(hrAttendanceExceptionsTable);
   const exceptionByEmp = new Map(exceptionRows.map((r) => [r.employeeId, r]));
 
-  const byEmployee = new Map<number, AttendanceDayRow[]>();
-  for (const e of employees) {
-    const perDay: AttendanceDayRow[] = [];
+  const byEmployee = new Map<number, (AttendanceDayRow & { date: string })[]>();
+  for (const e of onBooks) {
+    const perDay: (AttendanceDayRow & { date: string })[] = [];
     for (const date of days) {
+      // A day before the hire date is not this employee's day at all: no row,
+      // and no absence.
+      if (!employedOn(e.hireDate, date)) continue;
       const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
       const holidayName = calendar.holidays.get(date) ?? null;
       const dayOff: DayOff | null = holidayName
@@ -828,8 +862,8 @@ export async function buildAttendanceRange(
       const leave = leaveRows.find(
         (l) => l.employeeId === e.id && l.startDate <= date && l.endDate >= date,
       );
-      perDay.push(
-        buildDayRow({
+      perDay.push({
+        ...buildDayRow({
           employee: e,
           punches: e.biometricPin ? (punchesByPinDay.get(`${e.biometricPin}|${date}`) ?? []) : [],
           shiftStart,
@@ -840,12 +874,13 @@ export async function buildAttendanceRange(
           leave: leave ? { nameAr: leave.nameAr, paid: leave.paid } : null,
           dayOff,
         }),
-      );
+        date,
+      });
     }
     byEmployee.set(e.id, perDay);
   }
 
-  const employeeSummaries = employees.map((e) => {
+  const employeeSummaries = onBooks.map((e) => {
     const perDay = byEmployee.get(e.id) ?? [];
     const worked = perDay.filter((r) => !r.absent && !r.dayOffKind);
     return {
@@ -863,14 +898,12 @@ export async function buildAttendanceRange(
     };
   });
 
-  // Attach the date on each row (buildDayRow does not know it), then keep only
-  // working days — a weekly day off / holiday is reported at the summary level.
+  // Each row carries its own date already (a range can skip days before a
+  // hire); keep only working days — a weekly day off / holiday is reported at
+  // the summary level.
   const datedRows: (AttendanceDayRow & { date: string })[] = [];
-  for (const e of employees) {
-    const perDay = byEmployee.get(e.id) ?? [];
-    for (let i = 0; i < perDay.length; i += 1) {
-      const row = perDay[i] as AttendanceDayRow & { date: string };
-      row.date = days[i];
+  for (const e of onBooks) {
+    for (const row of byEmployee.get(e.id) ?? []) {
       if (!row.dayOffKind) datedRows.push(row);
     }
   }
