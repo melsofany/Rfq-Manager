@@ -21,13 +21,18 @@ const rfqTbl = { _: "rfq", id: "id", status: "status", expiresAt: "expiresAt" };
 const suppliersTbl = { _: "suppliers" };
 const offersTbl = { _: "offers", rfqId: "rfqId", supplierId: "supplierId", id: "id" };
 const offerItemsTbl = { _: "offerItems" };
-const rfqItemsTbl = { _: "rfqItems" };
+const rfqItemsTbl = { _: "rfqItems", id: "id", rfqId: "rfqId" };
+const sentLogItemsTbl = { _: "sentLogItems", sentLogId: "sentLogId", rfqItemId: "rfqItemId" };
 const auditTbl = { _: "audit" };
 
 // Per-test state.
 let sentLogRow: any;
 let rfqRow: any;
 let existingOfferRow: any | null;
+/** The RFQ's own lines. */
+let rfqLineRows: any[];
+/** Lines this send covered. Empty = the whole RFQ (no scope rows). */
+let scopeRows: number[];
 const insertedOffers: any[] = [];
 const offerUpdates: any[] = [];
 
@@ -41,6 +46,16 @@ const dbMock: any = {
           leftJoin: vi.fn(() => withWhere()),
           where: vi.fn(() => chainable(rows)),
         });
+      }
+      if (table === rfqItemsTbl) {
+        return chainable(rfqLineRows, {
+          where: vi.fn(() => chainable(rfqLineRows)),
+          orderBy: vi.fn(() => chainable(rfqLineRows)),
+        });
+      }
+      if (table === sentLogItemsTbl) {
+        const rows = scopeRows.map((id) => ({ rfqItemId: id }));
+        return chainable(rows, { where: vi.fn(() => chainable(rows)) });
       }
       if (table === offersTbl) {
         return chainable(existingOfferRow ? [existingOfferRow] : [], {
@@ -86,6 +101,7 @@ vi.mock("@workspace/db", () => ({
   offersTable: offersTbl,
   offerItemsTable: offerItemsTbl,
   rfqItemsTable: rfqItemsTbl,
+  sentLogItemsTable: sentLogItemsTbl,
   auditLogTable: auditTbl,
 }));
 
@@ -117,6 +133,8 @@ beforeEach(() => {
     closeDate: null,
   };
   existingOfferRow = null;
+  rfqLineRows = [{ id: 50 }, { id: 51 }];
+  scopeRows = [];
 });
 
 describe("POST /api/pricing/:token/submit — «من أحضر السعر»", () => {
@@ -155,5 +173,47 @@ describe("POST /api/pricing/:token/submit — «من أحضر السعر»", () 
       .send({ items: [{ rfqItemId: 50, price: 9 }] });
     expect(res.status).toBe(201);
     expect(insertedOffers[0].employeeId).toBe(null);
+  });
+});
+
+describe("POST /api/pricing/:token/submit — per-line scope", () => {
+  it("refuses a line the operator did not send in this link", async () => {
+    scopeRows = [50];
+    const res = await request(testApp)
+      .post("/api/pricing/tok-1/submit")
+      .send({ items: [{ rfqItemId: 51, price: 10 }] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("في بنود مش من ضمن اللي اتبعتتلك في اللينك ده");
+    expect(insertedOffers.length).toBe(0);
+  });
+
+  it("accepts a line the link carried", async () => {
+    scopeRows = [50];
+    const res = await request(testApp)
+      .post("/api/pricing/tok-1/submit")
+      .send({ items: [{ rfqItemId: 50, price: 10 }] });
+    expect(res.status).toBe(201);
+    expect(insertedOffers.length).toBe(1);
+  });
+
+  it("keeps whole-RFQ sends working (no scope rows = every line)", async () => {
+    scopeRows = [];
+    const res = await request(testApp)
+      .post("/api/pricing/tok-1/submit")
+      .send({
+        items: [
+          { rfqItemId: 50, price: 10 },
+          { rfqItemId: 51, price: 12 },
+        ],
+      });
+    expect(res.status).toBe(201);
+  });
+
+  it("refuses a line that belongs to another RFQ", async () => {
+    scopeRows = [];
+    const res = await request(testApp)
+      .post("/api/pricing/tok-1/submit")
+      .send({ items: [{ rfqItemId: 999, price: 10 }] });
+    expect(res.status).toBe(400);
   });
 });

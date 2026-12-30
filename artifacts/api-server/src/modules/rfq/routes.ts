@@ -10,6 +10,7 @@ import {
   rfqTable,
   rfqItemsTable,
   sentLogTable,
+  sentLogItemsTable,
   suppliersTable,
   employeesTable,
   offersTable,
@@ -1170,11 +1171,13 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     closeDate,
     notes: sendNotes,
     force,
+    itemIds,
   } = req.body as {
     supplierIds: number[];
     closeDate?: string;
     notes?: string;
     force?: boolean;
+    itemIds?: number[];
   };
 
   if (!supplierIds?.length) {
@@ -1188,7 +1191,39 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const items = await db.select().from(rfqItemsTable).where(eq(rfqItemsTable.rfqId, rfqId));
+  const allItems = await db
+    .select()
+    .from(rfqItemsTable)
+    .where(eq(rfqItemsTable.rfqId, rfqId))
+    .orderBy(rfqItemsTable.id);
+
+  // ── البنود اللي هتتبعت ──────────────────────────────────────────────────
+  // The operator may tick only some lines. `itemIds` names them; leaving it out
+  // means the whole RFQ, which is how every send worked before. The scope is
+  // stored with the sent-log row (sent_log_items), so the supplier's link, the
+  // email and the WhatsApp PDF all carry exactly these lines.
+  const requestedItemIds = Array.isArray(itemIds)
+    ? [...new Set(itemIds.filter((v) => Number.isInteger(v)))]
+    : null;
+  if (requestedItemIds) {
+    const known = new Set(allItems.map((i) => i.id));
+    const unknown = requestedItemIds.filter((id) => !known.has(id));
+    if (unknown.length) {
+      res.status(400).json({ error: `بنود مش من ضمن الطلب: ${unknown.join(", ")}` });
+      return;
+    }
+    if (!requestedItemIds.length) {
+      res.status(400).json({ error: "اختار بند واحد على الأقل" });
+      return;
+    }
+  }
+  const items = requestedItemIds
+    ? allItems.filter((i) => requestedItemIds.includes(i.id))
+    : allItems;
+  // null = the whole RFQ, so no scope rows are written and the link shows every
+  // line; a list = this send covers exactly those lines.
+  const scopedItemIds = requestedItemIds ? items.map((i) => i.id) : null;
+
   const suppliers = await db
     .select()
     .from(suppliersTable)
@@ -1220,7 +1255,15 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
   const baseUrl = resolvePublicBaseUrl(req);
 
   req.log.info(
-    { rfqId, rfqNo: rfq.internalRfqNo, supplierCount: suppliers.length, force: !!force, baseUrl },
+    {
+      rfqId,
+      rfqNo: rfq.internalRfqNo,
+      supplierCount: suppliers.length,
+      lineCount: items.length,
+      scopedLines: scopedItemIds?.length ?? null,
+      force: !!force,
+      baseUrl,
+    },
     "RFQ send: starting",
   );
 
@@ -1277,13 +1320,23 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
         await tx
           .delete(sentLogTable)
           .where(and(eq(sentLogTable.rfqId, rfqId), eq(sentLogTable.supplierId, supplier.id)));
-        await tx.insert(sentLogTable).values({
-          rfqId,
-          supplierId: supplier.id,
-          employeeId: req.session.employeeId,
-          token,
-          closeDate,
-        });
+        const [created] = await tx
+          .insert(sentLogTable)
+          .values({
+            rfqId,
+            supplierId: supplier.id,
+            employeeId: req.session.employeeId,
+            token,
+            closeDate,
+          })
+          .returning({ id: sentLogTable.id });
+        // The old row's lines went with it (ON DELETE CASCADE); the new row
+        // carries this send's scope.
+        if (scopedItemIds) {
+          await tx
+            .insert(sentLogItemsTable)
+            .values(scopedItemIds.map((rfqItemId) => ({ sentLogId: created.id, rfqItemId })));
+        }
       });
       req.log.info(
         { rfqId, supplierId: supplier.id, supplierName: supplier.name },
@@ -1292,13 +1345,21 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     } else {
       // First-time send: insert fresh row
       token = generateToken();
-      await db.insert(sentLogTable).values({
-        rfqId,
-        supplierId: supplier.id,
-        employeeId: req.session.employeeId,
-        token,
-        closeDate,
-      });
+      const [created] = await db
+        .insert(sentLogTable)
+        .values({
+          rfqId,
+          supplierId: supplier.id,
+          employeeId: req.session.employeeId,
+          token,
+          closeDate,
+        })
+        .returning({ id: sentLogTable.id });
+      if (scopedItemIds) {
+        await db
+          .insert(sentLogItemsTable)
+          .values(scopedItemIds.map((rfqItemId) => ({ sentLogId: created.id, rfqItemId })));
+      }
     }
 
     const pricingUrl = `${baseUrl}/q/${token}`;
