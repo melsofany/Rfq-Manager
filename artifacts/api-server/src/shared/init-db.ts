@@ -211,6 +211,13 @@ export async function initDb(): Promise<void> {
         offer_submitted BOOLEAN NOT NULL DEFAULT false,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS sent_log_items (
+        id SERIAL PRIMARY KEY,
+        sent_log_id INTEGER NOT NULL REFERENCES sent_log(id) ON DELETE CASCADE,
+        rfq_item_id INTEGER NOT NULL REFERENCES rfq_items(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (sent_log_id, rfq_item_id)
+      );
       CREATE TABLE IF NOT EXISTS offers (
         id SERIAL PRIMARY KEY,
         rfq_id INTEGER NOT NULL REFERENCES rfq(id) ON DELETE CASCADE,
@@ -2022,6 +2029,7 @@ export async function initDb(): Promise<void> {
       `CREATE INDEX IF NOT EXISTS idx_sent_log_rfq ON sent_log (rfq_id)`,
       `CREATE INDEX IF NOT EXISTS idx_sent_log_supplier ON sent_log (supplier_id)`,
       `CREATE INDEX IF NOT EXISTS idx_sent_log_employee ON sent_log (employee_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_sent_log_items_sent ON sent_log_items (sent_log_id)`,
       `CREATE INDEX IF NOT EXISTS idx_customer_po_items_po ON customer_po_items (customer_po_id)`,
       `CREATE INDEX IF NOT EXISTS idx_customer_po_items_rfq ON customer_po_items (customer_rfq_id)`,
       `CREATE INDEX IF NOT EXISTS idx_rfq_items_rfq ON rfq_items (rfq_id)`,

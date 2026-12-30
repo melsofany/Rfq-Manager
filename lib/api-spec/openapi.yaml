@@ -3195,6 +3195,10 @@ components:
           type: string
         notes:
           type: string
+        itemIds:
+          type: array
+          items:
+            type: integer
 
     SendRfqResult:
       type: object

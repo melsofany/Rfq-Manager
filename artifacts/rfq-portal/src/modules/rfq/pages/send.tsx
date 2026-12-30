@@ -4,11 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetRfq,
   useListSuppliers,
+  useListRfqItems,
   useListCategories,
   useSendRfqToSuppliers,
   useGetRfqSentLog,
   getGetRfqQueryKey,
   getListSuppliersQueryKey,
+  getListRfqItemsQueryKey,
   getGetRfqSentLogQueryKey,
   getListCategoriesQueryKey,
   type SendRfqInput,
@@ -16,6 +18,7 @@ import {
 import { Layout } from "@/components/Layout";
 import { SupplierPicker } from "../components/SupplierPicker";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -97,6 +100,26 @@ export default function SendRfqPage() {
     },
   });
 
+  // ── بنود الطلب: المشرف بيختار إيه اللي يتبعت ──────────────────────────────
+  const { data: rfqItems = [] } = useListRfqItems(rfqId, {
+    query: { queryKey: getListRfqItemsQueryKey(rfqId), enabled: !!rfqId },
+  });
+  // كل البنود متعلمة افتراضياً — الإرسال القديم (الطلب كله) هو الاصل.
+  // null = لسه ما اتحملتش البنود.
+  const [tickedLineIds, setTickedLineIds] = useState<Set<number> | null>(null);
+  useEffect(() => {
+    if (tickedLineIds !== null || !rfqItems.length) return;
+    setTickedLineIds(new Set(rfqItems.map((i) => i.id)));
+  }, [rfqItems, tickedLineIds]);
+  const ticked = tickedLineIds ?? new Set(rfqItems.map((i) => i.id));
+  const allLinesTicked = rfqItems.every((i) => ticked.has(i.id));
+  const toggleLine = (id: number) => {
+    const next = new Set(ticked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setTickedLineIds(next);
+  };
+
   // ── منطق الإرسال مع التحقق من الإرسال المسبق ─────────────────────────────
   const doSend = (force: boolean) => {
     sendMutation.mutate({
@@ -104,6 +127,9 @@ export default function SendRfqPage() {
       data: {
         supplierIds: Array.from(selectedIds),
         closeDate: closeDate || undefined,
+        // لو فيه بند مش متعلم، نبعته بالبنود المختارة بالظبط. لو كله متعلم
+        // ما بنبعتش itemIds خالص — ده معناه «الطلب كله» في السيرفر.
+        ...(rfqItems.length && !allLinesTicked ? { itemIds: Array.from(ticked) } : {}),
         // force مدعوم في الـ backend لإعادة الإرسال
         ...(force ? { force: true } : {}),
       } as SendRfqInput,
@@ -307,6 +333,75 @@ export default function SendRfqPage() {
           </div>
         </div>
 
+        {/* ── البنود اللي هتتبعت ────────────────────────────────────────────── */}
+        <div className="bg-card border border-border rounded-lg overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-border bg-muted/20">
+            <div>
+              <p className="text-sm font-medium text-foreground">بنود الطلب</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {rfqItems.length
+                  ? `${ticked.size} من ${rfqItems.length} بند هيتبعت`
+                  : "جاري تحميل البنود..."}
+              </p>
+            </div>
+            {rfqItems.length > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTickedLineIds(new Set(rfqItems.map((i) => i.id)))}
+                  className="text-xs px-2.5 py-1 rounded border border-border text-muted-foreground hover:text-foreground"
+                >
+                  تحديد الكل
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTickedLineIds(new Set())}
+                  className="text-xs px-2.5 py-1 rounded border border-border text-muted-foreground hover:text-foreground"
+                >
+                  إلغاء الكل
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="max-h-80 overflow-y-auto divide-y divide-border">
+            {rfqItems.map((item) => (
+              <label
+                key={item.id}
+                className="flex items-start gap-3 px-4 py-2.5 cursor-pointer hover:bg-muted/20"
+              >
+                <Checkbox
+                  checked={ticked.has(item.id)}
+                  onCheckedChange={() => toggleLine(item.id)}
+                  className="mt-0.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
+                    {item.lineItem && <span className="font-mono">#{item.lineItem}</span>}
+                    {item.partNo && <span className="font-mono">{item.partNo}</span>}
+                    {item.qty != null && (
+                      <span>
+                        {item.qty} {item.uom ?? ""}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm text-foreground leading-snug">{item.description}</p>
+                </div>
+              </label>
+            ))}
+          </div>
+
+          {!rfqItems.length && (
+            <p className="px-4 py-3 text-sm text-muted-foreground">الطلب مافيهوش بنود لسه.</p>
+          )}
+
+          {rfqItems.length > 0 && !allLinesTicked && (
+            <p className="px-4 py-2 text-xs text-amber-700 bg-amber-50 border-t border-amber-200">
+              البنود اللي مش متعلمة مش هتوصل للمورد — لا في اللينك ولا في الـ PDF ولا في الواتساب.
+            </p>
+          )}
+        </div>
+
         {/* تنبيه الإرسال المسبق في الاختيار الحالي */}
         {selectedAlreadySentCount > 0 && (
           <div className="flex items-start gap-2.5 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-sm text-amber-800">
@@ -346,7 +441,7 @@ export default function SendRfqPage() {
             </Link>
             <Button
               onClick={handleSend}
-              disabled={!selectedIds.size || sendMutation.isPending}
+              disabled={!selectedIds.size || !ticked.size || sendMutation.isPending}
               className="gap-1.5"
             >
               <Send size={14} />

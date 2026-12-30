@@ -1167,6 +1167,7 @@ export interface SendRfqInput {
   supplierIds: number[];
   closeDate?: string;
   notes?: string;
+  itemIds?: number[];
 }
 
 export type SendRfqResultDetailsItem = {

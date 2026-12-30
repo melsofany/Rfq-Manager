@@ -1,7 +1,15 @@
-import { pgTable, text, serial, timestamp, integer, boolean } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  serial,
+  timestamp,
+  integer,
+  boolean,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
-import { rfqTable } from "./rfq";
+import { rfqTable, rfqItemsTable } from "./rfq";
 import { suppliersTable } from "./suppliers";
 import { employeesTable } from "./employees";
 
@@ -30,3 +38,32 @@ export const insertSentLogSchema = createInsertSchema(sentLogTable).omit({
 });
 export type InsertSentLog = z.infer<typeof insertSentLogSchema>;
 export type SentLog = typeof sentLogTable.$inferSelect;
+
+/**
+ * The lines a single send actually carried.
+ *
+ * One RFQ can go out in parts: the operator may tick two lines for one
+ * supplier and leave the rest for another. `sent_log` records the send as a
+ * whole; this table records WHICH lines it covered, so the supplier link shows
+ * exactly those lines and nothing else.
+ *
+ * A send with no rows here means "the whole RFQ" — that is how every send
+ * worked before per-line sending existed, so old rows keep their meaning and
+ * need no backfill.
+ */
+export const sentLogItemsTable = pgTable(
+  "sent_log_items",
+  {
+    id: serial("id").primaryKey(),
+    sentLogId: integer("sent_log_id")
+      .notNull()
+      .references(() => sentLogTable.id, { onDelete: "cascade" }),
+    rfqItemId: integer("rfq_item_id")
+      .notNull()
+      .references(() => rfqItemsTable.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("sent_log_items_unique").on(t.sentLogId, t.rfqItemId)],
+);
+
+export type SentLogItem = typeof sentLogItemsTable.$inferSelect;

@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   db,
   sentLogTable,
+  sentLogItemsTable,
   rfqTable,
   rfqItemsTable,
   suppliersTable,
@@ -16,6 +17,20 @@ import {
 } from "../../shared/item-description-translation";
 
 const router = Router();
+
+/**
+ * The lines one send covers, or null when it covers the whole RFQ.
+ *
+ * A send with no sent_log_items rows predates per-line sending, and a send that
+ * ticked every line writes none either — both mean "every line".
+ */
+async function sentLogScope(sentLogId: number): Promise<Set<number> | null> {
+  const rows = await db
+    .select({ rfqItemId: sentLogItemsTable.rfqItemId })
+    .from(sentLogItemsTable)
+    .where(eq(sentLogItemsTable.sentLogId, sentLogId));
+  return rows.length ? new Set(rows.map((r) => r.rfqItemId)) : null;
+}
 
 router.get("/pricing/:token", async (req, res): Promise<void> => {
   const { token } = req.params;
@@ -63,7 +78,15 @@ router.get("/pricing/:token", async (req, res): Promise<void> => {
     log.log.closeDate != null
       ? isDateStringExpired(log.log.closeDate)
       : log.rfq.expiresAt != null && isTimestampExpired(log.rfq.expiresAt);
-  const items = await db.select().from(rfqItemsTable).where(eq(rfqItemsTable.rfqId, log.rfq.id));
+  const allItems = await db
+    .select()
+    .from(rfqItemsTable)
+    .where(eq(rfqItemsTable.rfqId, log.rfq.id))
+    .orderBy(rfqItemsTable.id);
+  // Only the lines this send carried: the link is the supplier's whole view of
+  // the request, so filtering here is what keeps a partial send partial.
+  const scope = await sentLogScope(log.log.id);
+  const items = scope ? allItems.filter((i) => scope.has(i.id)) : allItems;
   // The Arabic second line the supplier reads under each description. Resolved
   // by part number against the item master — never by matching descriptions.
   const translations = await loadDescriptionTranslationsByPart(items.map((i) => i.partNo));
@@ -204,6 +227,23 @@ router.post("/pricing/:token/submit", async (req, res): Promise<void> => {
 
   if (!items?.length) {
     res.status(400).json({ error: "Items required" });
+    return;
+  }
+
+  // Every submitted line must be one this supplier was actually sent. A line
+  // the operator held back, or one from another RFQ, is refused rather than
+  // priced.
+  const rfqLineIds = new Set(
+    (
+      await db
+        .select({ id: rfqItemsTable.id })
+        .from(rfqItemsTable)
+        .where(eq(rfqItemsTable.rfqId, log.rfq.id))
+    ).map((r) => r.id),
+  );
+  const allowedLineIds = (await sentLogScope(log.log.id)) ?? rfqLineIds;
+  if (items.some((i) => !allowedLineIds.has(i.rfqItemId))) {
+    res.status(400).json({ error: "في بنود مش من ضمن اللي اتبعتتلك في اللينك ده" });
     return;
   }
 
