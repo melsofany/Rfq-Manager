@@ -40,15 +40,110 @@ export interface RfqPdfOptions {
 // than one whitespace-delimited token.  Single words and Latin-only strings
 // are returned unchanged.
 // ─────────────────────────────────────────────────────────────────────────────
-const ARABIC_RE = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
+const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const LATIN_RE = /[A-Za-z0-9]/;
 
+/** Direction of one word: Arabic, Latin, or neutral (punctuation, dashes). */
+function wordDirection(word: string): "rtl" | "ltr" | "neutral" {
+  if (ARABIC_RE.test(word)) return "rtl";
+  if (LATIN_RE.test(word)) return "ltr";
+  return "neutral";
+}
+
+/**
+ * Groups a line into directional runs of whole words. A neutral word (a dash,
+ * a bracket on its own) joins the run it follows, so a separator stays with the
+ * text it separates instead of drifting when that run is reversed.
+ */
+function directionalRuns(text: string): Array<{ dir: "rtl" | "ltr"; words: string[] }> {
+  const words = text.trim().split(/\s+/);
+  const dirs = words.map(wordDirection);
+  const base: "rtl" | "ltr" = baseIsRtl(text) ? "rtl" : "ltr";
+  const runs: Array<{ dir: "rtl" | "ltr"; words: string[] }> = [];
+  for (let i = 0; i < words.length; i++) {
+    const dir = dirs[i];
+    const last = runs[runs.length - 1];
+    if (dir === "neutral") {
+      // A separator BETWEEN two runs of different directions belongs to
+      // neither: it keeps its own place, in the base direction, so it stays
+      // between them when the runs are reordered. A separator inside one run
+      // (or trailing the line) stays with that run.
+      const nextStrong = dirs.slice(i + 1).find((d) => d !== "neutral");
+      if (last && (nextStrong === undefined || nextStrong === last.dir)) last.words.push(words[i]);
+      else runs.push({ dir: base, words: [words[i]] });
+      continue;
+    }
+    if (last && last.dir === dir) last.words.push(words[i]);
+    else runs.push({ dir, words: [words[i]] });
+  }
+  return runs;
+}
+
+/** The direction of the first strong word — the line's base direction. */
+function baseIsRtl(text: string): boolean {
+  for (const word of text.trim().split(/\s+/)) {
+    const dir = wordDirection(word);
+    if (dir === "rtl") return true;
+    if (dir === "ltr") return false;
+  }
+  return true; // no strong word at all: the document is Arabic
+}
+
+/**
+ * Reverses one Arabic run word by word, keeping any neutral word attached to
+ * the word it followed (so «(تجريبي) —» does not become «— (تجريبي)»).
+ */
+function reverseArabicRun(words: string[]): string[] {
+  const chunks: string[][] = [];
+  for (const word of words) {
+    const dir = wordDirection(word);
+    if (dir === "rtl" || chunks.length === 0) chunks.push([word]);
+    else chunks[chunks.length - 1].push(word);
+  }
+  return chunks.reverse().flat();
+}
+
+/**
+ * Puts a line into the order PDFKit has to DRAW it in.
+ *
+ * PDFKit draws strictly left-to-right and knows nothing about bidi, so an
+ * Arabic line has to be reversed word by word before it is drawn (see the
+ * header note). A line that mixes Arabic with Latin — «TEST — Cortoba (تجريبي)»
+ * is the normal shape of a supplier name here — must NOT be reversed as a
+ * whole: only its Arabic runs are, and the runs are laid out in the order the
+ * base direction puts them. Reversing the whole line is what produced
+ * "Test Cortoba — (تجريبي)Cortoba — TEST".
+ */
 export function rtl(text: string): string {
   if (!text) return text;
   const trimmed = text.trim();
   if (!ARABIC_RE.test(trimmed)) return trimmed; // no Arabic → leave as-is
-  const words = trimmed.split(/\s+/);
-  if (words.length <= 1) return trimmed; // single token → no reversal
-  return words.reverse().join(" ");
+
+  const runs = directionalRuns(trimmed);
+  const ordered = baseIsRtl(trimmed) ? [...runs].reverse() : runs;
+  const out: string[] = [];
+  for (const run of ordered) {
+    if (run.dir === "rtl") out.push(...reverseArabicRun(run.words));
+    else out.push(...run.words);
+  }
+  return mirrorBrackets(out.join(" "));
+}
+
+/**
+ * Brackets next to Arabic are drawn mirrored — the shaper treats them as part
+ * of the right-to-left run, so «(تجريبي)» comes out as «)تجريبي(». Swapping
+ * them here is what makes the drawn line read the way the name was written.
+ */
+function mirrorBrackets(text: string): string {
+  const pairs: Record<string, string> = {
+    "(": ")",
+    ")": "(",
+    "[": "]",
+    "]": "[",
+    "{": "}",
+    "}": "{",
+  };
+  return text.replace(/[()\[\]{}]/g, (ch) => pairs[ch] ?? ch);
 }
 
 function formatDate(d: string): string {
