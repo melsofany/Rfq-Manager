@@ -14,14 +14,17 @@ android {
         applicationId = "com.cortoba.fieldops"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.0.28"
-        // The Render service URL. Overridable per build so a staging build does
-        // not need a source edit.
+        versionCode = 29
+        versionName = "1.0.29"
+        // The portal's own domain (Cloudflare in front of the same Render
+        // service). The app used to ship with the onrender.com hostname, which
+        // does not open from the representatives' mobile network in Egypt: every
+        // request failed there and the app showed the offline banner. Overridable
+        // per build so a staging build does not need a source edit.
         buildConfigField(
             "String",
             "API_BASE_URL",
-            "\"${project.findProperty("cortobaApiBaseUrl") ?: "https://cortoba-rfq.onrender.com"}\"",
+            "\"${project.findProperty("cortobaApiBaseUrl") ?: "https://portal.cortoba-supplies.com"}\"",
         )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
