@@ -4259,6 +4259,239 @@ export async function initDb(): Promise<void> {
     logger.error({ err }, "init-db: item master migration block FAILED");
   }
 
+  // ── UNSPSC spine (شجرة واحدة للبنود والموردين) — phase 1 ──────────────────
+  // Ahmed's restructure, phase 1 ONLY: build the four-level UNSPSC tree from
+  // the portal's own reference table (`unspsc_code`, the UNGM export) and map
+  // both existing trees onto it. Insert-only — no item, supplier, employee,
+  // assignment, RFQ line or category row is created, moved, renamed or deleted.
+  // Every statement is idempotent, so a reboot re-derives the same tree and the
+  // same maps instead of duplicating them.
+  //
+  // The spine is `classification_node` (segment 2 → family 4 → class 6 →
+  // commodity 8). `item_category_node` and `supplier_category_node` carry the
+  // mapping, and a row with method = 'decision' is a human decision that these
+  // statements never overwrite.
+  //
+  // Phase 2 (moving items and responsibility onto the nodes) is a separate,
+  // reviewed migration and is deliberately NOT here.
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS classification_node (
+        id SERIAL PRIMARY KEY,
+        code TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('segment','family','class','commodity')),
+        parent_id INTEGER REFERENCES classification_node(id) ON DELETE RESTRICT,
+        title_en TEXT NOT NULL,
+        title_ar TEXT,
+        definition TEXT,
+        source TEXT NOT NULL DEFAULT 'unspsc',
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (level, code)
+      );
+      ALTER TABLE classification_node ADD COLUMN IF NOT EXISTS definition TEXT;
+      CREATE INDEX IF NOT EXISTS classification_node_parent_idx ON classification_node (parent_id);
+      CREATE INDEX IF NOT EXISTS classification_node_level_idx ON classification_node (level);
+
+      -- Segments (2 digits) straight from the reference.
+      INSERT INTO classification_node (code, level, parent_id, title_en)
+      SELECT DISTINCT btrim(segment_code), 'segment', NULL,
+             COALESCE(NULLIF(btrim(segment_title), ''), btrim(segment_code))
+      FROM unspsc_code
+      WHERE segment_code IS NOT NULL AND btrim(segment_code) <> ''
+      ON CONFLICT (level, code) DO UPDATE
+        SET title_en = EXCLUDED.title_en, updated_at = NOW()
+        WHERE classification_node.title_en IS DISTINCT FROM EXCLUDED.title_en;
+
+      -- Families (4 digits), parented to their segment.
+      INSERT INTO classification_node (code, level, parent_id, title_en)
+      SELECT DISTINCT btrim(f.family_code), 'family', s.id,
+             COALESCE(NULLIF(btrim(f.family_title), ''), btrim(f.family_code))
+      FROM unspsc_code f
+      JOIN classification_node s
+        ON s.level = 'segment' AND s.code = left(btrim(f.family_code), 2)
+      WHERE f.family_code IS NOT NULL AND btrim(f.family_code) <> ''
+      ON CONFLICT (level, code) DO UPDATE
+        SET title_en = EXCLUDED.title_en, parent_id = EXCLUDED.parent_id, updated_at = NOW()
+        WHERE classification_node.title_en IS DISTINCT FROM EXCLUDED.title_en
+           OR classification_node.parent_id IS DISTINCT FROM EXCLUDED.parent_id;
+
+      -- Classes (6 digits), parented to their family.
+      INSERT INTO classification_node (code, level, parent_id, title_en)
+      SELECT DISTINCT btrim(c.class_code), 'class', f.id,
+             COALESCE(NULLIF(btrim(c.class_title), ''), btrim(c.class_code))
+      FROM unspsc_code c
+      JOIN classification_node f
+        ON f.level = 'family' AND f.code = left(btrim(c.class_code), 4)
+      WHERE c.class_code IS NOT NULL AND btrim(c.class_code) <> ''
+      ON CONFLICT (level, code) DO UPDATE
+        SET title_en = EXCLUDED.title_en, parent_id = EXCLUDED.parent_id, updated_at = NOW()
+        WHERE classification_node.title_en IS DISTINCT FROM EXCLUDED.title_en
+           OR classification_node.parent_id IS DISTINCT FROM EXCLUDED.parent_id;
+
+      -- Commodities (8 digits), the reference rows themselves, parented to their class.
+      INSERT INTO classification_node (code, level, parent_id, title_en, definition)
+      SELECT DISTINCT btrim(u.code), 'commodity', c.id, btrim(u.title), u.definition
+      FROM unspsc_code u
+      JOIN classification_node c
+        ON c.level = 'class' AND c.code = left(btrim(u.code), 6)
+      WHERE u.code IS NOT NULL AND btrim(u.code) <> ''
+      ON CONFLICT (level, code) DO UPDATE
+        SET title_en = EXCLUDED.title_en, parent_id = EXCLUDED.parent_id,
+            definition = EXCLUDED.definition, updated_at = NOW()
+        WHERE classification_node.title_en IS DISTINCT FROM EXCLUDED.title_en
+           OR classification_node.parent_id IS DISTINCT FROM EXCLUDED.parent_id
+           OR classification_node.definition IS DISTINCT FROM EXCLUDED.definition;
+
+      -- ── Map the ITEM tree onto the spine ──────────────────────────────────
+      CREATE TABLE IF NOT EXISTS item_category_node (
+        category_id INTEGER PRIMARY KEY REFERENCES item_categories(id) ON DELETE CASCADE,
+        node_id INTEGER NOT NULL REFERENCES classification_node(id) ON DELETE RESTRICT,
+        method TEXT NOT NULL,
+        note TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS item_category_node_node_idx ON item_category_node (node_id);
+
+      -- A segment category carries 'seg-XX'.
+      INSERT INTO item_category_node (category_id, node_id, method)
+      SELECT c.id, n.id, 'segment-code'
+      FROM item_categories c
+      JOIN classification_node n
+        ON n.level = 'segment' AND n.code = split_part(btrim(c.code), '-', 2)
+      WHERE c.deleted_at IS NULL AND c.code LIKE 'seg-%'
+      ON CONFLICT (category_id) DO UPDATE
+        SET node_id = EXCLUDED.node_id, method = EXCLUDED.method
+        WHERE item_category_node.method <> 'decision';
+
+      -- A branch category carries the 6-digit UNSPSC class code.
+      INSERT INTO item_category_node (category_id, node_id, method)
+      SELECT c.id, n.id, 'class-code'
+      FROM item_categories c
+      JOIN classification_node n
+        ON n.level = 'class' AND n.code = btrim(c.code)
+      WHERE c.deleted_at IS NULL AND c.code IS NOT NULL
+        AND btrim(c.code) <> '' AND c.code NOT LIKE 'seg-%'
+      ON CONFLICT (category_id) DO UPDATE
+        SET node_id = EXCLUDED.node_id, method = EXCLUDED.method
+        WHERE item_category_node.method <> 'decision';
+
+      -- A family carries no code of its own: it inherits the family of any
+      -- coded branch beneath it, and only when it has no mapping yet.
+      INSERT INTO item_category_node (category_id, node_id, method)
+      SELECT DISTINCT ON (f.id) f.id, n.id, 'family-derived'
+      FROM item_categories f
+      JOIN item_categories c
+        ON c.parent_id = f.id AND c.deleted_at IS NULL
+       AND c.code IS NOT NULL AND btrim(c.code) <> '' AND c.code NOT LIKE 'seg-%'
+      JOIN classification_node n
+        ON n.level = 'family' AND n.code = left(btrim(c.code), 4)
+      WHERE f.deleted_at IS NULL
+        AND f.id NOT IN (SELECT category_id FROM item_category_node)
+      ORDER BY f.id, c.id
+      ON CONFLICT (category_id) DO NOTHING;
+
+      -- ── Arabic names, taken from the tree that is already in use ──────────
+      -- Only fills a node that has no Arabic name yet, so a name a person
+      -- curates later is never overwritten by a reboot.
+      UPDATE classification_node n
+      SET title_ar = c.name, updated_at = NOW()
+      FROM item_categories c
+      WHERE n.level = 'segment' AND n.title_ar IS NULL
+        AND c.deleted_at IS NULL AND c.code LIKE 'seg-%'
+        AND n.code = split_part(btrim(c.code), '-', 2);
+
+      UPDATE classification_node n
+      SET title_ar = src.name, updated_at = NOW()
+      FROM (
+        SELECT DISTINCT ON (m.node_id) m.node_id, c.name
+        FROM item_category_node m
+        JOIN item_categories c ON c.id = m.category_id AND c.deleted_at IS NULL
+        ORDER BY m.node_id, m.method, c.id
+      ) src
+      WHERE n.id = src.node_id AND n.title_ar IS NULL;
+
+      UPDATE classification_node n
+      SET title_ar = src.name, updated_at = NOW()
+      FROM (
+        SELECT DISTINCT ON (n2.id) n2.id, f.name
+        FROM classification_node n2
+        JOIN item_categories f
+          ON f.deleted_at IS NULL AND f.code IS NOT NULL AND f.code NOT LIKE 'seg-%'
+        JOIN item_categories c
+          ON c.parent_id = f.id AND c.deleted_at IS NULL
+         AND c.code IS NOT NULL AND btrim(c.code) <> '' AND c.code NOT LIKE 'seg-%'
+        WHERE n2.level = 'family' AND n2.title_ar IS NULL
+          AND n2.code = left(btrim(c.code), 4)
+        ORDER BY n2.id, f.id
+      ) src
+      WHERE n.id = src.id;
+
+      -- ── Map the SUPPLIER tree onto the spine ──────────────────────────────
+      -- The two trees are mirrors with the same names, so the honest join is
+      -- the name (case- and whitespace-normalised, the same expression the
+      -- category dedupe uses). Most specific node wins. A leaf with no twin is
+      -- left unmapped on purpose: those are the decisions, never a guess.
+      CREATE TABLE IF NOT EXISTS supplier_category_node (
+        category_id INTEGER PRIMARY KEY REFERENCES supplier_categories(id) ON DELETE CASCADE,
+        node_id INTEGER NOT NULL REFERENCES classification_node(id) ON DELETE RESTRICT,
+        method TEXT NOT NULL,
+        note TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS supplier_category_node_node_idx ON supplier_category_node (node_id);
+
+      INSERT INTO supplier_category_node (category_id, node_id, method)
+      SELECT DISTINCT ON (s.id) s.id, n.id,
+             CASE WHEN n.title_ar IS NULL AND n.level = 'family'
+                  THEN 'name-needs-family-code' ELSE 'name' END
+      FROM supplier_categories s
+      JOIN item_categories c
+        ON lower(btrim(regexp_replace(c.name, '\\s+', ' ', 'g')))
+         = lower(btrim(regexp_replace(s.name, '\\s+', ' ', 'g')))
+       AND c.deleted_at IS NULL
+      JOIN item_category_node m ON m.category_id = c.id
+      JOIN classification_node n ON n.id = m.node_id
+      WHERE s.deleted_at IS NULL AND s.is_active
+      ORDER BY s.id,
+               array_position(ARRAY['commodity','class','family','segment'], n.level),
+               n.id
+      ON CONFLICT (category_id) DO UPDATE
+        SET node_id = EXCLUDED.node_id, method = EXCLUDED.method
+        WHERE supplier_category_node.method <> 'decision';
+
+      -- ── Compatibility views: the legacy row as it now looks on the spine ──
+      CREATE OR REPLACE VIEW item_category_spine AS
+      SELECT c.id AS category_id,
+             c.name AS legacy_name,
+             c.kind AS legacy_kind,
+             m.node_id,
+             n.code AS unspsc_code,
+             n.level AS unspsc_level,
+             n.parent_id AS unspsc_parent_id,
+             COALESCE(n.title_ar, n.title_en) AS node_name
+      FROM item_categories c
+      LEFT JOIN item_category_node m ON m.category_id = c.id
+      LEFT JOIN classification_node n ON n.id = m.node_id
+      WHERE c.deleted_at IS NULL;
+
+      CREATE OR REPLACE VIEW supplier_category_spine AS
+      SELECT s.id AS category_id,
+             s.name AS legacy_name,
+             m.node_id,
+             n.code AS unspsc_code,
+             n.level AS unspsc_level,
+             COALESCE(n.title_ar, n.title_en) AS node_name
+      FROM supplier_categories s
+      LEFT JOIN supplier_category_node m ON m.category_id = s.id
+      LEFT JOIN classification_node n ON n.id = m.node_id
+      WHERE s.deleted_at IS NULL;
+    `);
+  } catch (err) {
+    logger.error({ err }, "init-db: UNSPSC spine (phase 1) FAILED");
+  }
+
   try {
     // ── سعر الشراء اليدوي (manual purchase price) ────────────────────────────
     // The items sheet shows each line's purchase price from its supplier
