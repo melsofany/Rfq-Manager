@@ -211,6 +211,7 @@ let mod: typeof import("../../modules/rfq/item-analysis");
 // Type-only import: `mod` is a runtime binding, so it cannot be used as a
 // namespace for type annotations.
 type PricePoint = import("../../modules/rfq/item-analysis").PricePoint;
+type ClusterMember = import("../../modules/rfq/item-analysis").ClusterMember;
 
 beforeAll(async () => {
   mod = await import("../../modules/rfq/item-analysis");
@@ -270,6 +271,77 @@ describe("item identity for clustering", () => {
     expect(mod.parseClusterKey("desc:cable 3x2.5")).toEqual({ kind: "desc", value: "cable 3x2.5" });
     expect(mod.parseClusterKey("nope:x")).toBeNull();
     expect(mod.parseClusterKey("pn")).toBeNull();
+  });
+});
+
+// ── The category shown on the item card ─────────────────────────────────────
+
+function clusterMember(over: Partial<ClusterMember>): ClusterMember {
+  return {
+    source: "supplier_rfq",
+    rfqItemId: 1,
+    customerRfqItemId: null,
+    partNo: "OK001004",
+    lineItem: null,
+    description: "خزان ماكينة قهوة",
+    uom: null,
+    qty: 1,
+    rfqId: 1,
+    internalRfqNo: "CRQ-2026-1",
+    customerRfqNo: "26R014927",
+    customerRfqId: null,
+    customerName: null,
+    date: "2027-01-01",
+    categoryId: null,
+    ...over,
+  };
+}
+
+describe("the item card's category", () => {
+  // The live defect: a coffee-machine part kept reading «إمداد ومعالجة المياه»
+  // on the analysis card after its classification was corrected, because the
+  // supplier-RFQ copy of the line was read first and the correction had been
+  // written to the CUSTOMER line.
+  it("takes the customer line's category over the supplier RFQ copy", () => {
+    const clusters = mod.clusterMembers([
+      clusterMember({ source: "supplier_rfq", rfqItemId: 5, categoryId: 4711 }),
+      clusterMember({
+        source: "customer_rfq",
+        rfqItemId: null,
+        customerRfqItemId: 9,
+        categoryId: 7335,
+      }),
+    ]);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0].categoryId).toBe(7335);
+  });
+
+  it("falls back to the supplier copy when the customer line has no category", () => {
+    const clusters = mod.clusterMembers([
+      clusterMember({ source: "supplier_rfq", rfqItemId: 5, categoryId: 4711 }),
+      clusterMember({ source: "customer_rfq", rfqItemId: null, customerRfqItemId: 9 }),
+    ]);
+    expect(clusters[0].categoryId).toBe(4711);
+  });
+
+  it("keeps the first customer category in the caller's newest-first row order", () => {
+    const clusters = mod.clusterMembers([
+      clusterMember({
+        source: "customer_rfq",
+        rfqItemId: null,
+        customerRfqItemId: 9,
+        categoryId: 7335,
+        date: "2027-01-02",
+      }),
+      clusterMember({
+        source: "customer_rfq",
+        rfqItemId: null,
+        customerRfqItemId: 8,
+        categoryId: 4711,
+        date: "2026-11-01",
+      }),
+    ]);
+    expect(clusters[0].categoryId).toBe(7335);
   });
 });
 
