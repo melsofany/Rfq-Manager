@@ -32,7 +32,7 @@ import {
   supplierItemCategoryLinksTable,
 } from "@workspace/db";
 import { eq, and, asc, inArray, sql } from "drizzle-orm";
-import { requireAuth, requireRole } from "../../middlewares/auth";
+import { requireAuth } from "../../middlewares/auth";
 import { isUniqueViolation } from "../../shared/pg-errors";
 import { rewriteSupplierCategoryName } from "../../shared/category-rename";
 import { loadCategoryPaths } from "../../shared/category-path";
@@ -382,106 +382,103 @@ router.get("/item-categories/tree", requireAuth, async (_req, res): Promise<void
  * decisions — and it never resolves an ambiguous name. Idempotent: re-running
  * inserts nothing, and rows already present are counted, not duplicated.
  *
- * Dry run by default; `?apply=1` writes. Admin/manager only, and the write is
- * audit-logged with the counts, so the change can be read back later.
+ * Dry run by default; `?apply=1` writes. Write access is the router's own guard
+ * (`guardFor("/item-categories")`), the same one that protects editing a
+ * category, and the write is audit-logged with its counts.
  */
-router.post(
-  "/item-categories/supplier-links/backfill",
-  requireRole("admin", "manager"),
-  async (req, res): Promise<void> => {
-    const apply = String(req.query.apply ?? "") === "1";
-    const [itemRows, supplierRows, tradeLinks, existingRows] = await Promise.all([
-      db
-        .select({
-          id: itemCategoriesTable.id,
-          name: itemCategoriesTable.name,
-          parentId: itemCategoriesTable.parentId,
-        })
-        .from(itemCategoriesTable)
-        .where(eq(itemCategoriesTable.isActive, true)),
-      db
-        .select({
-          id: supplierCategoriesTable.id,
-          name: supplierCategoriesTable.name,
-          parentId: supplierCategoriesTable.parentId,
-        })
-        .from(supplierCategoriesTable)
-        .where(eq(supplierCategoriesTable.isActive, true)),
-      db
-        .select({
-          supplierId: supplierCategoryLinksTable.supplierId,
-          categoryId: supplierCategoryLinksTable.categoryId,
-        })
-        .from(supplierCategoryLinksTable),
-      db
-        .select({
-          supplierId: supplierItemCategoryLinksTable.supplierId,
-          categoryId: supplierItemCategoryLinksTable.categoryId,
-        })
-        .from(supplierItemCategoryLinksTable),
-    ]);
+router.post("/item-categories/supplier-links/backfill", async (req, res): Promise<void> => {
+  const apply = String(req.query.apply ?? "") === "1";
+  const [itemRows, supplierRows, tradeLinks, existingRows] = await Promise.all([
+    db
+      .select({
+        id: itemCategoriesTable.id,
+        name: itemCategoriesTable.name,
+        parentId: itemCategoriesTable.parentId,
+      })
+      .from(itemCategoriesTable)
+      .where(eq(itemCategoriesTable.isActive, true)),
+    db
+      .select({
+        id: supplierCategoriesTable.id,
+        name: supplierCategoriesTable.name,
+        parentId: supplierCategoriesTable.parentId,
+      })
+      .from(supplierCategoriesTable)
+      .where(eq(supplierCategoriesTable.isActive, true)),
+    db
+      .select({
+        supplierId: supplierCategoryLinksTable.supplierId,
+        categoryId: supplierCategoryLinksTable.categoryId,
+      })
+      .from(supplierCategoryLinksTable),
+    db
+      .select({
+        supplierId: supplierItemCategoryLinksTable.supplierId,
+        categoryId: supplierItemCategoryLinksTable.categoryId,
+      })
+      .from(supplierItemCategoryLinksTable),
+  ]);
 
-    const index = buildCategoryTwinIndex(itemRows, supplierRows);
-    const plan = planSupplierItemCategoryBackfill(index, tradeLinks);
-    const existing = new Set(existingRows.map((r) => `${r.supplierId}:${r.categoryId}`));
-    const toInsert = plan.rows.filter((r) => !existing.has(`${r.supplierId}:${r.categoryId}`));
+  const index = buildCategoryTwinIndex(itemRows, supplierRows);
+  const plan = planSupplierItemCategoryBackfill(index, tradeLinks);
+  const existing = new Set(existingRows.map((r) => `${r.supplierId}:${r.categoryId}`));
+  const toInsert = plan.rows.filter((r) => !existing.has(`${r.supplierId}:${r.categoryId}`));
 
-    const suppliersWithTradeLinks = new Set(tradeLinks.map((l) => l.supplierId)).size;
-    const suppliersAlreadyLinked = new Set(existingRows.map((r) => r.supplierId)).size;
+  const suppliersWithTradeLinks = new Set(tradeLinks.map((l) => l.supplierId)).size;
+  const suppliersAlreadyLinked = new Set(existingRows.map((r) => r.supplierId)).size;
 
-    const summary = {
-      dryRun: !apply,
-      itemNodes: itemRows.length,
-      supplierNodes: supplierRows.length,
-      pairs: plan.pairs.length,
-      ambiguousSupplierCategories: plan.ambiguousSupplierCategoryIds.length,
-      pairsWithNoSuppliers: plan.pairsWithNoSuppliers,
-      suppliersWithTradeLinks,
-      suppliersAlreadyLinkedToItems: suppliersAlreadyLinked,
-      suppliersCovered: plan.suppliersCovered,
-      rowsPlanned: plan.rows.length,
-      rowsAlreadyPresent: plan.rows.length - toInsert.length,
-      rowsToInsert: toInsert.length,
-      rowsInserted: 0,
-    };
+  const summary = {
+    dryRun: !apply,
+    itemNodes: itemRows.length,
+    supplierNodes: supplierRows.length,
+    pairs: plan.pairs.length,
+    ambiguousSupplierCategories: plan.ambiguousSupplierCategoryIds.length,
+    pairsWithNoSuppliers: plan.pairsWithNoSuppliers,
+    suppliersWithTradeLinks,
+    suppliersAlreadyLinkedToItems: suppliersAlreadyLinked,
+    suppliersCovered: plan.suppliersCovered,
+    rowsPlanned: plan.rows.length,
+    rowsAlreadyPresent: plan.rows.length - toInsert.length,
+    rowsToInsert: toInsert.length,
+    rowsInserted: 0,
+  };
 
-    if (!apply) {
-      res.json({
-        ...summary,
-        samplePairs: plan.pairs.slice(0, 15).map((p) => ({
-          supplierCategoryId: p.supplierCategoryId,
-          itemCategoryId: p.itemCategoryId,
-          name: p.name,
-        })),
-      });
-      return;
-    }
-
-    const CHUNK = 500;
-    for (let i = 0; i < toInsert.length; i += CHUNK) {
-      await db
-        .insert(supplierItemCategoryLinksTable)
-        .values(toInsert.slice(i, i + CHUNK))
-        .onConflictDoNothing();
-    }
-
-    await db.insert(auditLogTable).values({
-      action: "supplier_item_category_links.backfilled",
-      entityType: "supplier_item_category_link",
-      entityId: 0,
-      employeeId: req.session.employeeId,
-      description:
-        `Backfilled supplier_item_category_links from ${plan.pairs.length} exact-name ` +
-        `category pairs: ${toInsert.length} rows inserted, ${summary.rowsAlreadyPresent} already ` +
-        `present, ${plan.ambiguousSupplierCategoryIds.length} ambiguous and ` +
-        `${plan.pairsWithNoSuppliers} supplier-less pairs skipped.`,
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent"),
+  if (!apply) {
+    res.json({
+      ...summary,
+      samplePairs: plan.pairs.slice(0, 15).map((p) => ({
+        supplierCategoryId: p.supplierCategoryId,
+        itemCategoryId: p.itemCategoryId,
+        name: p.name,
+      })),
     });
+    return;
+  }
 
-    res.json({ ...summary, dryRun: false, rowsInserted: toInsert.length });
-  },
-);
+  const CHUNK = 500;
+  for (let i = 0; i < toInsert.length; i += CHUNK) {
+    await db
+      .insert(supplierItemCategoryLinksTable)
+      .values(toInsert.slice(i, i + CHUNK))
+      .onConflictDoNothing();
+  }
+
+  await db.insert(auditLogTable).values({
+    action: "supplier_item_category_links.backfilled",
+    entityType: "supplier_item_category_link",
+    entityId: 0,
+    employeeId: req.session.employeeId,
+    description:
+      `Backfilled supplier_item_category_links from ${plan.pairs.length} exact-name ` +
+      `category pairs: ${toInsert.length} rows inserted, ${summary.rowsAlreadyPresent} already ` +
+      `present, ${plan.ambiguousSupplierCategoryIds.length} ambiguous and ` +
+      `${plan.pairsWithNoSuppliers} supplier-less pairs skipped.`,
+    ipAddress: req.ip,
+    userAgent: req.get("user-agent"),
+  });
+
+  res.json({ ...summary, dryRun: false, rowsInserted: toInsert.length });
+});
 
 router.post("/item-categories", async (req, res): Promise<void> => {
   const { name, code, sortOrder, kind, parentId, aliases } = req.body as {
