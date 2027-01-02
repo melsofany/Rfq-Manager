@@ -16,10 +16,10 @@ SELECT 'A1 segment nodes'      AS check, count(*)::text AS value FROM classifica
 UNION ALL SELECT 'A1 family nodes',      count(*)::text FROM classification_node WHERE level = 'family'
 UNION ALL SELECT 'A1 class nodes',       count(*)::text FROM classification_node WHERE level = 'class'
 UNION ALL SELECT 'A1 commodity nodes',   count(*)::text FROM classification_node WHERE level = 'commodity'
-UNION ALL SELECT 'A1 reference segments',  count(DISTINCT btrim(segment_code))::text FROM unspsc_code WHERE btrim(coalesce(segment_code,'')) <> ''
-UNION ALL SELECT 'A1 reference families',  count(DISTINCT btrim(family_code))::text  FROM unspsc_code WHERE btrim(coalesce(family_code,'')) <> ''
-UNION ALL SELECT 'A1 reference classes',   count(DISTINCT btrim(class_code))::text   FROM unspsc_code WHERE btrim(coalesce(class_code,'')) <> ''
-UNION ALL SELECT 'A1 reference commodities', count(*)::text FROM unspsc_code
+UNION ALL SELECT 'A1 reference segments',  count(DISTINCT left(btrim(segment_code),2))::text FROM unspsc_code WHERE btrim(coalesce(segment_code,'')) <> ''
+UNION ALL SELECT 'A1 reference families',  count(DISTINCT left(btrim(family_code),4))::text  FROM unspsc_code WHERE btrim(coalesce(family_code,'')) <> ''
+UNION ALL SELECT 'A1 reference classes',   count(DISTINCT left(btrim(class_code),6))::text   FROM unspsc_code WHERE btrim(coalesce(class_code,'')) <> ''
+UNION ALL SELECT 'A1 reference commodities', count(*)::text FROM unspsc_code WHERE length(btrim(code)) >= 6
 UNION ALL SELECT 'A2 nodes with no parent (must be segments only)', count(*)::text FROM classification_node WHERE parent_id IS NULL AND level <> 'segment'
 UNION ALL SELECT 'A2 family nodes with no parent', count(*)::text FROM classification_node WHERE parent_id IS NULL AND level = 'family'
 UNION ALL SELECT 'A2 nodes with an Arabic name', count(*)::text FROM classification_node WHERE title_ar IS NOT NULL;

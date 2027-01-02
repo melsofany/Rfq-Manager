@@ -4294,49 +4294,70 @@ export async function initDb(): Promise<void> {
       CREATE INDEX IF NOT EXISTS classification_node_parent_idx ON classification_node (parent_id);
       CREATE INDEX IF NOT EXISTS classification_node_level_idx ON classification_node (level);
 
-      -- Segments (2 digits) straight from the reference.
+      -- The reference stores each ancestor code PADDED to eight digits
+      -- (segment 10000000, family 10100000, class 10101500), and a minority of
+      -- rows store the short form. The canonical UNSPSC code is the first
+      -- 2/4/6 digits, which is the same thing in both shapes, so every level is
+      -- derived by slicing — never by trusting the column's own width.
       INSERT INTO classification_node (code, level, parent_id, title_en)
-      SELECT DISTINCT btrim(segment_code), 'segment'::text, NULL::integer,
-             COALESCE(NULLIF(btrim(segment_title), ''), btrim(segment_code))
-      FROM unspsc_code
-      WHERE segment_code IS NOT NULL AND btrim(segment_code) <> ''
+      SELECT DISTINCT ON (s.code) s.code, 'segment'::text, NULL::integer, s.title
+      FROM (
+        SELECT left(btrim(segment_code), 2) AS code,
+               COALESCE(NULLIF(btrim(segment_title), ''), left(btrim(segment_code), 2)) AS title
+        FROM unspsc_code
+        WHERE btrim(coalesce(segment_code, '')) <> ''
+      ) s
+      ORDER BY s.code, s.title
       ON CONFLICT (level, code) DO UPDATE
         SET title_en = EXCLUDED.title_en, updated_at = NOW()
         WHERE classification_node.title_en IS DISTINCT FROM EXCLUDED.title_en;
 
-      -- Families (4 digits), parented to their segment.
       INSERT INTO classification_node (code, level, parent_id, title_en)
-      SELECT DISTINCT btrim(f.family_code), 'family'::text, s.id,
-             COALESCE(NULLIF(btrim(f.family_title), ''), btrim(f.family_code))
-      FROM unspsc_code f
-      JOIN classification_node s
-        ON s.level = 'segment' AND s.code = left(btrim(f.family_code), 2)
-      WHERE f.family_code IS NOT NULL AND btrim(f.family_code) <> ''
+      SELECT DISTINCT ON (f.code) f.code, 'family'::text, n.id, f.title
+      FROM (
+        SELECT left(btrim(family_code), 4) AS code,
+               left(btrim(segment_code), 2) AS parent_code,
+               COALESCE(NULLIF(btrim(family_title), ''), left(btrim(family_code), 4)) AS title
+        FROM unspsc_code
+        WHERE btrim(coalesce(family_code, '')) <> ''
+      ) f
+      JOIN classification_node n ON n.level = 'segment' AND n.code = f.parent_code
+      ORDER BY f.code, f.title
       ON CONFLICT (level, code) DO UPDATE
         SET title_en = EXCLUDED.title_en, parent_id = EXCLUDED.parent_id, updated_at = NOW()
         WHERE classification_node.title_en IS DISTINCT FROM EXCLUDED.title_en
            OR classification_node.parent_id IS DISTINCT FROM EXCLUDED.parent_id;
 
-      -- Classes (6 digits), parented to their family.
       INSERT INTO classification_node (code, level, parent_id, title_en)
-      SELECT DISTINCT btrim(c.class_code), 'class'::text, f.id,
-             COALESCE(NULLIF(btrim(c.class_title), ''), btrim(c.class_code))
-      FROM unspsc_code c
-      JOIN classification_node f
-        ON f.level = 'family' AND f.code = left(btrim(c.class_code), 4)
-      WHERE c.class_code IS NOT NULL AND btrim(c.class_code) <> ''
+      SELECT DISTINCT ON (c.code) c.code, 'class'::text, n.id, c.title
+      FROM (
+        SELECT left(btrim(class_code), 6) AS code,
+               left(btrim(family_code), 4) AS parent_code,
+               COALESCE(NULLIF(btrim(class_title), ''), left(btrim(class_code), 6)) AS title
+        FROM unspsc_code
+        WHERE btrim(coalesce(class_code, '')) <> ''
+      ) c
+      JOIN classification_node n ON n.level = 'family' AND n.code = c.parent_code
+      ORDER BY c.code, c.title
       ON CONFLICT (level, code) DO UPDATE
         SET title_en = EXCLUDED.title_en, parent_id = EXCLUDED.parent_id, updated_at = NOW()
         WHERE classification_node.title_en IS DISTINCT FROM EXCLUDED.title_en
            OR classification_node.parent_id IS DISTINCT FROM EXCLUDED.parent_id;
 
-      -- Commodities (8 digits), the reference rows themselves, parented to their class.
+      -- Commodities are the reference rows themselves (eight digits); the ten
+      -- one-character rows in the export are junk and are skipped.
       INSERT INTO classification_node (code, level, parent_id, title_en, definition)
-      SELECT DISTINCT btrim(u.code), 'commodity'::text, c.id, btrim(u.title), u.definition
-      FROM unspsc_code u
-      JOIN classification_node c
-        ON c.level = 'class' AND c.code = left(btrim(u.code), 6)
-      WHERE u.code IS NOT NULL AND btrim(u.code) <> ''
+      SELECT DISTINCT ON (u.code) u.code, 'commodity'::text, n.id, u.title, u.definition
+      FROM (
+        SELECT btrim(code) AS code,
+               left(btrim(class_code), 6) AS parent_code,
+               btrim(title) AS title,
+               definition
+        FROM unspsc_code
+        WHERE length(btrim(code)) >= 6 AND btrim(coalesce(title, '')) <> ''
+      ) u
+      JOIN classification_node n ON n.level = 'class' AND n.code = u.parent_code
+      ORDER BY u.code, u.title
       ON CONFLICT (level, code) DO UPDATE
         SET title_en = EXCLUDED.title_en, parent_id = EXCLUDED.parent_id,
             definition = EXCLUDED.definition, updated_at = NOW()
