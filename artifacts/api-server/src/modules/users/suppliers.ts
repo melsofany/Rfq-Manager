@@ -32,6 +32,7 @@ import {
   loadSupplierCategoryMap,
   saveSupplierCategoryLinks,
   nonLeafCategoryNames,
+  type SupplierCategoryRef,
 } from "../../shared/supplier-category-links";
 import { descendantIds } from "../../shared/category-tree";
 import { validateEgyptianPhone } from "../../shared/phone";
@@ -1460,7 +1461,10 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
   // is exactly what GET /suppliers/:id and the edit form read back. Returning
   // the mirror column alone let this response say one thing and the next page
   // load another.
-  const savedLinks = (await loadSupplierCategoryMap([id]).catch(() => new Map())).get(id) ?? [];
+  const savedLinks: SupplierCategoryRef[] =
+    (await loadSupplierCategoryMap([id]).catch(() => new Map<number, SupplierCategoryRef[]>())).get(
+      id,
+    ) ?? [];
   const effective =
     savedLinks.length > 0
       ? {
