@@ -1,10 +1,17 @@
-import { Fragment, useEffect, useState, useCallback } from "react";
+import { Fragment, useEffect, useMemo, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { canAccessPath, canManageItemAssignment } from "@/lib/permissions";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { toast } from "sonner";
+import {
+  flattenItemCategoryTree,
+  itemCategoryChoicesWith,
+  itemCategoryLabel,
+  matchesItemCategory,
+  type ItemCategoryTreeSegment,
+} from "@/lib/item-category-tree";
 
 /** Read the server's JSON `{error}` message (falls back to the HTTP status). */
 async function readError(res: Response): Promise<string> {
@@ -16,9 +23,42 @@ async function readError(res: Response): Promise<string> {
   }
 }
 
+/**
+ * A category a picker can offer. `path`/`depth` come from the item TREE, so a
+ * branch is shown under its family instead of as a bare name.
+ */
 interface CategoryOption {
   id: number;
   name: string;
+  path?: string;
+  depth?: number;
+  kind?: string;
+}
+
+/**
+ * Every node an item may sit on — families AND branches.
+ *
+ * `/api/item-categories` answers with the functional families only (it doubles
+ * as the trade list of `/suppliers`), so a picker fed from it could not show the
+ * branch a line actually sits on. The tree endpoint carries all three levels;
+ * `flattenItemCategoryTree` drops the segments and brands the server refuses to
+ * file an item on. Falls back to the flat list so a picker is never empty.
+ */
+async function loadItemCategoryChoices(): Promise<CategoryOption[]> {
+  try {
+    const res = await fetch("/api/item-categories/tree", { credentials: "include" });
+    if (res.ok) {
+      const body = (await res.json()) as { segments?: ItemCategoryTreeSegment[] };
+      const flat = flattenItemCategoryTree(body.segments);
+      if (flat.length > 0) return flat;
+    }
+  } catch {
+    /* fall through to the flat list */
+  }
+  const res = await fetch("/api/item-categories", { credentials: "include" });
+  if (!res.ok) return [];
+  const rows = (await res.json()) as Array<{ id: number; name: string }>;
+  return rows.map((r) => ({ id: r.id, name: r.name, path: r.name, depth: 0 }));
 }
 
 interface EmployeeOption {
@@ -57,6 +97,110 @@ interface UnownedCategory {
   id: number;
   name: string;
   itemCount: number;
+}
+
+/**
+ * Picks ONE item category from the whole tree, with search.
+ *
+ * A native <select> cannot carry 370 nodes with a path each and stay usable, and
+ * the old one could not even show a branch — the value a line already holds was
+ * missing from its options, so the dialog opened on «بلا تصنيف» for the 96% of
+ * lines that sit on a branch. This keeps the current value visible, lets the
+ * operator type to narrow, and offers the families and branches an item may
+ * legally sit on (segments and brands are excluded upstream).
+ */
+function ItemCategorySelect({
+  value,
+  choices,
+  onChange,
+}: {
+  value: number | "";
+  choices: CategoryOption[];
+  onChange: (id: number | "") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const selected = choices.find((c) => String(c.id) === String(value));
+  const filtered = useMemo(
+    () =>
+      choices.filter((c) => matchesItemCategory({ name: c.name, path: c.path ?? c.name }, query)),
+    [choices, query],
+  );
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setOpen((o) => !o);
+          setQuery("");
+        }}
+        className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-start flex items-center justify-between gap-2"
+      >
+        <span className={selected ? "text-foreground truncate" : "text-muted-foreground"}>
+          {selected ? itemCategoryLabel(selected) : "— بلا تصنيف —"}
+        </span>
+        <span className="text-muted-foreground text-xs shrink-0">{open ? "▲" : "▼"}</span>
+      </button>
+      {selected?.path && selected.path !== selected.name && (
+        <p className="mt-1 text-[11px] text-muted-foreground truncate">{selected.path}</p>
+      )}
+      {open && (
+        <div className="absolute z-50 mt-1 w-full rounded-md border border-border bg-card shadow-lg">
+          <div className="border-b border-border p-2">
+            <Input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="ابحث باسم التصنيف أو القطاع…"
+              className="h-8 text-xs"
+            />
+          </div>
+          <div className="max-h-64 overflow-y-auto py-1">
+            <button
+              type="button"
+              onClick={() => {
+                onChange("");
+                setOpen(false);
+              }}
+              className="w-full px-3 py-1.5 text-start text-xs text-muted-foreground hover:bg-muted/50"
+            >
+              — بلا تصنيف —
+            </button>
+            {filtered.map((c) => {
+              const on = String(c.id) === String(value);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(c.id);
+                    setOpen(false);
+                  }}
+                  className={`w-full px-3 py-1.5 text-start text-xs hover:bg-muted/50 ${
+                    on ? "bg-primary/10 text-primary font-medium" : "text-foreground"
+                  }`}
+                  title={c.path ?? c.name}
+                >
+                  <span className="block truncate">
+                    {itemCategoryLabel(c)}
+                    {(c.depth ?? 0) > 0 && (
+                      <span className="ms-2 text-[10px] text-muted-foreground">
+                        {c.path?.split(" / ").slice(0, 2).join(" / ")}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            {filtered.length === 0 && (
+              <p className="px-3 py-3 text-center text-xs text-muted-foreground">لا نتائج</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface ClassificationConflict {
@@ -290,7 +434,7 @@ function RequestItemsDrilldown({
                       <option value="">— بدون تصنيف —</option>
                       {categories.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.name}
+                          {itemCategoryLabel(c)}
                         </option>
                       ))}
                     </select>
@@ -564,8 +708,9 @@ function ItemsCategoryList({
 
   useEffect(() => {
     void (async () => {
-      const res = await fetch("/api/item-categories", { credentials: "include" });
-      if (res.ok) setAllCats((await res.json()) as CategoryOption[]);
+      // Families AND branches: a filter or a picker that only knew the 149
+      // families could not name the branch a line sits on.
+      setAllCats(await loadItemCategoryChoices());
     })();
   }, []);
 
@@ -709,7 +854,7 @@ function ItemsCategoryList({
           <option value="unclassified">غير مصنّف</option>
           {allCats.map((c) => (
             <option key={c.id} value={String(c.id)}>
-              {c.name}
+              {itemCategoryLabel(c)}
             </option>
           ))}
         </select>
@@ -892,20 +1037,19 @@ function ItemsCategoryList({
             </p>
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground">التصنيف</label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+              <ItemCategorySelect
                 value={editCategory}
-                onChange={(e) =>
-                  setEditCategory(e.target.value === "" ? "" : Number(e.target.value))
-                }
-              >
-                <option value="">— بلا تصنيف —</option>
-                {categoryChoices.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                choices={itemCategoryChoicesWith(
+                  categoryChoices,
+                  editFor.categoryId != null
+                    ? {
+                        id: editFor.categoryId,
+                        name: editFor.categoryName ?? `#${editFor.categoryId}`,
+                      }
+                    : null,
+                )}
+                onChange={setEditCategory}
+              />
             </div>
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground">الموظف المسؤول</label>
@@ -1541,7 +1685,7 @@ function ReviewGroupsPanel({
                     <option value="">اختر تصنيفًا</option>
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name}
+                        {itemCategoryLabel(c)}
                       </option>
                     ))}
                   </select>
@@ -1576,11 +1720,11 @@ export function ItemCategoriesTab() {
   useEffect(() => {
     void (async () => {
       try {
-        const [cRes, eRes] = await Promise.all([
-          fetch("/api/item-categories", { credentials: "include" }),
+        const [cats, eRes] = await Promise.all([
+          loadItemCategoryChoices(),
           fetch("/api/employees", { credentials: "include" }),
         ]);
-        if (cRes.ok) setCategories((await cRes.json()) as CategoryOption[]);
+        if (cats.length > 0) setCategories(cats);
         if (eRes.ok)
           setEmployees(
             ((await eRes.json()) as Array<EmployeeOption & { isActive?: boolean }>).filter(

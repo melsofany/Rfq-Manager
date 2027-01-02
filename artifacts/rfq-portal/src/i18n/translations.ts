@@ -1287,6 +1287,8 @@ const translations: Record<Lang, Record<string, string>> = {
       "No manual tagging needed: the system learns the category from the items the supplier quoted and the items they were issued a purchase order for. Link by hand only to correct or add.",
     "supD.noItemCats": "No item categories yet",
     "supD.saveError": "An error occurred while saving",
+    "supD.categoryNotSaved":
+      "The category was not saved — the record still holds the previous one. Try again, and tell support if it repeats.",
     "supD.connError": "Could not reach the server",
     "supD.needCategory": "Pick at least one category",
 
@@ -2685,6 +2687,8 @@ const translations: Record<Lang, Record<string, string>> = {
       "لا حاجة للوسم اليدوي: النظام يتعلّم التصنيف من البنود التي سعّرها المورد ومن البنود التي صدرت له فيها أوامر شراء. اربط يدويًا فقط لتصحيح أو إضافة.",
     "supD.noItemCats": "لا توجد تصنيفات بنود بعد",
     "supD.saveError": "حدث خطأ أثناء الحفظ",
+    "supD.categoryNotSaved":
+      "التصنيف لم يُحفظ — السجل لسه على التصنيف القديم. جرّب تاني، ولو تكرر أبلغ الدعم.",
     "supD.connError": "حدث خطأ في الاتصال بالخادم",
     "supD.needCategory": "يجب اختيار تصنيف واحد على الأقل",
 

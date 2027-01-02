@@ -32,6 +32,7 @@ import {
   loadSupplierCategoryMap,
   saveSupplierCategoryLinks,
   nonLeafCategoryNames,
+  type SupplierCategoryRef,
 } from "../../shared/supplier-category-links";
 import { descendantIds } from "../../shared/category-tree";
 import { validateEgyptianPhone } from "../../shared/phone";
@@ -1303,6 +1304,9 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
     return;
   }
   const updates: Record<string, unknown> = {};
+  // The category text the row held before this PATCH — restored if the link
+  // write fails, so the mirror and the link table cannot drift apart.
+  let previousCategory: string | null = null;
   const allowed = [
     "name",
     "contactPerson",
@@ -1322,8 +1326,6 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
     // Same leaf-only rule as create. A PATCH that moves a supplier onto a
     // parent is refused; the link table is left exactly as it was.
     updates.category = toStored(rawCats);
-    // Same leaf-only rule as create. A PATCH that moves a supplier onto a
-    // parent is refused; the link table is left exactly as it was.
     const nonLeaf = await nonLeafCategoryNames(toArray(String(updates.category)));
     if (nonLeaf.length > 0) {
       res.status(400).json({
@@ -1332,6 +1334,14 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
       });
       return;
     }
+    // The old value is needed if the link write below fails: the mirror column
+    // is rolled back to it so the two representations never disagree.
+    const [before] = await db
+      .select({ category: suppliersTable.category })
+      .from(suppliersTable)
+      .where(eq(suppliersTable.id, id))
+      .limit(1);
+    previousCategory = before?.category ?? null;
   }
 
   if (updates.email && String(updates.email).trim()) {
@@ -1392,12 +1402,39 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
     return;
   }
   // Reconcile the LINK table (source of truth) when categories were submitted.
+  //
+  // This used to sit in a catch that only logged: the row kept the new text,
+  // the link table kept the old one, and the endpoint answered 200. The detail
+  // page reads the link table, so the operator saw his change “saved” and then
+  // the OLD category on reload — a write that failed while claiming to have
+  // worked. A failure here is now the response: nothing is reported as saved
+  // unless the link table took it.
   if (updates.category !== undefined) {
     try {
       await saveSupplierCategoryLinks(id, toArray(String(updates.category)));
-      await sweepReviewQueues();
     } catch (linkErr) {
       console.warn("supplier category link save failed (patch)", id, linkErr);
+      if (previousCategory !== null) {
+        await db
+          .update(suppliersTable)
+          .set({ category: previousCategory })
+          .where(eq(suppliersTable.id, id))
+          .catch(() => undefined);
+      }
+      res.status(500).json({
+        error:
+          "لم يتم حفظ تصنيف المورد — التصنيفات لم تتغيّر. أعد المحاولة، ولو تكرر الخطأ أبلغ الدعم.",
+        categorySaved: false,
+      });
+      return;
+    }
+    try {
+      await sweepReviewQueues();
+    } catch (sweepErr) {
+      // Housekeeping: the links are already written, so a failure here cannot
+      // make the save a lie. It is logged, and the response below reports what
+      // the link table actually holds.
+      console.warn("supplier review sweep failed (patch)", id, sweepErr);
     }
   }
   // Supplier ↔ ITEM-category links. `itemCategoryIds: []` clears them; omitting
@@ -1420,7 +1457,28 @@ router.patch("/suppliers/:id", requireAuth, async (req, res): Promise<void> => {
     ordered: c.ordered,
     manual: c.manual,
   }));
-  res.json({ ...serializeSupplier(supplier), itemCategories, itemCategoryEvidence });
+  // Answer with the EFFECTIVE categories — the ones the link table holds, which
+  // is exactly what GET /suppliers/:id and the edit form read back. Returning
+  // the mirror column alone let this response say one thing and the next page
+  // load another.
+  const savedLinks: SupplierCategoryRef[] =
+    (await loadSupplierCategoryMap([id]).catch(() => new Map<number, SupplierCategoryRef[]>())).get(
+      id,
+    ) ?? [];
+  const effective =
+    savedLinks.length > 0
+      ? {
+          category: categoriesToStored(savedLinks.map((l) => l.name)),
+          categories: savedLinks.map((l) => l.name),
+          categoryPaths: savedLinks.map((l) => ({ id: l.id, name: l.name, path: l.path })),
+        }
+      : {};
+  res.json({
+    ...serializeSupplier(supplier),
+    ...effective,
+    itemCategories,
+    itemCategoryEvidence,
+  });
 });
 
 // Only admin or manager can delete a supplier
