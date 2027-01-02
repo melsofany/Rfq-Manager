@@ -3199,6 +3199,9 @@ components:
           type: array
           items:
             type: integer
+        skipEmail:
+          type: boolean
+          description: WhatsApp only — do not email the supplier even when an address exists.
 
     SendRfqResult:
       type: object

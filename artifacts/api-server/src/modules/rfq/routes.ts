@@ -1374,12 +1374,15 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
     notes: sendNotes,
     force,
     itemIds,
+    skipEmail,
   } = req.body as {
     supplierIds: number[];
     closeDate?: string;
     notes?: string;
     force?: boolean;
     itemIds?: number[];
+    /** إرسال واتساب فقط — لا يُرسل بريد للمورد حتى لو عنده إيميل. */
+    skipEmail?: boolean;
   };
 
   if (!supplierIds?.length) {
@@ -1716,11 +1719,13 @@ router.post("/rfq/:id/send", requireAuth, async (req, res): Promise<void> => {
       uom: i.uom,
     }));
 
-    // Send email if supplier has email
-    let emailStatus: "sent" | "failed" | "no_email" = "no_email";
+    // Send email if supplier has email — إلا لو الطلب «واتساب فقط»
+    let emailStatus: "sent" | "failed" | "no_email" | "skipped" = "no_email";
     let emailError: string | null = null;
 
-    if (supplier.email) {
+    if (skipEmail) {
+      emailStatus = "skipped";
+    } else if (supplier.email) {
       try {
         await sendRfqEmail({
           to: supplier.email,
