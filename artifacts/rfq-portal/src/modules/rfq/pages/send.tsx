@@ -1,12 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useLocation, Link } from "wouter";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useGetRfq,
   useListSuppliers,
   useListRfqItems,
   useListCategories,
   useSendRfqToSuppliers,
+  customFetch,
   useGetRfqSentLog,
   getGetRfqQueryKey,
   getListSuppliersQueryKey,
@@ -31,8 +32,42 @@ import {
   Mail,
   AlertTriangle,
   RefreshCw,
+  Wand2,
 } from "lucide-react";
 import { PAGE_CLASS } from "@/components/PageShell";
+
+type SupplierSuggestionMatch = {
+  itemCategoryId: number;
+  itemCategoryName: string;
+  itemCategoryPath: string;
+  itemLines: number;
+  supplierCategoryId: number;
+  supplierCategoryName: string;
+  supplierCategoryPath: string;
+  supplierCount: number;
+  supplierIds: number[];
+};
+
+type SupplierSuggestions = {
+  rfqId: number;
+  itemCategories: Array<{
+    id: number;
+    name: string;
+    path: string;
+    lines: number;
+    fromCustomerCopy: number;
+  }>;
+  matches: SupplierSuggestionMatch[];
+  unmatchedItemCategories: Array<{ id: number; name: string; path: string; lines: number }>;
+  supplierIds: number[];
+  supplierCategoryIds: number[];
+};
+
+type AutoSelection = {
+  itemCategories: string[];
+  branches: Array<{ name: string; count: number }>;
+  supplierIds: number[];
+};
 
 type SendResult = {
   supplierId: number;
@@ -50,6 +85,10 @@ export default function SendRfqPage() {
   const queryClient = useQueryClient();
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  // الاقتراح من تصنيف البنود: أي فروع اتحطت تلقائياً، عشان الشاشة تقوله إيه
+  // اللي اتظبط لوحده ويقدر يشيله بضغطة.
+  const [autoSelection, setAutoSelection] = useState<AutoSelection | null>(null);
+  const autoApplied = useRef(false);
   const [closeDate, setCloseDate] = useState("");
   const [sendResults, setSendResults] = useState<SendResult[] | null>(null);
 
@@ -60,6 +99,45 @@ export default function SendRfqPage() {
   const { data: dbCategories = [] } = useListCategories({
     query: { queryKey: getListCategoriesQueryKey() },
   });
+
+  // تصنيف البنود يقترح فروع الموردين المطابقة بالاسم. لو مفيش تطابق، الاقتراح
+  // بيرجع فاضي والشاشة تفضل زي ما هي — مفيش تخمين.
+  const { data: suggestions } = useQuery({
+    queryKey: ["rfq-supplier-suggestions", rfqId],
+    queryFn: () =>
+      customFetch<SupplierSuggestions>(`/api/rfq/${rfqId}/supplier-suggestions`, {
+        method: "GET",
+      }),
+    enabled: !!rfqId,
+    staleTime: Infinity,
+  });
+
+  useEffect(() => {
+    if (autoApplied.current || !suggestions) return;
+    autoApplied.current = true;
+    const usable = (suggestions.matches ?? []).filter(
+      (m) => m.supplierCount > 0 && m.supplierIds.length > 0,
+    );
+    if (usable.length === 0) return;
+    const supplierIds = [...new Set(usable.flatMap((m) => m.supplierIds))];
+    setSelectedIds(new Set(supplierIds));
+    setAutoSelection({
+      itemCategories: [...new Set(usable.map((m) => m.itemCategoryName))],
+      branches: usable.map((m) => ({ name: m.supplierCategoryName, count: m.supplierCount })),
+      supplierIds,
+    });
+  }, [suggestions]);
+
+  const clearAutoSelection = () => {
+    if (!autoSelection) return;
+    const autoIds = new Set(autoSelection.supplierIds);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of autoIds) next.delete(id);
+      return next;
+    });
+    setAutoSelection(null);
+  };
 
   const { data: rfq } = useGetRfq(rfqId, {
     query: { queryKey: getGetRfqQueryKey(rfqId), enabled: !!rfqId },
@@ -416,12 +494,31 @@ export default function SendRfqPage() {
           </div>
         )}
 
+        {autoSelection && (
+          <div className="flex items-start gap-2.5 bg-primary/5 border border-primary/20 rounded-lg px-4 py-3">
+            <Wand2 size={15} className="mt-0.5 shrink-0 text-primary" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-foreground">
+                اتحدد تلقائياً من تصنيف البنود: {autoSelection.itemCategories.join("، ")}
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {autoSelection.branches.map((b) => `${b.name} (${b.count})`).join(" · ")} —{" "}
+                {autoSelection.supplierIds.length} مورد محدد. عدّل اللي تحبه من الشجرة.
+              </p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={clearAutoSelection} className="shrink-0">
+              إلغاء التحديد التلقائي
+            </Button>
+          </div>
+        )}
+
         <SupplierPicker
           categories={dbCategories}
           suppliers={suppliers ?? []}
           selectedIds={selectedIds}
           onChange={setSelectedIds}
           alreadySentIds={alreadySentIds}
+          initialOpenCategoryIds={suggestions?.supplierCategoryIds}
         />
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
