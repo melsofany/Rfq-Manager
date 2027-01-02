@@ -359,7 +359,13 @@ export function clusterMembers(members: ClusterMember[]): ItemCluster[] {
     const customerRfqs = new Set<number>();
     let totalQty = 0;
     let uom: string | null = null;
-    let categoryId: number | null = null;
+    // The item's category comes from the CUSTOMER line first. A reviewer's
+    // correction is written to the customer line (and the item master); the
+    // supplier-RFQ copy keeps whatever it was created with, so reading the copy
+    // first kept showing «إمداد ومعالجة المياه» on a coffee-machine part long
+    // after its classification had been fixed. The copy is only the fallback.
+    let customerCategoryId: number | null = null;
+    let supplierCategoryId: number | null = null;
     let lastRequestedAt: string | null = null;
 
     for (const r of rows) {
@@ -371,7 +377,13 @@ export function clusterMembers(members: ClusterMember[]): ItemCluster[] {
       if (r.customerRfqId != null) customerRfqs.add(r.customerRfqId);
       totalQty += r.qty ?? 0;
       if (!uom && r.uom) uom = r.uom;
-      if (categoryId == null && r.categoryId != null) categoryId = r.categoryId;
+      if (r.categoryId != null) {
+        if (r.source === "customer_rfq") {
+          if (customerCategoryId == null) customerCategoryId = r.categoryId;
+        } else if (supplierCategoryId == null) {
+          supplierCategoryId = r.categoryId;
+        }
+      }
       if (r.date && (!lastRequestedAt || r.date > lastRequestedAt)) lastRequestedAt = r.date;
     }
 
@@ -381,7 +393,7 @@ export function clusterMembers(members: ClusterMember[]): ItemCluster[] {
       lineItems: [...lineItems],
       description: longestDescription(rows) ?? "",
       uom,
-      categoryId,
+      categoryId: customerCategoryId ?? supplierCategoryId,
       requestCount: customerRfqs.size,
       supplierRfqCount: supplierRfqs.size,
       totalQty: round2(totalQty),

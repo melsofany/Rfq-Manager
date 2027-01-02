@@ -20,6 +20,9 @@ import {
   customerRfqsTable,
   customerRfqItemsTable,
   itemMasterTable,
+  itemCategoriesTable,
+  supplierCategoriesTable,
+  supplierCategoryLinksTable,
 } from "@workspace/db";
 import { eq, and, ilike, or, count, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../../middlewares/auth";
@@ -43,6 +46,9 @@ import { loadSupplierGuide, supplierGuideUrl } from "../../shared/supplier-guide
 import { resolvePublicBaseUrl } from "../../shared/base-url";
 import { lookupRfqFromSheet, listSheetRfqNumbers, listSheetTabs } from "../../shared/google-sheets";
 import { ensureAssignmentsForRfqSafe } from "./assignment";
+import { buildCategoryTwinIndex, twinPairsForItemCategories } from "../../shared/category-twins";
+import { descendantIds } from "../../shared/category-tree";
+import { buildCategoryPaths } from "../../shared/category-path";
 import { guardFor } from "../../shared/permissions";
 import {
   customerNoMatchSql,
@@ -1113,6 +1119,189 @@ router.get("/rfq/:id/items", requireAuth, async (req, res): Promise<void> => {
       referencePrice: i.referencePrice ? parseFloat(i.referencePrice) : null,
     })),
   );
+});
+
+/**
+ * GET /rfq/:id/supplier-suggestions — «التصنيف يفتح الموردين الصح»
+ *
+ * The send screen knows the classification of every line, so the operator
+ * should not have to hunt the trade tree for the matching branch. This answers
+ * with the supplier branches that carry the SAME NAME as the item's category,
+ * and the suppliers filed on them (whole subtree, so a branch answers for its
+ * children too).
+ *
+ * Two honesty rules:
+ *   • The correspondence is the EXACT-NAME twin of the two trees, nothing else
+ *     (`shared/category-twins.ts`). A category with no twin, or a name two item
+ *     nodes share, comes back as `unmatchedItemCategories` — the screen then
+ *     behaves exactly as it does today instead of guessing a branch.
+ *   • The item's category is read from the supplier-RFQ copy first and from the
+ *     ORIGINATING customer line second, because a reviewer's correction lands on
+ *     the customer line while the supplier copy keeps the old value.
+ */
+router.get("/rfq/:id/supplier-suggestions", requireAuth, async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = parseInt(raw, 10);
+  if (!Number.isFinite(id)) {
+    res.status(400).json({ error: "معرّف طلب التسعير غير صالح" });
+    return;
+  }
+
+  const items = await db
+    .select({
+      id: rfqItemsTable.id,
+      categoryId: rfqItemsTable.categoryId,
+      customerRfqItemId: rfqItemsTable.customerRfqItemId,
+    })
+    .from(rfqItemsTable)
+    .where(eq(rfqItemsTable.rfqId, id));
+
+  const needsFallback = items.filter((i) => i.categoryId == null && i.customerRfqItemId != null);
+  const fallback = new Map<number, number>();
+  if (needsFallback.length) {
+    const rows = await db
+      .select({
+        id: customerRfqItemsTable.id,
+        categoryId: customerRfqItemsTable.categoryId,
+      })
+      .from(customerRfqItemsTable)
+      .where(
+        inArray(
+          customerRfqItemsTable.id,
+          needsFallback.map((i) => i.customerRfqItemId as number),
+        ),
+      );
+    for (const row of rows) if (row.categoryId != null) fallback.set(row.id, row.categoryId);
+  }
+
+  // category id → how many lines carry it, and how many of those only know it
+  // through the customer copy (shown as evidence, never hidden).
+  const perCategory = new Map<number, { lines: number; fromCustomerCopy: number }>();
+  for (const item of items) {
+    const own = item.categoryId ?? null;
+    const fromCustomer =
+      item.customerRfqItemId != null ? (fallback.get(item.customerRfqItemId) ?? null) : null;
+    const categoryId = own ?? fromCustomer;
+    if (categoryId == null) continue;
+    const entry = perCategory.get(categoryId) ?? { lines: 0, fromCustomerCopy: 0 };
+    entry.lines += 1;
+    if (own == null) entry.fromCustomerCopy += 1;
+    perCategory.set(categoryId, entry);
+  }
+  const itemCategoryIds = [...perCategory.keys()];
+
+  const empty = {
+    rfqId: id,
+    itemCategories: [] as unknown[],
+    matches: [] as unknown[],
+    unmatchedItemCategories: [] as unknown[],
+    supplierIds: [] as number[],
+    supplierCategoryIds: [] as number[],
+  };
+  if (itemCategoryIds.length === 0) {
+    res.json(empty);
+    return;
+  }
+
+  const [itemNodes, supplierNodes] = await Promise.all([
+    db
+      .select({
+        id: itemCategoriesTable.id,
+        name: itemCategoriesTable.name,
+        kind: itemCategoriesTable.kind,
+        parentId: itemCategoriesTable.parentId,
+      })
+      .from(itemCategoriesTable)
+      .where(eq(itemCategoriesTable.isActive, true)),
+    db
+      .select({
+        id: supplierCategoriesTable.id,
+        name: supplierCategoriesTable.name,
+        parentId: supplierCategoriesTable.parentId,
+      })
+      .from(supplierCategoriesTable)
+      .where(eq(supplierCategoriesTable.isActive, true)),
+  ]);
+
+  const itemPaths = buildCategoryPaths(itemNodes);
+  const supplierPaths = buildCategoryPaths(
+    supplierNodes.map((n) => ({
+      id: n.id,
+      name: n.name,
+      kind: null,
+      parentId: n.parentId ?? null,
+    })),
+  );
+  const index = buildCategoryTwinIndex(itemNodes, supplierNodes);
+  const { pairs, unmatchedItemCategoryIds } = twinPairsForItemCategories(index, itemCategoryIds);
+
+  // The suppliers of each matched branch, over its WHOLE subtree — the same
+  // rule the picker uses when a branch is ticked.
+  const subtreeByBranch = new Map<number, number[]>();
+  const allSubtreeIds = new Set<number>();
+  for (const pair of pairs) {
+    const ids = [...descendantIds(supplierNodes, pair.supplierCategoryId)];
+    subtreeByBranch.set(pair.supplierCategoryId, ids);
+    for (const catId of ids) allSubtreeIds.add(catId);
+  }
+  const suppliersByCategory = new Map<number, number[]>();
+  if (allSubtreeIds.size > 0) {
+    const rows = await db
+      .select({
+        supplierId: supplierCategoryLinksTable.supplierId,
+        categoryId: supplierCategoryLinksTable.categoryId,
+      })
+      .from(supplierCategoryLinksTable)
+      .where(inArray(supplierCategoryLinksTable.categoryId, [...allSubtreeIds]));
+    for (const row of rows) {
+      const list = suppliersByCategory.get(row.categoryId);
+      if (list) list.push(row.supplierId);
+      else suppliersByCategory.set(row.categoryId, [row.supplierId]);
+    }
+  }
+
+  const supplierIds = new Set<number>();
+  const matches = pairs.map((pair) => {
+    const ids = new Set<number>();
+    for (const catId of subtreeByBranch.get(pair.supplierCategoryId) ?? []) {
+      for (const supplierId of suppliersByCategory.get(catId) ?? []) ids.add(supplierId);
+    }
+    for (const supplierId of ids) supplierIds.add(supplierId);
+    const stats = perCategory.get(pair.itemCategoryId);
+    return {
+      itemCategoryId: pair.itemCategoryId,
+      itemCategoryName: itemNodes.find((n) => n.id === pair.itemCategoryId)?.name ?? pair.name,
+      itemCategoryPath: itemPaths.get(pair.itemCategoryId) ?? pair.name,
+      itemLines: stats?.lines ?? 0,
+      supplierCategoryId: pair.supplierCategoryId,
+      supplierCategoryName: pair.name,
+      supplierCategoryPath: supplierPaths.get(pair.supplierCategoryId) ?? pair.name,
+      supplierCount: ids.size,
+      supplierIds: [...ids],
+    };
+  });
+
+  res.json({
+    rfqId: id,
+    itemCategories: itemCategoryIds.map((categoryId) => ({
+      id: categoryId,
+      name: itemNodes.find((n) => n.id === categoryId)?.name ?? "",
+      path: itemPaths.get(categoryId) ?? "",
+      lines: perCategory.get(categoryId)?.lines ?? 0,
+      fromCustomerCopy: perCategory.get(categoryId)?.fromCustomerCopy ?? 0,
+    })),
+    matches,
+    unmatchedItemCategories: unmatchedItemCategoryIds.map((categoryId) => ({
+      id: categoryId,
+      name: itemNodes.find((n) => n.id === categoryId)?.name ?? "",
+      path: itemPaths.get(categoryId) ?? "",
+      lines: perCategory.get(categoryId)?.lines ?? 0,
+    })),
+    supplierIds: [...supplierIds],
+    supplierCategoryIds: matches
+      .filter((m) => m.supplierCount > 0)
+      .map((m) => m.supplierCategoryId),
+  });
 });
 
 /**
