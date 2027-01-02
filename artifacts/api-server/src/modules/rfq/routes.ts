@@ -1260,11 +1260,24 @@ router.get("/rfq/:id/supplier-suggestions", requireAuth, async (req, res): Promi
     }
   }
 
+  // An INACTIVE supplier is never suggested: the picker hides him, so a ticked
+  // id the operator cannot see would ride along into the send.
+  const inactive = new Set<number>();
+  if (allSubtreeIds.size > 0) {
+    const rows = await db
+      .select({ id: suppliersTable.id, isActive: suppliersTable.isActive })
+      .from(suppliersTable)
+      .where(inArray(suppliersTable.id, [...new Set([...suppliersByCategory.values()].flat())]));
+    for (const row of rows) if (row.isActive === false) inactive.add(row.id);
+  }
+
   const supplierIds = new Set<number>();
   const matches = pairs.map((pair) => {
     const ids = new Set<number>();
     for (const catId of subtreeByBranch.get(pair.supplierCategoryId) ?? []) {
-      for (const supplierId of suppliersByCategory.get(catId) ?? []) ids.add(supplierId);
+      for (const supplierId of suppliersByCategory.get(catId) ?? []) {
+        if (!inactive.has(supplierId)) ids.add(supplierId);
+      }
     }
     for (const supplierId of ids) supplierIds.add(supplierId);
     const stats = perCategory.get(pair.itemCategoryId);
