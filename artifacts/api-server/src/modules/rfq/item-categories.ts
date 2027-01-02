@@ -28,6 +28,7 @@ import {
   itemCategoryKeywordsTable,
   auditLogTable,
   supplierCategoriesTable,
+  supplierCategoryLinksTable,
   supplierItemCategoryLinksTable,
 } from "@workspace/db";
 import { eq, and, asc, inArray, sql } from "drizzle-orm";
@@ -38,6 +39,10 @@ import { loadCategoryPaths } from "../../shared/category-path";
 import { mergeItemCategories } from "../../shared/category-merge";
 import { canonicalCategoryName, findCategoryClash } from "../../shared/category-tree";
 import { findActiveTwin } from "../../shared/category-dedupe";
+import {
+  buildCategoryTwinIndex,
+  planSupplierItemCategoryBackfill,
+} from "../../shared/category-twins";
 
 const router = Router();
 requireNumericIdParam(router);
@@ -362,6 +367,117 @@ router.get("/item-categories/tree", requireAuth, async (_req, res): Promise<void
         })),
     }));
   res.json({ segments });
+});
+
+/**
+ * POST /item-categories/supplier-links/backfill — «المورد يتعرّف على تصنيف البند»
+ *
+ * `supplier_item_category_links` is what the category-driven supplier lookup
+ * reads («مين يورّد بند من تصنيف كابلات؟»), and it covered 72 of 2,472 suppliers
+ * because the two trees were never joined. This fills it from the ONLY
+ * correspondence that needs no judgement: a supplier trade category whose name
+ * is exactly an item category's name (`shared/category-twins.ts`).
+ *
+ * It never touches a category that has no twin — those are the operator's
+ * decisions — and it never resolves an ambiguous name. Idempotent: re-running
+ * inserts nothing, and rows already present are counted, not duplicated.
+ *
+ * Dry run by default; `?apply=1` writes. Write access is the router's own guard
+ * (`guardFor("/item-categories")`), the same one that protects editing a
+ * category, and the write is audit-logged with its counts.
+ */
+router.post("/item-categories/supplier-links/backfill", async (req, res): Promise<void> => {
+  const apply = String(req.query.apply ?? "") === "1";
+  const [itemRows, supplierRows, tradeLinks, existingRows] = await Promise.all([
+    db
+      .select({
+        id: itemCategoriesTable.id,
+        name: itemCategoriesTable.name,
+        parentId: itemCategoriesTable.parentId,
+      })
+      .from(itemCategoriesTable)
+      .where(eq(itemCategoriesTable.isActive, true)),
+    db
+      .select({
+        id: supplierCategoriesTable.id,
+        name: supplierCategoriesTable.name,
+        parentId: supplierCategoriesTable.parentId,
+      })
+      .from(supplierCategoriesTable)
+      .where(eq(supplierCategoriesTable.isActive, true)),
+    db
+      .select({
+        supplierId: supplierCategoryLinksTable.supplierId,
+        categoryId: supplierCategoryLinksTable.categoryId,
+      })
+      .from(supplierCategoryLinksTable),
+    db
+      .select({
+        supplierId: supplierItemCategoryLinksTable.supplierId,
+        categoryId: supplierItemCategoryLinksTable.categoryId,
+      })
+      .from(supplierItemCategoryLinksTable),
+  ]);
+
+  const index = buildCategoryTwinIndex(itemRows, supplierRows);
+  const plan = planSupplierItemCategoryBackfill(index, tradeLinks);
+  const existing = new Set(existingRows.map((r) => `${r.supplierId}:${r.categoryId}`));
+  const toInsert = plan.rows.filter((r) => !existing.has(`${r.supplierId}:${r.categoryId}`));
+
+  const suppliersWithTradeLinks = new Set(tradeLinks.map((l) => l.supplierId)).size;
+  const suppliersAlreadyLinked = new Set(existingRows.map((r) => r.supplierId)).size;
+
+  const summary = {
+    dryRun: !apply,
+    itemNodes: itemRows.length,
+    supplierNodes: supplierRows.length,
+    pairs: plan.pairs.length,
+    ambiguousSupplierCategories: plan.ambiguousSupplierCategoryIds.length,
+    pairsWithNoSuppliers: plan.pairsWithNoSuppliers,
+    suppliersWithTradeLinks,
+    suppliersAlreadyLinkedToItems: suppliersAlreadyLinked,
+    suppliersCovered: plan.suppliersCovered,
+    rowsPlanned: plan.rows.length,
+    rowsAlreadyPresent: plan.rows.length - toInsert.length,
+    rowsToInsert: toInsert.length,
+    rowsInserted: 0,
+  };
+
+  if (!apply) {
+    res.json({
+      ...summary,
+      samplePairs: plan.pairs.slice(0, 15).map((p) => ({
+        supplierCategoryId: p.supplierCategoryId,
+        itemCategoryId: p.itemCategoryId,
+        name: p.name,
+      })),
+    });
+    return;
+  }
+
+  const CHUNK = 500;
+  for (let i = 0; i < toInsert.length; i += CHUNK) {
+    await db
+      .insert(supplierItemCategoryLinksTable)
+      .values(toInsert.slice(i, i + CHUNK))
+      .onConflictDoNothing();
+  }
+
+  await db.insert(auditLogTable).values({
+    action: "supplier_item_category_links.backfilled",
+    entityType: "supplier_item_category_link",
+    entityId: 0,
+    employeeId: req.session.employeeId,
+    description:
+      `Backfilled supplier_item_category_links from ${plan.pairs.length} exact-name ` +
+      `category pairs: ${toInsert.length} rows inserted, ${summary.rowsAlreadyPresent} already ` +
+      `present, ${plan.ambiguousSupplierCategoryIds.length} ambiguous and ` +
+      `${plan.pairsWithNoSuppliers} supplier-less pairs skipped.`,
+    ipAddress: req.ip,
+    userAgent: req.get("user-agent"),
+  });
+
+  res.json({ ...summary, dryRun: false, rowsInserted: toInsert.length });
 });
 
 router.post("/item-categories", async (req, res): Promise<void> => {

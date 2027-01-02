@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -48,9 +48,10 @@ type TreeNode = {
   key: string;
   label: string;
   depth: number;
-  // كل الموردين في الفرع (التصنيف + أبناؤه): يُستخدم لتحديد الشجرة كلها
+  // كل الموردين في الفرع (التصنيف + أبناؤه): هو ما يُحدَّد عند تعليم التصنيف،
+  // وهو نفسه ما يُعرض في القسم على اليمين — الرقم جنب التصنيف هو طوله.
   members: number[];
-  // الموردون المرتبطون بهذا التصنيف نفسه فقط: يُعرضون في القسم على اليمين
+  // الموردون المرتبطون بهذا التصنيف نفسه فقط (بلا أبنائه)
   direct: number[];
   children: TreeNode[];
 };
@@ -154,6 +155,9 @@ type Props = {
   selectedIds: Set<number>;
   onChange: (next: Set<number>) => void;
   alreadySentIds: Set<number>;
+  // تصنيفات تُفتح أقسامها تلقائياً (اقتراح من تصنيف البنود). تُفتح فقط،
+  // والاختيار نفسه يصل في selectedIds حتى يبقى للمستخدم آخر كلمة.
+  initialOpenCategoryIds?: number[];
 };
 
 export function SupplierPicker({
@@ -162,6 +166,7 @@ export function SupplierPicker({
   selectedIds,
   onChange,
   alreadySentIds,
+  initialOpenCategoryIds,
 }: Props) {
   const [sectionKeys, setSectionKeys] = useState<string[]>([]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -169,6 +174,30 @@ export function SupplierPicker({
   const [search, setSearch] = useState("");
 
   const tree = useMemo(() => buildTree(categories, suppliers), [categories, suppliers]);
+  // الأقسام التي يقترحها تصنيف البنود تُفتح مرة واحدة عند وصول الاقتراح، ثم
+  // تبقى تحت سيطرة المستخدم: طيّها أو إغلاقها لا يُعاد فتحه.
+  const autoOpenedKey = useMemo(
+    () => (initialOpenCategoryIds ?? []).join(","),
+    [initialOpenCategoryIds],
+  );
+  useEffect(() => {
+    const ids = (autoOpenedKey ? autoOpenedKey.split(",") : [])
+      .map((v) => parseInt(v, 10))
+      .filter((v) => Number.isFinite(v));
+    if (ids.length === 0) return;
+    const keys = ids.map((id) => `c${id}`);
+    setSectionKeys((prev) => {
+      const missing = keys.filter((k) => !prev.includes(k));
+      return missing.length === 0 ? prev : [...prev, ...missing];
+    });
+    setCollapsedSections((prev) => {
+      if (!keys.some((k) => prev.has(k))) return prev;
+      const next = new Set(prev);
+      for (const k of keys) next.delete(k);
+      return next;
+    });
+  }, [autoOpenedKey]);
+
   const supplierById = useMemo(() => {
     const m = new Map<number, Supplier>();
     for (const s of suppliers) m.set(s.id, s);
@@ -189,7 +218,11 @@ export function SupplierPicker({
     .map((key) => tree.flat.get(key))
     .filter((node): node is TreeNode => !!node)
     .map((node) => {
-      const all = node.direct.map((id) => supplierById.get(id)).filter((s): s is Supplier => !!s);
+      // القسم يعرض التصنيف وكل ما تحته — نفس مجموعة «members» التي يُحددها
+      // تعليم التصنيف، وإلا اختار المستخدم موردين لا يراهم. (الرجوع عن #534:
+      // عرض المباشرين فقط جعل كل تصنيف أب يبدو فاضياً لأن 98% من الموردين
+      // مسجّلون على الأوراق.)
+      const all = node.members.map((id) => supplierById.get(id)).filter((s): s is Supplier => !!s);
       return { node, all, shown: all.filter(matches) };
     })
     .filter((sec) => !q || sec.shown.length > 0);
@@ -346,7 +379,7 @@ export function SupplierPicker({
       {/* ── شجرة التصنيفات ── */}
       <div className="bg-card border border-border rounded-lg p-2 space-y-0.5 lg:max-h-[520px] lg:overflow-y-auto">
         <div className="px-2 pt-1 pb-2 text-xs text-muted-foreground">
-          اضغط اسم تصنيف لإضافة موردييه أسفل القائمة، واضغط مرة أخرى لطيه
+          اضغط اسم تصنيف لإضافة مورديه وكل موردي الفروع تحته، واضغط مرة أخرى لطيه
         </div>
         {renderNode(tree.all)}
         {tree.roots.map(renderNode)}
@@ -410,7 +443,14 @@ export function SupplierPicker({
                     <span className="font-medium text-sm text-foreground truncate flex-1 min-w-0">
                       {node.label}
                     </span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
+                    <span
+                      className="text-xs text-muted-foreground tabular-nums"
+                      title={
+                        node.children.length > 0
+                          ? "عدد موردي التصنيف وكل الفروع تحته"
+                          : "عدد موردي التصنيف"
+                      }
+                    >
                       {q ? `${shown.length} / ${all.length}` : all.length}
                     </span>
                     <button
@@ -426,7 +466,7 @@ export function SupplierPicker({
                     (all.length === 0 ? (
                       <p className="px-4 py-6 text-center text-sm text-muted-foreground">
                         {node.children.length > 0
-                          ? "لا يوجد موردون مرتبطون بهذا التصنيف مباشرة، اختر تصنيفاً فرعياً من القائمة"
+                          ? "لا يوجد موردون في هذا التصنيف ولا في الفروع تحته"
                           : "لا يوجد موردون في هذا التصنيف"}
                       </p>
                     ) : (
