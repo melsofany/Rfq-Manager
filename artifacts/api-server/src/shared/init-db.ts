@@ -4296,7 +4296,7 @@ export async function initDb(): Promise<void> {
 
       -- Segments (2 digits) straight from the reference.
       INSERT INTO classification_node (code, level, parent_id, title_en)
-      SELECT DISTINCT btrim(segment_code), 'segment', NULL,
+      SELECT DISTINCT btrim(segment_code), 'segment'::text, NULL::integer,
              COALESCE(NULLIF(btrim(segment_title), ''), btrim(segment_code))
       FROM unspsc_code
       WHERE segment_code IS NOT NULL AND btrim(segment_code) <> ''
@@ -4306,7 +4306,7 @@ export async function initDb(): Promise<void> {
 
       -- Families (4 digits), parented to their segment.
       INSERT INTO classification_node (code, level, parent_id, title_en)
-      SELECT DISTINCT btrim(f.family_code), 'family', s.id,
+      SELECT DISTINCT btrim(f.family_code), 'family'::text, s.id,
              COALESCE(NULLIF(btrim(f.family_title), ''), btrim(f.family_code))
       FROM unspsc_code f
       JOIN classification_node s
@@ -4319,7 +4319,7 @@ export async function initDb(): Promise<void> {
 
       -- Classes (6 digits), parented to their family.
       INSERT INTO classification_node (code, level, parent_id, title_en)
-      SELECT DISTINCT btrim(c.class_code), 'class', f.id,
+      SELECT DISTINCT btrim(c.class_code), 'class'::text, f.id,
              COALESCE(NULLIF(btrim(c.class_title), ''), btrim(c.class_code))
       FROM unspsc_code c
       JOIN classification_node f
@@ -4332,7 +4332,7 @@ export async function initDb(): Promise<void> {
 
       -- Commodities (8 digits), the reference rows themselves, parented to their class.
       INSERT INTO classification_node (code, level, parent_id, title_en, definition)
-      SELECT DISTINCT btrim(u.code), 'commodity', c.id, btrim(u.title), u.definition
+      SELECT DISTINCT btrim(u.code), 'commodity'::text, c.id, btrim(u.title), u.definition
       FROM unspsc_code u
       JOIN classification_node c
         ON c.level = 'class' AND c.code = left(btrim(u.code), 6)
