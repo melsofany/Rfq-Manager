@@ -520,9 +520,22 @@ export default function SupplierDetailPage() {
 
   const updateMutation = useUpdateSupplier({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (saved) => {
         queryClient.invalidateQueries({ queryKey: getGetSupplierQueryKey(supplierId) });
         queryClient.invalidateQueries({ queryKey: getListSuppliersQueryKey() });
+        // The response carries the categories the SERVER now holds, read back
+        // from the link table (the source of truth). A save that answered but
+        // did not land must not close the form on the old value: the operator
+        // would believe the move happened.
+        const landed = ((saved as { categories?: string[] } | undefined)?.categories ?? [])
+          .slice()
+          .sort()
+          .join(",");
+        const wanted = Array.from(selectedCats).sort().join(",");
+        if (wanted !== landed) {
+          setServerError(t("supD.categoryNotSaved"));
+          return;
+        }
         setEditing(false);
         setServerError(null);
       },
@@ -592,7 +605,12 @@ export default function SupplierDetailPage() {
         phone: phoneCheck.value,
         phone2: phone2Check.value,
         category,
-        itemCategoryIds: Array.from(selectedItemCats),
+        // Only when the record actually carried the list. Sending an empty
+        // array would CLEAR every supplier↔item-category link as a side effect
+        // of editing a phone number.
+        ...(Array.isArray((supplier as SupplierWithItemCategories | undefined)?.itemCategories)
+          ? { itemCategoryIds: Array.from(selectedItemCats) }
+          : {}),
       } as Parameters<typeof updateMutation.mutate>[0]["data"],
     });
   };
@@ -894,6 +912,12 @@ export default function SupplierDetailPage() {
                     selected={Array.from(selectedCats)}
                     onToggle={toggleCat}
                   />
+                  {serverError && (
+                    <div className="mt-1 flex items-start gap-2 rounded border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                      <AlertCircle size={12} className="mt-0.5 shrink-0" />
+                      <span>{serverError}</span>
+                    </div>
+                  )}
                 </div>
                 {/* «المورد ده بيورّد إيه» — item categories the supplier can SUPPLY.
                     Distinct from the trade categories above; optional. */}
