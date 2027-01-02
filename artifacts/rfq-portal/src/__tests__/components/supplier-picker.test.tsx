@@ -161,26 +161,34 @@ describe("SupplierPicker", () => {
     expect(screen.queryByRole("button", { name: "إغلاق كابلات" })).toBeNull();
   });
 
-  it("opening a main category does not list its subcategories' suppliers", () => {
+  // الرجوع عن #534: عرض الموردين «المباشرين» فقط جعل كل تصنيف أب يبدو فاضياً،
+  // لأن 2,420 من 2,472 مورد مسجّلون على الأوراق. القسم الآن يعرض التصنيف وكل
+  // ما تحته — نفس المجموعة التي يُحددها تعليم التصنيف.
+  it("opening a main category lists its own and its subcategories' suppliers", () => {
     renderPicker([]);
     fireEvent.click(screen.getByRole("button", { name: "كهرباء" }));
-    expect(screen.queryByText("مورد أ")).toBeNull();
-    expect(screen.queryByText("مورد ب")).toBeNull();
-    expect(screen.queryByText("مورد هـ")).toBeNull();
-    expect(
-      screen.getByText(
-        "لا يوجد موردون مرتبطون بهذا التصنيف مباشرة، اختر تصنيفاً فرعياً من القائمة",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText("مورد أ")).toBeTruthy();
+    expect(screen.getByText("مورد ب")).toBeTruthy();
+    expect(screen.getByText("مورد هـ")).toBeTruthy();
+  });
+
+  it("the count next to a main category is its whole subtree, not just its own suppliers", () => {
+    renderPicker([]);
+    fireEvent.click(screen.getByRole("button", { name: "كهرباء" }));
+    // الموردون في الشجرة تحت «كهرباء»: أ (كابلات)، ب (مواسير)، هـ (كابلات+أدوات)
+    const header = screen.getByRole("button", { name: "إغلاق كهرباء" }).closest("div");
+    expect(within(header as HTMLElement).getByText("3")).toBeTruthy();
   });
 
   it("a subcategory opened after its main shows only its own suppliers", () => {
     renderPicker([]);
     fireEvent.click(screen.getByRole("button", { name: "كهرباء" }));
     fireEvent.click(screen.getByRole("button", { name: "مواسير" }));
-    expect(screen.getByText("مورد ب")).toBeTruthy();
-    expect(screen.queryByText("مورد أ")).toBeNull();
-    expect(screen.queryByText("مورد هـ")).toBeNull();
+    const header = screen.getByRole("button", { name: "إغلاق مواسير" }).closest("div");
+    const section = header?.parentElement as HTMLElement;
+    expect(within(section).getByText("مورد ب")).toBeTruthy();
+    expect(within(section).queryByText("مورد أ")).toBeNull();
+    expect(within(section).queryByText("مورد هـ")).toBeNull();
   });
 
   it("a supplier tagged with the main category directly is listed under it", () => {
@@ -207,6 +215,23 @@ describe("SupplierPicker", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "كهرباء" }));
     expect(screen.getByText("مورد كهرباء مباشر")).toBeTruthy();
-    expect(screen.queryByText("مورد أ")).toBeNull();
+  });
+
+  // الاقتراح من تصنيف البنود يفتح الفرع فقط؛ الاختيار نفسه يصل في selectedIds
+  // حتى يبقى للمستخدم آخر كلمة على مين يتبعت له.
+  it("opens a suggested category without selecting anything by itself", () => {
+    render(
+      <SupplierPicker
+        categories={categories as never[]}
+        suppliers={suppliers}
+        selectedIds={new Set()}
+        onChange={vi.fn()}
+        alreadySentIds={new Set()}
+        initialOpenCategoryIds={[2]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "إغلاق كابلات" })).toBeTruthy();
+    expect(screen.getByText("مورد أ")).toBeTruthy();
+    expect(screen.getByText("0 مورد محدد إجمالاً")).toBeTruthy();
   });
 });
