@@ -90,6 +90,9 @@ export default function SendRfqPage() {
   const [autoSelection, setAutoSelection] = useState<AutoSelection | null>(null);
   const autoApplied = useRef(false);
   const [closeDate, setCloseDate] = useState("");
+  // «واتساب فقط»: بعض الإرسالات مايصحّش يتبعت فيها بريد تاني (إعادة إرسال
+  // لطلبات اتبعتت بالفعل). الافتراضي زي القديم بالظبط: القناتين.
+  const [skipEmail, setSkipEmail] = useState(false);
   const [sendResults, setSendResults] = useState<SendResult[] | null>(null);
 
   // ── نافذة تأكيد إعادة الإرسال ─────────────────────────────────────────────
@@ -210,6 +213,7 @@ export default function SendRfqPage() {
         ...(rfqItems.length && !allLinesTicked ? { itemIds: Array.from(ticked) } : {}),
         // force مدعوم في الـ backend لإعادة الإرسال
         ...(force ? { force: true } : {}),
+        ...(skipEmail ? { skipEmail: true } : {}),
       } as SendRfqInput,
     });
   };
@@ -520,6 +524,26 @@ export default function SendRfqPage() {
           alreadySentIds={alreadySentIds}
           initialOpenCategoryIds={suggestions?.supplierCategoryIds}
         />
+
+        <div className="flex flex-wrap items-center gap-4">
+          {/* اختيار نفس الموردين اللي الطلب اتبعتلهم قبل كده — إعادة إرسال
+              بلا بحث في الشجرة ولا خطر إضافة مورد مش على الطلب. */}
+          {sentLog.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSelectedIds(new Set(sentLog.map((s) => s.supplierId)))}
+              className="gap-1.5"
+            >
+              <RefreshCw size={13} />
+              اختيار الموردين السابقين ({sentLog.length})
+            </Button>
+          )}
+          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
+            <Checkbox checked={skipEmail} onCheckedChange={(v) => setSkipEmail(v === true)} />
+            واتساب فقط — بدون بريد
+          </label>
+        </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-sm text-muted-foreground">
